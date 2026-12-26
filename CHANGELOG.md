@@ -10,6 +10,7 @@
 - `GET /api/app/sync` waits for a change, so every phone and tablet shows it at once. Devices share what you have read, what you hid and half-written messages. Answers to the app are compressed.
 - Alert "finished": an agent that worked for a while and stays done tells your phone, with its own hourly limit. The app shows the answer itself, read from the hub. Not sent while you have that agent open in the app, or while a loop runs it.
 - A message sent again after a lost connection is never typed twice, also while the first try is still on its way.
+- `/api/chat?before=` reads the messages before a given one, as far back as the record goes. The computer the agent runs on needs this version too.
 - `GET /api/app/home`: the pet, plan limits and counts, for the iPhone and iPad app and its widget.
 
 ## 0.1.0

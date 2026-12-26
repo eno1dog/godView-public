@@ -964,16 +964,17 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
                     sid = _scan().pane_sessions([x for x in panes if x.get("agent") == "opencode"]).get(pane)
                 except Exception:
                     sid = None
-            conv = opencode_scan.conversation(sid, limit=40) if sid else {}
+            conv = opencode_scan.conversation(sid, args.get("before") if isinstance(args.get("before"), int) else None, limit=40) if sid else {}
             if not sid or not conv:
                 return True, fit_json({"error": "no OpenCode session found for that pane" if not sid else "transcript not found yet", "tool": "opencode"})
-            return True, fit_json(dict(conv, tool="opencode", replace=True))
-        since = args.get("since")
+            return True, fit_json(dict(conv, tool="opencode", replace=True, messages=[dict(m, at=m.get("time")) for m in conv.get("messages") or []]))
+        since, before = args.get("since"), args.get("before")
         sid = (p.get("agent_session") or {}).get("value")
         if p.get("agent") == "claude" and not sid:
             sid = transcripts.claude_pane_session(pane, home)
         r = transcripts.read(p.get("agent") or "", sid, p.get("cwd") or "",
-                             since=int(since) if isinstance(since, int) and since >= 0 else None)
+                             since=int(since) if isinstance(since, int) and since >= 0 else None,
+                             before=before if isinstance(before, int) and before >= 0 else None)
         return True, fit_json(r)
     if op == "read_screen":                                          # what the terminal shows right now
         out = _herdr("pane", "read", pane, "--source", "visible", "--lines", "60", "--ansi", timeout=8)      # with colours; the page keeps only colour codes

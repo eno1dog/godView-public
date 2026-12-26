@@ -202,38 +202,38 @@ PARSERS = {"claude": _claude_items, "codex": _codex_items}
 def _group(rows):
     """Consecutive items of one role become one message (a Claude reply is spread over many records)."""
     msgs = []
-    for key, role, tm, item in rows:
+    for key, role, tm, item, at in rows:
         last = msgs[-1] if msgs else None
         if last and last["role"] == role and (role == "assistant" or last["_k"] == key):
             last["items"].append(item)
             continue
-        msgs.append({"_k": key, "id": f"{role}-{tm}-{len(msgs)}", "role": role, "time": tm, "items": [item]})
+        msgs.append({"_k": key, "id": f"{role}-{tm}-{len(msgs)}", "role": role, "time": tm, "at": at, "items": [item]})
     for m in msgs:
         m.pop("_k", None)
     return msgs
 
 
-def _parse(body, parse, drop_first=False):
-    if drop_first:                                       # tail read: the first line is cut in half
-        nl = body.find(b"\n")
-        body = body[nl + 1:] if nl >= 0 else b""
-    rows = []
-    for ln in body.decode("utf-8", "ignore").splitlines():
-        if not ln.strip():
+def _parse(body, parse, start=0, drop_first=False):
+    """The items in these bytes, each with the byte offset of its record in the file. `start` is where the bytes begin."""
+    rows, at = [], start
+    for i, ln in enumerate(body.split(b"\n")):
+        here, at = at, at + len(ln) + 1
+        if not ln.strip() or (drop_first and i == 0):      # tail read: the first line is cut in half
             continue
         try:
-            rec = json.loads(ln)
+            rec = json.loads(ln.decode("utf-8", "ignore"))
         except ValueError:
             continue
         if isinstance(rec, dict):
-            rows.extend(parse(rec))
+            rows.extend((*row, here) for row in parse(rec))
     return rows
 
 
-def read(tool, session_id, cwd, since=None, home=None):
+def read(tool, session_id, cwd, since=None, home=None, before=None):
     """{tool, session, messages, next, more} for a Claude or Codex pane; {"error"} if there is nothing to read.
 
     since=None: the last KEEP messages. since=<offset>: only messages appended after that byte offset.
+    before=<the `at` of a message>: the KEEP messages before that one.
     """
     parse = PARSERS.get(tool)
     if not parse:
@@ -245,6 +245,8 @@ def read(tool, session_id, cwd, since=None, home=None):
         size = f.stat().st_size
     except OSError:
         return {"error": "transcript unreadable", "tool": tool}
+    if before is not None:
+        since, size = None, max(0, min(int(before), size))
     window = TAIL_BYTES
     while True:                                          # first open: widen the tail until there are enough messages
         try:
@@ -260,7 +262,7 @@ def read(tool, session_id, cwd, since=None, home=None):
         except OSError:
             return {"error": "transcript unreadable", "tool": tool}
         end = data.rfind(b"\n") + 1                      # keep a half-written last line for the next poll
-        msgs = _group(_parse(data[:end], parse, drop_first=bool(start and since is None)))
+        msgs = _group(_parse(data[:end], parse, start, drop_first=bool(start and since is None)))
         if since is not None or start == 0 or len(msgs) >= KEEP or window >= MAX_READ * 4:
             break
         window *= 3

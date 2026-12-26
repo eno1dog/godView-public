@@ -144,3 +144,31 @@ def test_a_process_names_its_own_pane():
         p.kill()
         p.wait()
     assert transcripts._pane_of("x") is None
+
+
+def test_older_messages_page_back_to_the_very_first_without_gaps(tmp_path):
+    recs = []
+    for i in range(150):
+        recs += [U(f"q{i} \u2028 é"), A(f"m{i}", {"type": "text", "text": f"a{i}"}), A(f"n{i}", {"type": "text", "text": f"b{i}"})]
+    _claude(tmp_path, "s9", recs)
+    r = transcripts.read("claude", "s9", CWD, home=tmp_path)
+    said, pages = [], 0
+    while True:
+        said = [i["text"] for m in r["messages"] for i in m["items"]] + said
+        pages += 1
+        if not r["more"]:
+            break
+        r = transcripts.read("claude", "s9", CWD, before=r["messages"][0]["at"], home=tmp_path)
+    assert pages == 5 and said == [x for i in range(150) for x in (f"q{i} \u2028 é", f"a{i}", f"b{i}")]
+
+
+def test_older_messages_meet_where_a_cut_page_begins(tmp_path, monkeypatch):
+    monkeypatch.setattr(transcripts, "TAIL_BYTES", 300)
+    monkeypatch.setattr(transcripts, "KEEP", 2)
+    _claude(tmp_path, "s8", [U("start")] + [A(f"m{i}", {"type": "text", "text": f"part {i}"}) for i in range(20)] + [U("end")])
+    r = transcripts.read("claude", "s8", CWD, home=tmp_path)
+    texts = [i["text"] for m in r["messages"] for i in m["items"]]
+    while r["more"]:
+        r = transcripts.read("claude", "s8", CWD, before=r["messages"][0]["at"], home=tmp_path)
+        texts = [i["text"] for m in r["messages"] for i in m["items"]] + texts
+    assert texts == ["start"] + [f"part {i}" for i in range(20)] + ["end"]

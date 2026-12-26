@@ -2860,12 +2860,13 @@ def _remote_chat(machine, op, args, wait_s=None):
 def chat_view(q):
     """(status, body) for GET /api/chat: a session as chat messages. Read-only; tool output is never included.
 
-    ?pane=<id>|<machine>/<id>&since=<offset>   a pane on this computer or on a reporter (needs --allow-control there)
+    ?pane=<id>|<machine>/<id>&since=<offset>|&before=<a message's `at`>   a pane on this computer or on a reporter (needs --allow-control there)
     ?tool=claude|codex|opencode&session=<id>&cwd=<dir>  a session on this computer or a reporter (view-only)
     """
     one = lambda k: (q.get(k) or [""])[0]
     since = one("since")
-    since = int(since) if since.isdigit() else None
+    since = int(since) if since.isdecimal() else None
+    before = int(one("before")) if one("before").isdecimal() else None
     if one("session"):
         tool, sid = one("tool"), one("session")
         if tool not in ("claude", "codex", "opencode") or not transcripts.SAFE_ID.match(sid):
@@ -2901,7 +2902,7 @@ def chat_view(q):
             return 403, {"error": f"{machine} is observer-only: start its reporter with --allow-control to read chats from the God View"}
         if time.time() - rec["t"] > STALE_S:
             return 409, {"error": f"{machine} is not reporting right now"}
-        r, err, status = _remote_chat(machine, "read_chat", {"pane": pane, **({"since": since} if since is not None else {})})
+        r, err, status = _remote_chat(machine, "read_chat", {"pane": pane, **({"since": since} if since is not None else {}), **({"before": before} if before is not None else {})})
         if err:
             return status, {"error": err}
         if not r.get("error") and r.get("tool") == "opencode":
@@ -2919,11 +2920,11 @@ def chat_view(q):
                 sid = None
         if not sid:
             return 404, {"error": "no OpenCode session found for that pane", "tool": tool}
-        r = load_conversation(sid, None, 40) or {}
-        return 200, {"tool": tool, "session": sid, "messages": r.get("messages", []), "more": r.get("more", False), "replace": True}
+        r = load_conversation(sid, before, 40) or {}
+        return 200, {"tool": tool, "session": sid, "messages": [dict(m, at=m.get("time")) for m in r.get("messages", [])], "more": r.get("more", False), "replace": True}
     if tool == "claude" and not sid:
         sid = transcripts.claude_pane_session(pane)
-    r = transcripts.read(tool, sid, p.get("cwd") or "", since=since)
+    r = transcripts.read(tool, sid, p.get("cwd") or "", since=since, before=before)
     return (404 if r.get("error") else 200), r
 
 
