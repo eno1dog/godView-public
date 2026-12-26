@@ -518,3 +518,87 @@ def test_central_dispatch_sends_push_and_legacy_with_shared_quiet_period(monkeyp
     push.set_events(["idea"])
     assert server.notify_alert("idea", "i2", detail="new idea") is True
     assert len(pushed) == 2 and len(posted) == 1                                            # legacy still only wants review
+
+
+# ---------- an agent that finishes ----------
+class Finished(FakePush):
+    def notify_event(self, event, key, **kw):
+        self.calls.append((event, key, kw["name"]))
+
+
+@pytest.fixture
+def finishing(monkeypatch, tmp_path):
+    fake = Finished()
+    monkeypatch.setattr(server, "PUSH", fake)
+    monkeypatch.setattr(server, "SHARED", server.appsync.Shared(tmp_path / "shared.json"))
+    for name in ("BLOCKED_SINCE", "WORKING_SINCE", "FINISHING", "LOOPS"):
+        monkeypatch.setattr(server, name, {})
+
+    def go(frm, to, now, machine="studio"):
+        server.alert_events([{"pane": "w1:p1", "from": frm, "to": to, "title": "Fix it", "workspace": "proj"}], machine, now=now)
+        return fake.calls
+    return go
+
+
+def test_finished_work_is_announced_once_it_stays_finished(finishing):
+    finishing("idle", "working", 1000)
+    calls = finishing("working", "done", 1100)
+    server.finished_tick(1103)
+    assert not calls
+    finishing("done", "working", 1104)                                         # it only paused
+    server.finished_tick(1120)
+    assert not calls
+    finishing("working", "done", 1105)                                         # a short last step still counts as the whole stretch
+    server.finished_tick(1112)
+    server.finished_tick(1113)
+    assert calls == [("finished", "studio/w1:p1", "Fix it")]
+
+
+def test_finished_work_that_is_no_news_stays_quiet(finishing):
+    finishing("idle", "working", 1000)
+    calls = finishing("working", "done", 1005)                                 # a blink
+    server.finished_tick(1020)
+    finishing("done", "working", 2000)
+    finishing("working", "done", 2100)
+    finishing("done", "idle", 2102)                                            # looked at on its own computer
+    server.finished_tick(2120)
+    finishing("idle", "working", 3000)
+    finishing("working", "done", 3100)
+    server.SHARED.merge({"opened": {"studio/w1:p1": 3101}}, "phone", 3101)     # open in the app
+    server.finished_tick(3120)
+    finishing("done", "working", 4000)
+    finishing("working", "blocked", 4100)                                      # asking is not finishing
+    server.finished_tick(4120)
+    server.LOOPS["x"] = {"machine": "studio", "pane": "w1:p1", "state": "running"}
+    finishing("blocked", "working", 5000)
+    finishing("working", "idle", 5100)
+    server.finished_tick(5120)
+    assert not [c for c in calls if c[0] == "finished"]
+
+
+def test_finished_alerts_never_use_up_the_ones_for_a_waiting_agent(tmp_path, monkeypatch):
+    wp = webpush.WebPush(tmp_path / "p.json", background=False)
+    monkeypatch.setattr(wp, "_recipients", lambda *a: [1])
+    monkeypatch.setattr(wp, "_safe_send", lambda *a, **k: {"sent": 1})
+    n = sum(bool(wp.notify_event("finished", f"w{i}:p1", name="x", now=1000)) for i in range(60))
+    assert n == webpush.FINISHED_PER_HOUR and wp.notify_blocked("w1:p1", now=1000)
+    assert not wp.notify_event("finished", "w1:p1", now=1020)
+    p = webpush.event_payload("finished", "mac/w1:p1", name="Fix it", workspace="proj", machine="mac", now=1)
+    assert (p["title"], p["body"], p["pane"]) == ("Finished", "Fix it · proj · mac", "mac/w1:p1")
+
+
+def test_the_same_request_waits_for_the_first_and_is_done_once(monkeypatch):
+    monkeypatch.setattr(server, "ACT_SEEN", {})
+    monkeypatch.setattr(server, "ACT_BUSY", set())
+    assert server.claim_action("a")
+    assert not server.claim_action("a", wait=0)                                # still on its way
+    got = []
+    t = threading.Thread(target=lambda: got.append(server.claim_action("a")))
+    t.start()
+    server.mark_action_seen("a")
+    server.release_action("a")
+    t.join(5)
+    assert got == [False]
+    assert server.claim_action("b")
+    server.release_action("b")                                                 # it failed, so it may be tried again
+    assert server.claim_action("b")

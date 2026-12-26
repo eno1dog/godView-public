@@ -185,7 +185,8 @@ def atomic_write_json(path, data, mode=None, **kw):
 
 ACT_SEEN = {}                      # request id -> time: short replay window for idempotent actions (a retried /later task after a lost reply)
 ACT_SEEN_LOCK = threading.Lock()
-ACT_SEEN_TTL = 600
+ACT_SEEN_TTL = 12 * 3600           # a phone may only find out much later that its message had arrived
+ACT_BUSY = set()                   # request ids being carried out right now
 ACT_SEEN_MAX = 512
 
 
@@ -219,9 +220,32 @@ def mark_action_seen(rid, now=None):
                 ACT_SEEN.pop(k, None)
 
 
+def claim_action(rid, wait=45):
+    """True when this request may be carried out now (then release_action it), False when it already was. The same request
+    sent again while the first is still on its way waits for that one."""
+    end = time.monotonic() + wait
+    while True:
+        if action_seen(rid):
+            return False
+        with ACT_SEEN_LOCK:
+            if rid in ACT_SEEN:
+                return False
+            if rid not in ACT_BUSY:
+                ACT_BUSY.add(rid)
+                return True
+        if time.monotonic() > end:
+            return False
+        time.sleep(0.1)
+
+
+def release_action(rid):
+    with ACT_SEEN_LOCK:
+        ACT_BUSY.discard(rid)
+
+
 HEALTH_LOCK = threading.Lock()
 HEALTH = {"started": time.time(), "tasks": {}, "loop_errors": {}}
-HEALTH_MAX_AGE = {"sample": 45, "watch": 180, "loops": 90, "blocked": 180, "ideas": 180, "ideas_daily": 90100}
+HEALTH_MAX_AGE = {"sample": 45, "watch": 180, "loops": 90, "blocked": 180, "finished": 30, "ideas": 180, "ideas_daily": 90100}
 
 
 def health_record(name, ok, error=None, now=None):
@@ -956,6 +980,11 @@ def notify_alert(event, key, name="", workspace="", detail="", machine="", force
 TEXT_AFTER_S = 180              # an agent waiting on you is texted only if it is STILL waiting this long: at the desk you answer first (God View notifies at once)
 BLOCKED_SINCE = {}              # pane id (local, or machine/pane) -> {"t", "name", "workspace", "sent"}
 BLOCKED_LOCK = threading.Lock()
+FINISH_AFTER_S = 6              # an agent often stops for a moment and carries on: only work that stays finished this long is news
+FINISH_MIN_S = 10               # and only if it worked at least this long
+WORKING_SINCE = {}              # agent id -> when this stretch of work began, across short stops
+FINISHING = {}                  # agent id -> {"t", "name", "workspace", "machine"}: just finished, not announced yet
+FINISH_LOCK = threading.Lock()
 
 
 STATE_LOG = {}            # session id ("machine/pane", or a hub pane) -> [[t, from, to], ...] over the last few hours: gv's timeline strips
@@ -1091,6 +1120,7 @@ def alert_events(events, machine="", now=None):
     now = now if now is not None else time.time()
     display_machine = machine or gitview.machine_name()
     note_states(events, machine, now)
+    note_finished(events, machine, display_machine, now)
     fresh = []
     with BLOCKED_LOCK:
         for e in events:
@@ -1107,6 +1137,51 @@ def alert_events(events, machine="", now=None):
             PUSH.notify_blocked(key, name=rec["name"], workspace=rec["workspace"], machine=display_machine, now=now)
         except Exception:                                  # push must never hurt the hub
             pass
+
+
+def note_finished(events, machine, display_machine, now):
+    with FINISH_LOCK:
+        for e in events:
+            key, frm, to = f"{machine}/{e.get('pane')}" if machine else str(e.get("pane")), e.get("from"), e.get("to")
+            if frm == to:
+                continue
+            if to in ("idle", "done") and frm == "working":
+                FINISHING[key] = {"t": now, "name": e.get("title") or "", "workspace": e.get("workspace") or "", "machine": display_machine}
+            else:                                          # carried on, asks something, was looked at (done -> idle), or is gone
+                FINISHING.pop(key, None)
+                if to == "working":
+                    WORKING_SINCE.setdefault(key, now)
+                elif to != "blocked":
+                    WORKING_SINCE.pop(key, None)
+
+
+def finished_tick(now=None):
+    """Announce work that stayed finished, unless someone has the agent open in the app or a loop is running it."""
+    now = now if now is not None else time.time()
+    with FINISH_LOCK:
+        due = {k: r for k, r in FINISHING.items() if now - r["t"] >= FINISH_AFTER_S}
+        since = {k: WORKING_SINCE.pop(k, None) for k in due}
+        for k in due:
+            del FINISHING[k]
+    if not due:
+        return
+    opened = SHARED.view()["opened"]
+    with LOOP_LOCK:
+        looping = {f"{x['machine']}/{x['pane']}" if x["machine"] else x["pane"] for x in LOOPS.values() if x["state"] == "running"}
+    for key, r in due.items():
+        if since[key] is not None and r["t"] - since[key] < FINISH_MIN_S or opened.get(key, 0) >= r["t"] or key in looping:
+            continue
+        PUSH.notify_event("finished", key, name=r["name"], workspace=r["workspace"], machine=r["machine"], now=now)
+
+
+def finished_forever():
+    while True:
+        try:
+            finished_tick()
+            health_record("finished", True)
+        except Exception as e:                             # one bad look must not end the alerts
+            health_record("finished", False, e)
+        time.sleep(1)
 
 
 def blocked_tick(now=None, status=None):
@@ -3959,10 +4034,18 @@ class Handler(BaseHTTPRequestHandler):
         return body if isinstance(body, dict) else None
 
     def _action(self, body):
+        req_id = request_id_of(body)
+        if not req_id:
+            return self._act(body, None)
+        if not claim_action(req_id):
+            return self._send(200, {"ok": True, "result": "already sent", "duplicate": True})
         try:
-            req_id = request_id_of(body)
-            if req_id and action_seen(req_id):
-                return self._send(200, {"ok": True, "result": "already sent", "duplicate": True})
+            return self._act(body, req_id)
+        finally:
+            release_action(req_id)
+
+    def _act(self, body, req_id):
+        try:
             audit(body.get("op"), body.get("args"), self)
             args = body.get("args") if isinstance(body.get("args"), dict) else {}
             if isinstance(args.get("pane"), str) and args["pane"].startswith("oc:"):
@@ -4281,6 +4364,8 @@ def _wait_remote(self, machine, op, args, wait_s=None, req_id=None):
     cid = enqueue_command(machine, op, args)
     rec2, still = await_command(cid, machine, wait_s or CMD_WAIT_S)
     if rec2 is None:
+        if not still and req_id and op in ("send_prompt", "send_text"):          # it was handed over: sending it again could type it twice
+            mark_action_seen(req_id)
         msg = "the machine did not pick it up in time, so it was cancelled" if still else "the machine got it but has not confirmed yet"
         return self._send(504, {"ok": False, "error": msg})
     if rec2["ok"] and req_id and op in ("send_prompt", "send_text"):
@@ -4664,6 +4749,7 @@ def main():
         threading.Thread(target=loop_forever, daemon=True).start()
         threading.Thread(target=rules_loop, daemon=True).start()
         threading.Thread(target=watch_forever, daemon=True).start()
+        threading.Thread(target=finished_forever, daemon=True).start()
         if not auth.is_loopback(args.bind) and not args.auth:
             # Same process, same state. This computer always keeps its no-password loopback door; the network address
             # needs the password and may come and go (Tailscale off, reboot): it is retried until the address exists.

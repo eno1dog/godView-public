@@ -116,7 +116,7 @@ def phones(hub, tmp_path, key, monkeypatch):  # noqa: F811
 def test_a_phone_turns_notifications_on_gets_one_and_turns_them_off(phones):
     port, apple = phones
     t, _ = sign_in(port)
-    assert get(port, "/api/app/push", t)[1] == {"available": True, "why": None, "on": False, "events": ["blocked"], "event_options": list(webpush.EVENTS)}
+    assert get(port, "/api/app/push", t)[1] == {"available": True, "why": None, "on": False, "events": ["blocked", "finished"], "event_options": list(webpush.EVENTS)}
     assert not server.PUSH.notify_blocked("w1:p1", now=1000)                                  # nobody wants any yet
     assert post(port, "/api/app/push", {"token": TOK.upper(), "env": "sandbox"}, t)[0] == 200
     assert get(port, "/api/app/push", t)[1]["on"] and TOK not in json.dumps(get(port, "/api/app/devices", t)[1])

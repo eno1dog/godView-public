@@ -32,17 +32,19 @@ BACKOFF_S = (0.5, 1.5)
 DEFAULT_SUBJECT = "mailto:godview@example.com"
 LEGACY_SUBJECTS = {"mailto:godview@localhost"}          # Apple rejects this with 403 BadJwtToken
 
-EVENTS = ("blocked", "loop", "computer", "service", "idea", "review")
-APP_DEFAULT_EVENTS = ("blocked",)                       # a phone with the app chooses its own; this is what its switch promises
-DEFAULT_EVENTS = ("blocked", "loop", "computer", "service", "review")   # ideas are opt-in: noisy as pushes
+EVENTS = ("blocked", "finished", "loop", "computer", "service", "idea", "review")
+APP_DEFAULT_EVENTS = ("blocked", "finished")                       # a phone with the app chooses its own; this is what its switch promises
+DEFAULT_EVENTS = ("blocked", "loop", "computer", "service", "review")   # ideas and finished work are opt-in: noisy as pushes
 EVENT_DELIVERY = {                                      # event -> (TTL seconds, Urgency)
     "blocked": (4 * 3600, "high"),
+    "finished": (4 * 3600, "high"),
     "loop": (12 * 3600, "high"),
     "computer": (6 * 3600, "high"),
     "service": (12 * 3600, "high"),
     "review": (24 * 3600, "normal"),
     "idea": (24 * 3600, "low"),
 }
+FINISHED_DEDUPE_S, FINISHED_PER_HOUR = 30, 40           # its own limits, so finished work never uses up the alerts for an agent waiting on you
 
 # The push services browsers actually use. Keeping a list (instead of posting to any https URL) also keeps
 # a subscription from turning the hub into an SSRF proxy for its own private network.
@@ -178,7 +180,11 @@ def event_payload(event, key, name="", workspace="", detail="", machine="", gene
     body = detail_s or generic_s or "Something needs your attention in God View"
     out = {"title": "God View", "body": body, "tag": (f"{event}:{key}"[:200] or event),
            "url": url or "/godview", "event": event, "t": t}
-    if event == "loop":
+    if event == "finished":
+        who = _join([name_s, ws_s, machine_s])
+        out["title"], out["body"] = "Finished", who or "An agent finished"
+        out["url"], out["pane"] = url or "/godview#sel=" + urllib.parse.quote(key, safe=""), key
+    elif event == "loop":
         low = detail_s.lower()
         if low.startswith("stopped:"):
             out["title"], reason = "Loop stopped", detail_s[8:].strip()
@@ -243,6 +249,7 @@ class WebPush:
         self.last = {"t": None, "ok": None, "error": None}
         self._seen = {}          # dedupe key -> time
         self._sent = []          # times of recent sends (hourly cap)
+        self._sent_finished = []  # the same for finished work, counted apart
         self._queue = queue.Queue(maxsize=64)
         self._worker = None
         self._queued_tags = set()
@@ -679,14 +686,16 @@ class WebPush:
         """Reserve dedupe + hourly-cap slots. Returns a token for _release_locked, or None if not allowed."""
         if force:
             return {"key": key, "now": now, "force": True}
-        if now - self._seen.get(key, -1e9) < alert_rules.DEDUPE_S:
+        finished = key.startswith("finished:")
+        if now - self._seen.get(key, -1e9) < (FINISHED_DEDUPE_S if finished else alert_rules.DEDUPE_S):
             return None
-        self._sent = [t for t in self._sent if now - t < 3600]
-        if len(self._sent) >= alert_rules.MAX_PER_HOUR:
+        sent = self._sent_finished if finished else self._sent
+        sent[:] = [t for t in sent if now - t < 3600]
+        if len(sent) >= (FINISHED_PER_HOUR if finished else alert_rules.MAX_PER_HOUR):
             return None
         self._seen[key] = now
         self._seen = {k: v for k, v in self._seen.items() if now - v < 3600}
-        self._sent.append(now)
+        sent.append(now)
         return {"key": key, "now": now, "force": False}
 
     def _release_locked(self, token):
@@ -696,9 +705,10 @@ class WebPush:
         key, now = token.get("key"), token.get("now")
         if self._seen.get(key) == now:
             self._seen.pop(key, None)
-        for i in range(len(self._sent) - 1, -1, -1):
-            if self._sent[i] == now:
-                self._sent.pop(i)
+        sent = self._sent_finished if key.startswith("finished:") else self._sent
+        for i in range(len(sent) - 1, -1, -1):
+            if sent[i] == now:
+                sent.pop(i)
                 break
 
     def _allow_locked(self, key, now, force=False):

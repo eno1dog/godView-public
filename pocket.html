@@ -1694,7 +1694,7 @@ function closePush(){
 function renderPush(){
   const body=$('#push-body');if(!body)return;
   const info=P.push.info;
-  const evLabels={blocked:'agent waiting on you',loop:'loop stopped or paused',review:'idea branch ready to review',computer:'computer offline or back',service:'service warning or fixed',idea:'new ideas (optional, can be noisy)'};
+  const evLabels={blocked:'agent waiting on you',finished:'agent finished (optional, can be noisy)',loop:'loop stopped or paused',review:'idea branch ready to review',computer:'computer offline or back',service:'service warning or fixed',idea:'new ideas (optional, can be noisy)'};
   let h='';
   if(!info){
     h='<div class="note">push status unavailable right now. Check the hub connection and try again.</div>';

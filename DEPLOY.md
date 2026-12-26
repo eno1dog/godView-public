@@ -61,7 +61,7 @@ The hub sends these straight to Apple with your own developer key; nothing goes 
    ```
 3. In the app, turn on notifications in Settings and send a test. No restart is needed.
 
-Each phone chooses what it hears about (at first, only agents waiting on you), apart from the choices for browsers. The limits and quiet hours are shared. They name the agent, workspace and computer only. Signing a device out also ends its notifications.
+Each phone chooses what it hears about (at first, agents that wait on you and agents that finish), apart from the choices for browsers. The limits and quiet hours are shared. They name the agent, workspace and computer only. Signing a device out also ends its notifications.
 
 ### Machine roles (optional)
 
