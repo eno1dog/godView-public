@@ -13,7 +13,11 @@ os.environ.pop("GODVIEW_DATA", None)            # a real hub's data folder is ne
 @pytest.fixture(autouse=True)
 def no_real_opencode(monkeypatch):
     import beacon
+    import godsimple
     import server
+    monkeypatch.setattr(godsimple, "PERSON", None)                                     # not the name or prefixes saved on this computer
+    monkeypatch.setattr(server.gitview, "PREFIX_FILE", os.devnull)
+    server.gitview.know_prefixes()
     monkeypatch.setattr(server.starts, "RELAY_MACHINES", ("horizon-llm",))             # the roles the made-up machines in the tests have
     monkeypatch.setattr(server.starts, "PROTECTED_NAMES", ("home-dashboard", "hermes-agent", "godview", "herdr-web", ".hermes"))
     for k, v in (("PROVIDER", "horizon-gpu"), ("DEFAULT_MODEL", "glm-5.3"), ("LABEL", "Horizon GPU"), ("FALLBACK_MODELS", ["glm-5.3"]),

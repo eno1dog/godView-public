@@ -54,6 +54,7 @@ def test_collect_tracks_state_age_and_caches_reads():
 
 def test_collect_returns_none_when_herdr_is_down(monkeypatch):
     monkeypatch.setattr(beacon, "snapshot_from_herdr", lambda: None)
+    monkeypatch.setattr(beacon.shutil, "which", lambda n: "/x/" + n)       # installed, but not answering
     assert beacon.collect("box", {}) is None
 
 
@@ -501,6 +502,8 @@ def test_project_requests_on_the_hubs_own_computer_use_the_same_validation(hub, 
     assert s == 200 and d["result"]["dirs"] == ["a"] and d["result"]["path"] == "~/Projects"
     s, d = call_token(hub, "/api/project/dirs", {"path": "/etc"})
     assert s == 400 and "home folder" in d["error"]
+    which = server.shutil.which
+    monkeypatch.setattr(server.shutil, "which", lambda n, *a, **k: "/x/herdr" if n == "herdr" else which(n, *a, **k))
     s, d = call_token(hub, "/api/project/create", {"parent": "Projects", "name": "a", "tool": "shell"})
     assert s == 400 and "already exists" in d["error"]
     m = call(hub, "GET", "/api/machines")[1]

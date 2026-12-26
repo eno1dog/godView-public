@@ -41,6 +41,7 @@ def load_state(path=None):
 
 
 import threading as _threading
+LOGIN_SHELL = next((p for p in ("/bin/zsh", "/bin/bash") if os.path.exists(p)), "/bin/sh")      # many Linux computers have no zsh
 _SAVE_LOCK = _threading.Lock()
 
 
@@ -379,7 +380,7 @@ def resume_argv(item, ssh_host=None, label=None):
         cwd=shlex.quote(cwd), label=shlex.quote(label), cmd=shlex.quote(cmd))
     if ssh_host:
         return ["ssh", "-o", "ConnectTimeout=8"] + ssh_dest(ssh_host) + ["exec $SHELL -lc " + shlex.quote(script)]
-    return ["/bin/zsh", "-lc", script]
+    return [LOGIN_SHELL, "-lc", script]
 
 
 def past_items(machines, local_name, skip=()):

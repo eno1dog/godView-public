@@ -2,6 +2,7 @@
 import base64
 import importlib.machinery
 import importlib.util
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -46,7 +47,7 @@ def test_projects_say_where_they_live_and_where_else_the_same_name_is():
 
 def test_opening_runs_on_the_sessions_own_machine():
     local = gv.open_command(CFG, {"machine": "office-laptop", "pane": "wJ:p1", "tool": "claude", "project": "milkyway"})
-    assert local[:2] == ["/bin/zsh", "-lc"] and "herdr terminal attach" in local[2] and "wJ:p1" in local[2]
+    assert local[:2] == [gv.gvtools.LOGIN_SHELL, "-lc"] and "herdr terminal attach" in local[2] and "wJ:p1" in local[2]
     remote = gv.open_command(CFG, {"machine": "mac-studio", "pane": "wE:p1", "tool": "codex", "project": "Ledger"})
     assert remote[:3] == ["ssh", "-t", "my-studio"]
     b64 = remote[3].split("echo ")[1].split(" |")[0]
@@ -56,7 +57,7 @@ def test_opening_runs_on_the_sessions_own_machine():
 
 def test_the_attach_script_is_valid_shell_for_sh_bash_and_zsh():
     s = gv.attach_script("wE:p1", "studio: codex · it's \"quoted\"")
-    for sh in ("sh", "bash", "zsh"):
+    for sh in filter(shutil.which, ("sh", "bash", "zsh")):
         assert subprocess.run([sh, "-n", "-c", s]).returncode == 0, sh
 
 
@@ -364,6 +365,9 @@ def test_other_refusals_are_not_retried():
 
 
 def test_tidy_expand_windows_are_read_only_viewers(tmp_path, monkeypatch):
+    monkeypatch.setattr(gv.sys, "platform", "linux")
+    assert gv.pop_out(CFG, {}, viewer=True) == (False, "separate windows need macOS with iTerm2: press Enter to open it here")
+    monkeypatch.setattr(gv.sys, "platform", "darwin")
     monkeypatch.setattr(gv, "HOME", str(tmp_path))
     ran = []
     monkeypatch.setattr(gv.subprocess, "run", lambda argv, **k: ran.append(argv) or subprocess.CompletedProcess(argv, 0, "41\n", ""))
