@@ -8,6 +8,7 @@ Everything goes through the `herdr` CLI, so the UI always reflects what herdr
 reports. Nothing is cached or stored on disk.
 """
 import argparse
+import base64
 import errno
 import gzip
 import hashlib
@@ -1172,6 +1173,76 @@ def finished_tick(now=None):
         if since[key] is not None and r["t"] - since[key] < FINISH_MIN_S or opened.get(key, 0) >= r["t"] or key in looping:
             continue
         PUSH.notify_event("finished", key, name=r["name"], workspace=r["workspace"], machine=r["machine"], now=now)
+
+
+LIVE_MAX_S = 8 * 3600                 # Apple ends a live status after this
+LIVE_QUIET_S = 15 * 60                # nobody works or waits for this long: take it off the Lock Screen
+LIVE_GAP_S = 4                        # at most one update in this many seconds
+
+
+def _live_name(a):
+    name = str(a.get("name") or "")
+    return re.sub(r"^\W+", "", name if name != a.get("id") and not re.fullmatch(r"(?i)\W*(claude( code)?|codex|opencode|oc)?", name) else str(a.get("workspace") or a.get("tool") or "agent"))[:40] or "agent"
+
+
+def live_state(agents, now, last=None):
+    """What the Lock Screen shows: how many wait and work, and the first few by name, as in the alerts. Never what they say."""
+    rows = []
+    for want in ("blocked", "working"):
+        some = [a for a in agents if a.get("status") == want]
+        rows += [{"name": _live_name(a), "asks": want == "blocked", "since": int(now - (a.get("since_s") or 0))}
+                 for a in sorted(some, key=lambda a: -(a.get("since_s") or 0))]
+    return {"waiting": sum(r["asks"] for r in rows), "working": sum(not r["asks"] for r in rows), "rows": rows[:4], "finished": last, "at": int(now)}
+
+
+class LiveBoard:
+    """Keeps the live status on the phones' Lock Screens current. Looks at the agents only while a phone shows one."""
+
+    def __init__(self):
+        self.was, self.last, self.sent = {}, None, {}
+
+    def tick(self, agents, now=None):
+        now = now if now is not None else time.time()
+        targets = DEVICES.live_targets(now) if AUTH_ON else []
+        self.sent = {i: s for i, s in self.sent.items() if any(i == d and s["token"] == t["token"] for d, t in targets)}
+        if not targets:
+            self.was, self.last = {}, None
+            return
+        found = agents()
+        if found is None:                                      # this look failed, which is not news
+            return
+        for a in found:
+            if self.was.get(a["id"]) == "working" and a.get("status") in ("idle", "done"):
+                self.last = {"name": _live_name(a), "at": int(now)}
+        self.was = {a["id"]: a.get("status") for a in found}
+        state = live_state(found, now, self.last)
+        shows = (state["waiting"], state["working"], tuple((r["name"], r["asks"]) for r in state["rows"]), self.last and tuple(self.last.items()))
+        for dev, target in targets:
+            s = self.sent.setdefault(dev, {"token": target["token"], "shows": None, "t": 0.0, "waiting": 0, "busy": now})
+            if state["rows"]:
+                s["busy"] = now
+            over = now - s["busy"] >= LIVE_QUIET_S or now - target["t"] >= LIVE_MAX_S
+            if not over and (now - s["t"] < LIVE_GAP_S or (shows == s["shows"] and now - s["t"] < apns.LIVE_STALE_S / 2)):
+                continue
+            ok, gone, _, _ = APNS.send_live(target, state, "high" if state["waiting"] > s["waiting"] or over else "low", end=over)
+            s["t"] = now
+            if ok:
+                s.update(shows=shows, waiting=state["waiting"])
+            if gone or over:
+                DEVICES.drop_live(dev, target)
+
+
+LIVE_BOARD = LiveBoard()
+
+
+def live_forever():
+    while True:
+        try:
+            LIVE_BOARD.tick(lambda: (digest_now() or {}).get("agents"))
+            health_record("live", True)
+        except Exception as e:                             # one bad look must not end it
+            health_record("live", False, e)
+        time.sleep(2)
 
 
 def finished_forever():
@@ -3718,6 +3789,57 @@ class Handler(BaseHTTPRequestHandler):
         audit("push_config", {"choice": "app_on" if target else "app_off"}, self)
         return self._send(200, {"ok": True, "on": bool(target)})
 
+    def _app_live(self):
+        """This device shows the live status on its Lock Screen (with the address Apple gave it), or doesn't any more (none)."""
+        b, me = self._read_json(), self._device()
+        if b is None or me is None:
+            return self._send(400, {"ok": False, "error": "only a device signed in with the app can do this"})
+        try:
+            target = {**apns.clean_target(b["token"], b.get("env")), "t": time.time()} if b.get("token") else None
+            if target and APNS.problem():
+                return self._send(409, {"ok": False, "error": APNS.problem()})
+            old = next((t for i, t in DEVICES.live_targets(time.time()) if i == me["id"]), None)
+            if old and target and isinstance(b.get("began"), (int, float)):      # a new address for the one it already shows
+                target["t"] = min(target["t"], max(old["t"], float(b["began"])))
+            if not DEVICES.set_live(me["id"], target):
+                return self._send(404, {"ok": False, "error": "no such device"})
+        except apns.ApnsError as e:
+            return self._send(400, {"ok": False, "error": str(e)})
+        except OSError:
+            return self._send(500, {"ok": False, "error": "the hub could not save that"})
+        return self._send(200, {"ok": True})
+
+    def _app_photo(self, u):
+        """Take a photo from the app and put it on the computer the agent runs on. Answers with its path there, for the
+        message to name. The hub keeps nothing of a photo that goes to another computer."""
+        self.close_connection = True                           # a refused one is not read to its end
+        if self._device() is None:
+            return self._send(400, {"ok": False, "error": "only a device signed in with the app can do this"})
+        try:
+            size = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            size = 0
+        if not 0 < size <= beacon.PHOTO_MAX:
+            return self._send(413, {"ok": False, "error": "the photo is too large"})
+        machine, _, pane = parse_qs(u.query).get("pane", [""])[0].rpartition("/")
+        if not beacon.ID_RE.match(pane):
+            return self._send(400, {"ok": False, "error": "bad pane id"})
+        data = self.rfile.read(size)
+        if len(data) != size or not beacon.photo_kind(data):
+            return self._send(400, {"ok": False, "error": "only JPEG and PNG photos"})
+        audit("photo", {"pane": f"{machine}/{pane}" if machine else pane}, self)
+        pid, step, msg = secrets.token_urlsafe(12), beacon.PHOTO_PART, ""
+        for at in range(0, size, step):
+            part, last = data[at:at + step], at + step >= size
+            if machine:
+                ok, msg = remote_op(machine, "put_photo", {"pane": pane, "id": pid, "at": at, "last": last, "data": base64.b64encode(part).decode()}, wait=20)
+            else:
+                ok, msg = beacon.save_photo(pid, at, part, last)
+            if not ok:
+                old = "put_photo" in str(msg)                      # "op 'put_photo' is not allowed"
+                return self._send(502, {"ok": False, "error": f"{machine}'s reporter is too old for photos: update it" if old else msg})
+        return self._send(200, {"ok": True, "path": msg})
+
     def _app_sync(self):
         """Take in what changed on one device: read, hidden, half-written messages. Never logged."""
         b, me = self._read_json(), self._device()
@@ -3765,6 +3887,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._app_push()
         if self.path == "/api/app/sync":
             return self._app_sync()
+        if self.path == "/api/app/live":
+            return self._app_live()
+        if self.path.startswith("/api/app/photo?"):
+            return self._app_photo(urlparse(self.path))
         if self.path == "/api/app/revoke":
             return self._app_revoke()
         if self.path == "/api/route":
@@ -4751,6 +4877,7 @@ def main():
         threading.Thread(target=rules_loop, daemon=True).start()
         threading.Thread(target=watch_forever, daemon=True).start()
         threading.Thread(target=finished_forever, daemon=True).start()
+        threading.Thread(target=live_forever, daemon=True).start()
         if not auth.is_loopback(args.bind) and not args.auth:
             # Same process, same state. This computer always keeps its no-password loopback door; the network address
             # needs the password and may come and go (Tailscale off, reboot): it is retried until the address exists.

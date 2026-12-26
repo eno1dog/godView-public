@@ -205,6 +205,8 @@ class Devices:
                 self._devices[k] = {x: r[x] for x in ("id", "name", "created", "seen")}
                 if isinstance(r.get("push"), dict) and all(isinstance(r["push"].get(x), str) for x in ("token", "env")):
                     self._devices[k]["push"] = {x: r["push"][x] for x in ("token", "env", "events") if x in r["push"]}
+                if isinstance(r.get("live"), dict) and all(isinstance(r["live"].get(x), str) for x in ("token", "env")) and isinstance(r["live"].get("t"), (int, float)):
+                    self._devices[k]["live"] = {x: r["live"][x] for x in ("token", "env", "t")}
 
     def _save_locked(self):
         """Write atomically, owner-only. Raises OSError: a device that can't be saved or removed must not look like it was."""
@@ -287,10 +289,35 @@ class Devices:
                     del r["push"]
                     self._save_locked()
 
+    def set_live(self, device_id, target):
+        """Where this device's Lock Screen status is updated ({"token", "env", "t": when it began}), or None once it is gone."""
+        with self._lock:
+            rec = next((r for r in self._devices.values() if r["id"] == device_id), None)
+            if rec is None:
+                return False
+            if rec.get("live") != target:
+                rec.pop("live", None)
+                if target:
+                    rec["live"] = dict(target)
+                self._save_locked()
+            return True
+
+    def live_targets(self, now):
+        with self._lock:
+            return [(r["id"], dict(r["live"])) for r in self._devices.values() if r.get("live") and self._live(r, now)]
+
+    def drop_live(self, device_id, target):
+        """Forget it, unless the device has begun a new one since."""
+        with self._lock:
+            for r in self._devices.values():
+                if r["id"] == device_id and (r.get("live") or {}).get("token") == target["token"]:
+                    del r["live"]
+                    self._save_locked()
+
     def list(self, now):
         """What may be shown: never a token or a push address."""
         with self._lock:
-            return sorted(({**{k: v for k, v in r.items() if k != "push"}, "notifies": "push" in r} for r in self._devices.values() if self._live(r, now)), key=lambda r: r["created"])
+            return sorted(({**{k: v for k, v in r.items() if k not in ("push", "live")}, "notifies": "push" in r} for r in self._devices.values() if self._live(r, now)), key=lambda r: r["created"])
 
     def revoke(self, device_id):
         """Sign a device out by its id. It is refused from now on even if the file can't be written (that raises OSError)."""

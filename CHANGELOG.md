@@ -11,6 +11,8 @@
 - Alert "finished": an agent that worked for a while and stays done tells your phone, with its own hourly limit. The app shows the answer itself, read from the hub. Not sent while you have that agent open in the app, or while a loop runs it.
 - A message sent again after a lost connection is never typed twice, also while the first try is still on its way.
 - `/api/chat?before=` reads the messages before a given one, as far back as the record goes. The computer the agent runs on needs this version too.
+- `POST /api/app/photo?pane=`: a photo from the app is put on the computer the agent runs on (`~/.cache/godview/photos`, for two weeks) and the message names its path. That computer's reporter needs this version too.
+- `POST /api/app/live`: the hub keeps the app's live status on the Lock Screen current: who waits, who works, who just finished. Names only, as in the alerts.
 - `GET /api/app/home`: the pet, plan limits and counts, for the iPhone and iPad app and its widget.
 
 ## 0.1.0

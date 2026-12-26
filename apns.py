@@ -15,8 +15,10 @@ import time
 from pathlib import Path
 
 HOSTS = {"production": "https://api.push.apple.com", "sandbox": "https://api.sandbox.push.apple.com"}
-TOKEN_RE = re.compile(r"^[0-9a-f]{64,200}$")
+TOKEN_RE = re.compile(r"^[0-9a-f]{64,400}$")
 JWT_TTL_S = 45 * 60                       # Apple wants a new one at least hourly, and not more than every 20 minutes
+LIVE_STALE_S = 20 * 60                    # sent again before this, even when nothing changed
+LIVE_LINGER_S = 10 * 60                   # how long the last state stays on the Lock Screen
 DEAD = {"BadDeviceToken", "Unregistered", "ExpiredToken"}
 RETRY = {429, 500, 502, 503, 504}
 
@@ -46,6 +48,14 @@ def body_of(payload):
     if payload.get("event") in ("blocked", "finished") and payload.get("pane"):
         aps["mutable-content"] = 1        # lets the app ask this hub for the request or the answer, and show it
     return {"aps": aps, **{k: payload[k] for k in ("event", "pane") if payload.get(k)}}
+
+
+def live_body(state, now, end=False):
+    """The Lock Screen's live status, in Apple's form. Marked as old by the phone itself if this hub goes quiet."""
+    aps = {"timestamp": int(now), "event": "end" if end else "update", "content-state": state, "stale-date": int(now) + LIVE_STALE_S}
+    if end:
+        aps["dismissal-date"] = int(now) + LIVE_LINGER_S
+    return {"aps": aps}
 
 
 def _quote(s):
@@ -126,15 +136,22 @@ class Apns:
 
     def send(self, target, payload, ttl, urgency):
         """(sent, phone is gone, worth retrying, error)"""
+        return self._post(target, body_of(payload), ttl, urgency, "alert",
+                          {"apns-collapse-id": hashlib.sha256(str(payload.get("tag") or "").encode()).hexdigest()[:32]})
+
+    def send_live(self, target, state, urgency, end=False):
+        """Bring the live status on one phone's Lock Screen up to date, or end it. Answers like send()."""
+        return self._post(target, live_body(state, self.clock(), end), 600, urgency, "liveactivity")
+
+    def _post(self, target, body, ttl, urgency, kind, more=None):
         try:
             settings = self._settings()
-            headers = {"authorization": "bearer " + self._token(settings), "apns-topic": settings[2], "apns-push-type": "alert",
-                       "apns-priority": "10" if urgency == "high" else "5", "apns-expiration": str(int(self.clock() + ttl)),
-                       "apns-collapse-id": hashlib.sha256(str(payload.get("tag") or "").encode()).hexdigest()[:32]}
+            headers = {"authorization": "bearer " + self._token(settings), "apns-topic": settings[2] + (".push-type.liveactivity" if kind == "liveactivity" else ""),
+                       "apns-push-type": kind, "apns-priority": "10" if urgency == "high" else "5", "apns-expiration": str(int(self.clock() + ttl)), **(more or {})}
         except ApnsError as e:
             return False, False, False, str(e)
         try:
-            code, answer = self._transport(f"{HOSTS[target['env']]}/3/device/{target['token']}", headers, json.dumps(body_of(payload)))
+            code, answer = self._transport(f"{HOSTS[target['env']]}/3/device/{target['token']}", headers, json.dumps(body))
         except (ApnsError, OSError, ValueError) as e:
             return False, False, True, str(e)[:120]
         if code == 200:

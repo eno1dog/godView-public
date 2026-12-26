@@ -3,6 +3,7 @@
 Run `godctl beacon` on every other machine. It pushes read-only status (agent, state, folder, title, the
 last few output lines) with a push-only key. Nothing here can control an agent.
 """
+import base64
 import json
 import os
 import re
@@ -804,6 +805,51 @@ def clean_label(label):
     return label if 0 < len(label) <= 60 and label.isprintable() else ""
 
 
+PHOTO_ID = re.compile(r"^[A-Za-z0-9_-]{8,40}$")
+PHOTO_PART = 120_000                   # bytes of a photo in one command
+PHOTO_MAX = 6_000_000
+PHOTO_KEEP_S = 14 * 86400
+
+
+def photo_kind(head):
+    """"jpg" or "png" by how the file begins, or None."""
+    return "jpg" if head.startswith(b"\xff\xd8\xff") else "png" if head.startswith(b"\x89PNG\r\n\x1a\n") else None
+
+
+def save_photo(pid, at, data, last, home=None):
+    """Put one part of a photo from the app where this computer's agents can read it: ~/.cache/godview/photos, only for this
+    user, for two weeks. `at` is where the part belongs. Returns (ok, the photo's path once it is whole)."""
+    if not isinstance(pid, str) or not PHOTO_ID.match(pid) or not isinstance(at, int) or not data or at < 0 or at + len(data) > PHOTO_MAX:
+        return False, "bad photo"
+    folder = os.path.join(home or os.path.expanduser("~"), ".cache", "godview", "photos")
+    part = os.path.join(folder, pid + ".part")
+    try:
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        if at == 0:
+            if not photo_kind(data):
+                return False, "only JPEG and PNG photos"
+            for f in os.listdir(folder):                         # our own old ones
+                p = os.path.join(folder, f)
+                if f.endswith((".jpg", ".png", ".part")) and time.time() - os.lstat(p).st_mtime > PHOTO_KEEP_S:
+                    os.unlink(p)
+            if os.path.lexists(part):
+                os.unlink(part)
+        fd = os.open(part, os.O_RDWR | os.O_NOFOLLOW | (os.O_CREAT | os.O_EXCL if at == 0 else 0), 0o600)
+        with os.fdopen(fd, "r+b") as f:
+            if f.seek(0, 2) != at:
+                return False, "a part of the photo is missing: send it again"
+            f.write(data)
+            f.seek(0)
+            kind = photo_kind(f.read(16))
+        if not last:
+            return True, "ok"
+        path = os.path.join(folder, f"{pid}.{kind}")
+        os.replace(part, path)
+        return True, path
+    except OSError as e:
+        return False, f"the photo could not be saved: {e.strerror}"
+
+
 def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True, allow_create=False, home=None, herdr=None):
     """Carry out one command from the hub on this computer. Only what a human could do from the God View:
     send a message, or interrupt with esc / ctrl+c. Returns (ok, message). The caller must only call this when --allow-control is on."""
@@ -848,6 +894,12 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
         return False, "controlling agents is not enabled on that computer (start its reporter with --allow-control)"
     if not ID_RE.match(pane):
         return False, "bad pane id"
+    if op == "put_photo":                                            # one part of a photo from the app, for an agent here to look at
+        try:
+            data = base64.b64decode(args.get("data") or "", validate=True)
+        except (ValueError, TypeError):
+            return False, "bad photo"
+        return save_photo(args.get("id"), args.get("at"), data, args.get("last") is True, home)
     if op == "send_prompt":
         text = args.get("text")
         if not isinstance(text, str) or not text or len(text) > 20000:
