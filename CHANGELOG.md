@@ -4,6 +4,7 @@
 
 - Sign-in for apps: each phone gets its own token, which can be listed and revoked (`/api/app/login`, `/api/app/devices`, `/api/app/revoke`).
 - Notifications for the iPhone app, sent straight from the hub to Apple with your own developer key (`apns.json`, see DEPLOY.md). Each phone chooses its own events; the limits and quiet hours are shared with the web push.
+- `GET /api/app/home`: the pet, plan limits and counts, for the iPhone and iPad app and its widget.
 
 ## 0.1.0
 

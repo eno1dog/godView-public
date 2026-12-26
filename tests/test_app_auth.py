@@ -77,6 +77,16 @@ def test_an_app_token_is_not_an_agent_key(hub):
     assert get(hub, "/api/agent/digest", t)[0] in (401, 403)
 
 
+def test_home_gives_the_app_the_pet_and_the_limits_and_nobody_else(hub, monkeypatch):
+    import gvtools
+    monkeypatch.setitem(server.PET, "profile", gvtools.pet_profile({"pet": "frog", "pet_name": "Hopper"}))
+    monkeypatch.setattr(server, "digest_now", lambda: {"counts": {"working": 1}, "attention": [], "agents": []})
+    st, d = get(hub, "/api/app/home", sign_in(hub)[0])
+    assert st == 200 and set(d) == {"pet", "limits", "counts"} and d["counts"] == {"working": 1}
+    assert d["pet"]["pet"] == "frog" and d["pet"]["name"] == "Hopper" and d["pet"]["mood"] == "working" and d["pet"]["frames"]
+    assert get(hub, "/api/app/home", "gvd_nope")[0] == 401
+
+
 def test_revoking_one_device_leaves_the_others(hub):
     a, _ = sign_in(hub, "A")
     b, bid = sign_in(hub, "B")

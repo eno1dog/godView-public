@@ -3278,6 +3278,11 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/app/devices":                  # phones and tablets signed in with the app (never their tokens)
             me = (self._device() or {}).get("id")
             return self._send(200, {"devices": [{**d, "this": d["id"] == me} for d in DEVICES.list(time.time())]})
+        if u.path == "/api/app/home":                     # what the app and its widget show at a glance: the pet, plan limits, counts
+            d = digest_now()
+            if d is None:
+                return self._send(502, {"error": "herdr snapshot failed"})
+            return self._send(200, {"pet": pet_digest(d), "limits": plan_limits_digest(), "counts": d.get("counts") or {}})
         if u.path == "/api/app/push":                     # can this hub notify the app, and does this device want it
             me = (self._device() or {}).get("id")
             why = APNS.problem()
