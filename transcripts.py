@@ -115,6 +115,13 @@ def codex_file(session_id, cwd, home=None, limit=80):
 
 def _claude_items(r):
     t = r.get("type")
+    if t == "attachment" and not r.get("isSidechain"):   # sent while it was working: never written as a normal message
+        a = r.get("attachment") or {}
+        if not isinstance(a, dict) or a.get("type") != "queued_command" or a.get("commandMode") != "prompt" or a.get("isMeta"):
+            return []
+        p = a.get("prompt")
+        s = p if isinstance(p, str) else "\n".join(str(x.get("text") or "") for x in p or [] if isinstance(x, dict) and x.get("type") == "text")
+        return [] if _skip_user_text(s) else [(r.get("uuid") or id(r), "user", _ms(r.get("timestamp") or a.get("timestamp")), {"t": "text", "text": redact(s.strip())[:TEXT_MAX]})]
     if t not in ("user", "assistant") or r.get("isSidechain") or r.get("isMeta"):
         return []
     m = r.get("message") or {}

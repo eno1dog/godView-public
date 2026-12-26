@@ -50,6 +50,17 @@ def test_claude_messages_tools_and_no_tool_output(tmp_path):
     assert "TOOL OUTPUT" not in blob and "secret thoughts" not in blob and "side" not in blob
 
 
+def test_claude_messages_sent_while_it_was_working_are_shown(tmp_path):
+    def Q(prompt, mode="prompt", **kw):
+        return {"type": "attachment", "timestamp": "2026-12-06T10:00:02Z", "uuid": "q" + str(prompt)[:20], "attachment": {"type": "queued_command", "prompt": prompt, "commandMode": mode, **kw}}
+    _claude(tmp_path, "q1", [
+        U("start"), A("m1", {"type": "text", "text": "on it"}), Q("also fix the footer"), Q([{"type": "text", "text": "and this"}, {"type": "image"}]),
+        Q("<task-notification>x", "task-notification"), Q("from another agent", isMeta=True), {"type": "attachment", "attachment": {"type": "date"}}, {"type": "attachment", "attachment": None},
+        A("m2", {"type": "text", "text": "done"})])
+    said = [(m["role"], m["items"][0]["text"]) for m in transcripts.read("claude", "q1", CWD, home=tmp_path)["messages"]]
+    assert said == [("user", "start"), ("assistant", "on it"), ("user", "also fix the footer"), ("user", "and this"), ("assistant", "done")]
+
+
 def test_claude_incremental_reads_only_new_lines(tmp_path):
     f = _claude(tmp_path, "s1", [U("hello")])
     r = transcripts.read("claude", "s1", CWD, home=tmp_path)
