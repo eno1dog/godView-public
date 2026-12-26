@@ -50,6 +50,19 @@ Pushes are generic and open the useful place in God View when tapped. Approval p
 
 The older ntfy URL and text alerts through Hermes still work independently (including the 3-minute delayed blocked fallback), so you can turn them off in `/alerts` and on the Studio once phone push is reliable; keep one SMS fallback if you want alerts while the hub is unreachable.
 
+### Notifications for the iPhone app (optional)
+
+The hub sends these straight to Apple with your own developer key; nothing goes through anyone else's server. It needs `curl` with HTTP/2 and Python's `cryptography`, as above.
+
+1. In your Apple developer account, under Keys, create a key with **Apple Push Notifications service (APNs)** and download the `.p8` file. Apple lets you download it once.
+2. Put it beside the hub's keys as `apns.p8`, with `apns.json`, both owner-only (`chmod 600`):
+   ```
+   {"team_id": "ABCDE12345", "key_id": "ABC123DEFG", "bundle_id": "com.yourname.godview", "key_file": "apns.p8"}
+   ```
+3. In the app, turn on notifications in Settings and send a test. No restart is needed.
+
+They share the events, limits and quiet hours of phone push, and name the agent, workspace and computer only. Signing a device out also ends its notifications.
+
 ### Machine roles (optional)
 
 `roles.json` beside the hub's keys (see `roles.example.json`) names computers that only relay models (`relay_machines`: watched, but no work is ever started there) and folders something runs from (`protected_names`: no agent is started inside one; God View's own folder always counts). `person` is the name the log uses for you, and `branch_prefix` names the branches of agents started for a request (`assistant/…`). Restart the hub after changing it. A file with a mistake in it stops the hub from starting, so a protection is never dropped by accident.

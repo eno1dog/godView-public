@@ -23,6 +23,8 @@ roles.json
 models.json
 alerts.json
 push.json
+apns.json
+*.p8
 proxmox.json
 router.json
 known_machines.json

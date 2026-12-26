@@ -4,6 +4,7 @@
    "MANAGER.md",
    "agent_scan.py",
    "alerts.py",
+   "apns.py",
    "assistants.example.json",
    "auth.py",
    "beacon.py",

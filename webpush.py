@@ -246,6 +246,7 @@ class WebPush:
         self._worker = None
         self._queued_tags = set()
         self._jwt_cache = {}     # (aud, subject, public key) -> (token, exp)
+        self.apps = None         # phones with the app (AppPhones), which share these events, limits and quiet hours
         self._load()
 
     # ---- state file (owner-only) ----
@@ -340,6 +341,9 @@ class WebPush:
             self._vapid = {"private": _b64u_encode(raw), "subject": validate_subject(self.subject)}
             self._save_locked()
         return self._read_key_locked(c)
+
+    def _anyone(self):
+        return bool(self._subs) or bool(self.apps and self.apps.targets())
 
     # ---- public state / subscriptions ----
     def public(self):
@@ -519,18 +523,30 @@ class WebPush:
             return False, False, last_err
         return False, False, last_err
 
+    def _deliver_app(self, phone, payload, ttl, urgency):
+        for attempt in range(self._retries + 1):
+            ok, dead, again, err = self.apps.send(phone, payload, ttl, urgency)
+            if ok or dead or not again or attempt == self._retries:
+                break
+            if self._backoff:
+                self._sleep(self._backoff[min(attempt, len(self._backoff) - 1)])
+        return ok, dead, err
+
     def _send_payload(self, payload, now=None, ttl=None, urgency=None):
-        c = _crypto()
         now = self.clock() if now is None else now
         ttl = TTL_S if ttl is None else ttl
         urgency = "high" if urgency is None else urgency
         with self._lock:
-            keys = self._ensure_vapid_locked(c)
-            subs = list(self._subs)
+            keys = self._ensure_vapid_locked(_crypto()) if self._subs else None
+            subs = list(self._subs) + (self.apps.targets() if self.apps else [])       # an app's phone is a tuple, not a dict
         if not subs:
             return {"sent": 0, "failed": 0, "dead": 0, "total": 0, "error": None}
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        deliver = lambda sub: self._deliver(sub, body, keys, now, ttl=ttl, urgency=urgency)   # noqa: E731
+
+        def deliver(sub):
+            if isinstance(sub, tuple):
+                return self._deliver_app(sub, payload, ttl, urgency)
+            return self._deliver(sub, body, keys, now, ttl=ttl, urgency=urgency)
         if len(subs) == 1:
             results = [(subs[0], deliver(subs[0]))]
         else:                                               # a dead phone must not make the others wait through retries
@@ -544,7 +560,10 @@ class WebPush:
                 sent += 1
             elif is_dead:
                 dead += 1
-                dead_eps.add(sub["endpoint"])
+                if isinstance(sub, tuple):
+                    self.apps.gone(sub)
+                else:
+                    dead_eps.add(sub["endpoint"])
                 if err:
                     dead_errors.append(err)
             else:
@@ -636,7 +655,7 @@ class WebPush:
     def _dispatch(self, payload, event, now=None, token=None):
         ttl, urgency = EVENT_DELIVERY.get(event, (TTL_S, "high"))
         with self._lock:
-            if not self._subs:
+            if not self._anyone():
                 if token is not None:
                     self._release_locked(token)
                 return False
@@ -688,7 +707,7 @@ class WebPush:
         try:
             now = self.clock() if now is None else now
             with self._lock:
-                if now < self._quiet_until or "blocked" not in self._events or not self._subs:
+                if now < self._quiet_until or "blocked" not in self._events or not self._anyone():
                     return False
                 token = self._reserve_locked(f"blocked:{key}", now)
                 if token is None:
@@ -716,7 +735,7 @@ class WebPush:
                     return False
                 if not force and event not in self._events:
                     return False
-                if not self._subs:
+                if not self._anyone():
                     return False
                 token = self._reserve_locked(f"{event}:{key}", now, force=force)
                 if token is None:
@@ -731,9 +750,9 @@ class WebPush:
             return False
 
     def test(self):
-        c = _crypto()
         with self._lock:
-            if not self._subs:
+            if not self._anyone():
                 raise PushError("no phones are subscribed yet")
-            self._ensure_vapid_locked(c)
+            if self._subs:
+                self._ensure_vapid_locked(_crypto())
         return self._safe_send(test_payload())

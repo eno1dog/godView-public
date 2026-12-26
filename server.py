@@ -34,6 +34,7 @@ import manager  # noqa: E402
 import beacon  # noqa: E402
 import agent_scan
 import alerts
+import apns
 import webpush
 import proxmox
 import loops
@@ -889,6 +890,26 @@ def remote_prompts():
 ALERTS = alerts.Alerts(DATA / "alerts.json")
 ALERTS.relay = lambda machine, title, text: remote_op(machine, "notify_text", {"text": f"{title}: {text}"}, wait=70)
 PUSH = webpush.WebPush(DATA / "push.json")
+APNS = apns.Apns(DATA / "apns.json")
+
+
+class AppPhones:
+    """The phones signed in with the app, for webpush.py to send to beside the browsers."""
+
+    def targets(self):
+        return DEVICES.push_targets(time.time()) if AUTH_ON else []
+
+    def send(self, phone, payload, ttl, urgency):
+        return APNS.send(phone[1], payload, ttl, urgency)
+
+    def gone(self, phone):
+        try:
+            DEVICES.drop_push(*phone)
+        except OSError:                                    # forgotten for now; Apple will say so again after a restart
+            pass
+
+
+PUSH.apps = AppPhones()
 PVE = proxmox.Proxmox(DATA / "proxmox.json")
 
 
@@ -3251,6 +3272,10 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/app/devices":                  # phones and tablets signed in with the app (never their tokens)
             me = (self._device() or {}).get("id")
             return self._send(200, {"devices": [{**d, "this": d["id"] == me} for d in DEVICES.list(time.time())]})
+        if u.path == "/api/app/push":                     # can this hub notify the app, and does this device want it
+            me = (self._device() or {}).get("id")
+            why = APNS.problem()
+            return self._send(200, {"available": why is None, "why": why, "on": any(i == me for i, _ in DEVICES.push_targets(time.time()))})
         if u.path == "/api/state":
             ok, d = herdr("api", "snapshot")
             if not ok and herdr_missing(d):
@@ -3540,6 +3565,24 @@ class Handler(BaseHTTPRequestHandler):
         audit("device_signed_in", {"name": dev["name"]}, self)
         return self._send(200, {"ok": True, "token": token, "device": dev})
 
+    def _app_push(self):
+        """Turn this device's notifications on (with the address Apple gave it) or off (no token)."""
+        b, me = self._read_json(), self._device()
+        if b is None or me is None:
+            return self._send(400, {"ok": False, "error": "only a device signed in with the app can do this"})
+        try:
+            target = apns.clean_target(b["token"], b.get("env")) if b.get("token") else None
+            if target and APNS.problem():
+                return self._send(409, {"ok": False, "error": APNS.problem()})
+            if not DEVICES.set_push(me["id"], target):
+                return self._send(404, {"ok": False, "error": "no such device"})
+        except apns.ApnsError as e:
+            return self._send(400, {"ok": False, "error": str(e)})
+        except OSError:
+            return self._send(500, {"ok": False, "error": "the hub could not save that"})
+        audit("push_config", {"choice": "app_on" if target else "app_off"}, self)
+        return self._send(200, {"ok": True, "on": bool(target)})
+
     def _app_revoke(self):
         """Sign out the device with this id, or the one asking when no id is given."""
         b = self._read_json()
@@ -3570,6 +3613,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(401, {"error": "sign in required"})
         if not self._token_ok():
             return self._send(403, {"error": "forbidden"})
+        if self.path == "/api/app/push":
+            return self._app_push()
         if self.path == "/api/app/revoke":
             return self._app_revoke()
         if self.path == "/api/route":

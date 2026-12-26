@@ -1,0 +1,181 @@
+"""Tests for notifications to the iPhone app (apns.py), and how they share the web push's rules."""
+import json
+import os
+import stat
+
+import pytest
+
+import apns
+import auth
+import server
+import webpush
+from test_app_auth import get, hub, post, sign_in  # noqa: F401
+from test_auth import secured  # noqa: F401
+
+ec = pytest.importorskip("cryptography.hazmat.primitives.asymmetric.ec")
+TOK, TOK2 = "ab" * 32, "cd" * 32
+PAYLOAD = webpush.blocked_payload("box/w1:p1", name="Tests", workspace="shop", machine="box", now=5)
+
+
+@pytest.fixture
+def key(tmp_path):
+    from cryptography.hazmat.primitives import serialization as s
+    k = ec.generate_private_key(ec.SECP256R1())
+    (tmp_path / "apns.p8").write_bytes(k.private_bytes(s.Encoding.PEM, s.PrivateFormat.PKCS8, s.NoEncryption()))
+    (tmp_path / "apns.json").write_text(json.dumps({"team_id": "ABCDE12345", "key_id": "ABC123DEFG", "bundle_id": "com.example.godview"}))
+    return k
+
+
+class Apple:
+    def __init__(self, *answers):
+        self.answers, self.calls = list(answers), []
+
+    def __call__(self, url, headers, body):
+        self.calls.append((url, headers, json.loads(body)))
+        a = self.answers.pop(0) if self.answers else (200, "")
+        if isinstance(a, Exception):
+            raise a
+        return a
+
+
+def test_a_notification_is_signed_and_says_nothing_private(tmp_path, key):
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+    a = Apple()
+    assert apns.Apns(tmp_path / "apns.json", a, clock=lambda: 1000).send({"token": TOK, "env": "sandbox"}, PAYLOAD, 60, "high") == (True, False, False, None)
+    url, h, body = a.calls[0]
+    assert url == "https://api.sandbox.push.apple.com/3/device/" + TOK
+    assert h["apns-topic"] == "com.example.godview" and h["apns-expiration"] == "1060" and len(h["apns-collapse-id"]) <= 64
+    assert body["aps"]["alert"] == {"title": "Approval needed", "body": "Tests · shop · box is waiting on you"} and body["pane"] == "box/w1:p1"
+    head, claims, sig = h["authorization"].split(" ")[1].split(".")
+    raw = webpush._b64u_decode(sig)
+    key.public_key().verify(encode_dss_signature(int.from_bytes(raw[:32], "big"), int.from_bytes(raw[32:], "big")), f"{head}.{claims}".encode(), ec.ECDSA(hashes.SHA256()))
+    assert json.loads(webpush._b64u_decode(claims)) == {"iss": "ABCDE12345", "iat": 1000}
+
+
+def test_the_signature_is_reused_then_renewed(tmp_path, key):
+    now, a = [1000], Apple()
+    p = apns.Apns(tmp_path / "apns.json", a, clock=lambda: now[0])
+    for t in (1000, 1000 + apns.JWT_TTL_S - 1, 1000 + apns.JWT_TTL_S):
+        now[0] = t
+        p.send({"token": TOK, "env": "production"}, PAYLOAD, 60, "high")
+    j = [c[1]["authorization"] for c in a.calls]
+    assert j[0] == j[1] != j[2]
+
+
+@pytest.mark.parametrize("answer,want", [
+    ((410, '{"reason": "Unregistered"}'), (True, False)), ((400, '{"reason": "BadDeviceToken"}'), (True, False)),
+    ((400, '{"reason": "DeviceTokenNotForTopic"}'), (False, False)), ((403, '{"reason": "InvalidProviderToken"}'), (False, False)),
+    ((403, '{"reason": "ExpiredProviderToken"}'), (False, True)), ((503, ""), (False, True)), ((500, "[]"), (False, True)), (apns.ApnsError("down"), (False, True))])
+def test_what_apple_says_decides_what_happens_next(tmp_path, key, answer, want):
+    ok, dead, again, err = apns.Apns(tmp_path / "apns.json", Apple(answer)).send({"token": TOK, "env": "production"}, PAYLOAD, 60, "high")
+    assert not ok and (dead, again) == want and err
+
+
+def test_a_hub_without_a_key_or_with_a_bad_one_says_why(tmp_path):
+    p = apns.Apns(tmp_path / "apns.json")
+    assert "not set up" in p.problem()
+    (tmp_path / "apns.json").write_text('{"team_id": "short"}')
+    assert "team_id" in p.problem()
+    (tmp_path / "apns.json").write_text(json.dumps({"team_id": "ABCDE12345", "key_id": "ABC123DEFG", "bundle_id": "com.example.godview"}))
+    assert "key file" in p.problem()
+    (tmp_path / "apns.p8").write_text("nonsense")
+    assert "not a valid" in p.problem()
+
+
+@pytest.mark.parametrize("tok,env", [("", "sandbox"), ("xyz", "sandbox"), (TOK + "/../x", "sandbox"), (TOK, "https://evil.example"), (5, "sandbox"), (TOK, None)])
+def test_bad_addresses_are_refused(tok, env):
+    with pytest.raises(apns.ApnsError):
+        apns.clean_target(tok, env)
+
+
+def test_secrets_reach_curl_on_its_input_not_its_command_line(tmp_path, monkeypatch):
+    fake = tmp_path / "curl"
+    fake.write_text(f'#!/bin/sh\necho "$@" > "{tmp_path}/args"\ncat > "{tmp_path}/input"\nprintf \'{{"reason":"x"}}\\n400\'\n')
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    assert apns.curl_post("https://api.push.apple.com/3/device/" + TOK, {"authorization": "bearer SECRET"}, '{"a": "say \\"hi\\""}') == (400, '{"reason":"x"}')
+    args, sent = (tmp_path / "args").read_text(), (tmp_path / "input").read_text()
+    assert "SECRET" not in args and TOK not in args and 'header = "authorization: bearer SECRET"' in sent
+    assert r'data-binary = "{\"a\": \"say \\\"hi\\\"\"}"' in sent
+    with pytest.raises(apns.ApnsError):
+        apns.curl_post("https://api.push.apple.com/", {"x": "a\nurl = https://evil.example"}, "{}")
+
+
+@pytest.fixture
+def phones(hub, tmp_path, key, monkeypatch):  # noqa: F811
+    apple = Apple()
+    monkeypatch.setattr(server, "APNS", apns.Apns(tmp_path / "apns.json", apple))
+    monkeypatch.setattr(server, "PUSH", webpush.WebPush(tmp_path / "push.json", transport=lambda *a: 201, background=False, sleep=lambda s: None))
+    server.PUSH.apps = server.AppPhones()
+    return hub, apple
+
+
+def test_a_phone_turns_notifications_on_gets_one_and_turns_them_off(phones):
+    port, apple = phones
+    t, _ = sign_in(port)
+    assert get(port, "/api/app/push", t)[1] == {"available": True, "why": None, "on": False}
+    assert not server.PUSH.notify_blocked("w1:p1", now=1000)                                  # nobody wants any yet
+    assert post(port, "/api/app/push", {"token": TOK.upper(), "env": "sandbox"}, t)[0] == 200
+    assert get(port, "/api/app/push", t)[1]["on"] and TOK not in json.dumps(get(port, "/api/app/devices", t)[1])
+    assert server.PUSH.notify_blocked("w1:p1", now=1000) and not server.PUSH.notify_blocked("w1:p1", now=1001)   # the shared limits apply
+    assert len(apple.calls) == 1
+    assert post(port, "/api/push/test", {}, t)[0] == 200 and len(apple.calls) == 2
+    server.PUSH.set_quiet(60, now=2000)
+    assert not server.PUSH.notify_blocked("w2:p1", now=2001)
+    assert post(port, "/api/app/push", {}, t)[0] == 200
+    assert not get(port, "/api/app/push", t)[1]["on"] and post(port, "/api/push/test", {}, t)[0] == 400
+
+
+def test_signing_a_phone_out_ends_its_notifications(phones):
+    port, _ = phones
+    t, _ = sign_in(port)
+    post(port, "/api/app/push", {"token": TOK, "env": "sandbox"}, t)
+    post(port, "/api/app/revoke", {}, t)
+    assert server.DEVICES.push_targets(server.time.time()) == []
+
+
+def test_a_phone_apple_says_is_gone_is_forgotten_and_a_hiccup_is_retried(phones):
+    port, apple = phones
+    t, _ = sign_in(port)
+    post(port, "/api/app/push", {"token": TOK, "env": "sandbox"}, t)
+    apple.answers = [(503, ""), (200, "")]
+    assert server.PUSH.notify_blocked("w1:p1", now=1000) and len(apple.calls) == 2
+    apple.answers = [(410, '{"reason": "Unregistered"}')]
+    assert not server.PUSH.notify_blocked("w2:p1", now=1000)
+    assert not get(port, "/api/app/push", t)[1]["on"]
+
+
+def test_browsers_and_apps_both_get_an_alert(phones, monkeypatch):
+    port, apple = phones
+    t, _ = sign_in(port)
+    post(port, "/api/app/push", {"token": TOK, "env": "sandbox"}, t)
+    web = []
+    monkeypatch.setattr(server.PUSH, "_transport", lambda *a: web.append(a) or 201)
+    from cryptography.hazmat.primitives import serialization as s
+    pub = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(s.Encoding.X962, s.PublicFormat.UncompressedPoint)
+    server.PUSH.subscribe({"endpoint": "https://web.push.apple.com/x", "keys": {"p256dh": webpush._b64u_encode(pub), "auth": webpush._b64u_encode(b"a" * 16)}})
+    assert server.PUSH.notify_blocked("w1:p1", now=1000) and len(web) == len(apple.calls) == 1
+
+
+def test_only_an_app_device_can_register_and_only_when_the_hub_has_a_key(phones, monkeypatch, tmp_path):
+    port, _ = phones
+    t, _ = sign_in(port)
+    assert post(port, "/api/app/push", {"token": TOK, "env": "sandbox"})[0] == 401
+    assert post(port, "/api/app/push", {"token": "zz", "env": "sandbox"}, t)[0] == 400
+    monkeypatch.setattr(server, "APNS", apns.Apns(tmp_path / "none.json"))
+    st, _, d = post(port, "/api/app/push", {"token": TOK, "env": "sandbox"}, t)
+    assert st == 409 and "not set up" in d["error"]
+
+
+def test_push_addresses_are_saved_and_belong_to_one_device(tmp_path):
+    p = tmp_path / "devices.json"
+    d = auth.Devices(p)
+    a, b = d.create("A", 0)[1]["id"], d.create("B", 0)[1]["id"]
+    x, y = {"token": TOK, "env": "sandbox"}, {"token": TOK2, "env": "sandbox"}
+    d.set_push(a, x)
+    d.set_push(b, x)                                          # the same phone signed in again
+    assert auth.Devices(p).push_targets(1) == [(b, x)]
+    d.set_push(b, y)
+    d.drop_push(b, x)                                         # a late "gone" about the old address
+    assert d.push_targets(1) == [(b, y)] and not d.set_push("nobody", x)

@@ -188,7 +188,7 @@ class Devices:
     def __init__(self, path=None, record=None, ttl=REMEMBER_TTL):
         self.path, self.ttl = Path(path) if path else None, ttl
         self._pw = _token_key((record or {}).get("hash"))
-        self._devices, self._lock = {}, threading.Lock()      # hashed token -> {id, name, created, seen}
+        self._devices, self._lock = {}, threading.Lock()      # hashed token -> {id, name, created, seen, push?}
         if self.path:
             self._load()
 
@@ -203,6 +203,8 @@ class Devices:
             if (len(k) == 64 and isinstance(r, dict) and all(isinstance(r.get(x), str) for x in ("id", "name"))
                     and all(isinstance(r.get(x), (int, float)) for x in ("created", "seen"))):
                 self._devices[k] = {x: r[x] for x in ("id", "name", "created", "seen")}
+                if isinstance(r.get("push"), dict) and all(isinstance(r["push"].get(x), str) for x in ("token", "env")):
+                    self._devices[k]["push"] = {x: r["push"][x] for x in ("token", "env")}
 
     def _save_locked(self):
         """Write atomically, owner-only. Raises OSError: a device that can't be saved or removed must not look like it was."""
@@ -256,9 +258,39 @@ class Devices:
                     pass
             return dict(rec)
 
-    def list(self, now):
+    def set_push(self, device_id, target):
+        """Where to send this device's notifications ({"token", "env"}), or None to stop. Kept with the sign-in, so
+        signing a device out also ends its notifications. An address belongs to one device: the newest one."""
         with self._lock:
-            return sorted((dict(r) for r in self._devices.values() if self._live(r, now)), key=lambda r: r["created"])
+            rec = next((r for r in self._devices.values() if r["id"] == device_id), None)
+            if rec is None:
+                return False
+            if rec.get("push") != target:
+                for r in self._devices.values():
+                    if r is rec or (target and r.get("push") == target):
+                        r.pop("push", None)
+                if target:
+                    rec["push"] = dict(target)
+                self._save_locked()
+            return True
+
+    def push_targets(self, now):
+        """[(device id, target)] for every signed-in device that wants notifications."""
+        with self._lock:
+            return [(r["id"], dict(r["push"])) for r in self._devices.values() if r.get("push") and self._live(r, now)]
+
+    def drop_push(self, device_id, target):
+        """Forget an address Apple says is gone, unless the device has given a new one since."""
+        with self._lock:
+            for r in self._devices.values():
+                if r["id"] == device_id and r.get("push") == target:
+                    del r["push"]
+                    self._save_locked()
+
+    def list(self, now):
+        """What may be shown: never a token or a push address."""
+        with self._lock:
+            return sorted(({**{k: v for k, v in r.items() if k != "push"}, "notifies": "push" in r} for r in self._devices.values() if self._live(r, now)), key=lambda r: r["created"])
 
     def revoke(self, device_id):
         """Sign a device out by its id. It is refused from now on even if the file can't be written (that raises OSError)."""
