@@ -1,0 +1,2210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
+<link rel="icon" href="/icons/god.svg" type="image/svg+xml">
+<link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="icon" href="/icons/favicon-16.png" sizes="16x16" type="image/png">
+<link rel="shortcut icon" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="manifest" href="/manifest-pocket.webmanifest">
+<meta name="theme-color" content="#000000">
+<script src="/godview-themes.js"></script>
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="God View Pocket">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="herdr-token" content="__TOKEN__">
+<meta name="herdr-build" content="__BUILD__">
+<title>God View Pocket</title>
+<style>
+/* God View Pocket: the phone-first page. Waiting, ready, working and idle in gv's order; read, answer and message
+   with one thumb. Same hub, same actions, same guards, same theme as the God View. */
+:root{
+  --bg:#000; --panel:#000; --panel2:#0a0a0a; --line:#1c1c1c; --line2:#333;
+  --text:#d6e2ee; --muted:#6a7b8e; --dim:#36424f; --soft:#aab8c6;
+  --working:#38e8ff; --blocked:#ffb020; --idle:#5b6b7f; --done:#4ade80; --unknown:#3b4656; --bad:#ff5d6c;
+  --sub:var(--muted);
+  --mono:ui-monospace,"SF Mono",Menlo,"JetBrains Mono",Consolas,monospace;
+  --kh:60px; --top-h:61px;
+}
+@supports (color:color-mix(in srgb,#000,#fff)){
+  :root{--sub:color-mix(in srgb,var(--muted) 62%,var(--text))}
+}
+*{box-sizing:border-box;margin:0;border-radius:0!important;-webkit-tap-highlight-color:transparent}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%;touch-action:manipulation;overscroll-behavior:none}
+html,body{background:var(--bg);color:var(--text);font:15px/1.5 var(--mono);height:100%;overflow:hidden;overscroll-behavior:none}
+body{position:fixed;inset:0;width:100%;overflow:hidden}
+a{color:var(--working)}
+button{font:inherit;font-size:12.5px;letter-spacing:.05em;text-transform:uppercase;color:inherit;background:transparent;border:1px solid var(--line2);padding:10px 12px;cursor:pointer;min-height:44px;touch-action:manipulation}
+button:active{border-color:var(--working);color:var(--working)}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--working);outline-offset:1px}
+input,textarea{font:inherit;font-size:16px;line-height:1.4;color:var(--text);background:var(--panel2);border:1px solid var(--line2);padding:10px 11px;width:100%;outline:none;-webkit-appearance:none;appearance:none}
+input:focus,textarea:focus{border-color:var(--working)}
+input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}
+textarea{resize:none}
+pre{white-space:pre-wrap;word-break:break-word}
+.sp{flex:1;min-width:0}
+.muted{color:var(--sub)}
+.dim{color:var(--muted)}
+.btn-ok{background:var(--done);color:var(--bg);border-color:var(--done);font-weight:700}
+.btn-ok:active{color:var(--bg);filter:brightness(1.15)}
+.btn-no:active{border-color:var(--bad);color:var(--bad)}
+.btn-work{border-color:var(--working);color:var(--working)}
+.s-blocked{--c:var(--blocked)}.s-working{--c:var(--working)}.s-idle{--c:var(--idle)}.s-done{--c:var(--done)}.s-unknown{--c:var(--unknown)}.s-ready{--c:var(--done)}
+.hidden{display:none!important}
+
+#app{position:fixed;top:var(--vvtop,0px);left:0;right:0;max-width:760px;margin:0 auto;height:var(--vvh,100dvh);min-height:0;display:flex;flex-direction:column;overflow:hidden;padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right);padding-bottom:calc(var(--kh) + env(safe-area-inset-bottom))}
+
+/* header */
+#top{position:sticky;top:0;z-index:12;display:flex;align-items:center;gap:7px;padding:calc(8px + env(safe-area-inset-top)) 10px 8px;border-bottom:1px solid var(--line);background:var(--bg);min-width:0}
+#top .logo{font-weight:700;letter-spacing:.18em;font-size:13px;color:var(--working);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+#top .logo span{color:var(--sub);letter-spacing:.1em}
+#cnt{display:flex;gap:9px;font-size:12px;color:var(--sub);white-space:nowrap;min-width:0;flex:none}
+#cnt b{font-weight:700;color:var(--text)}
+#cnt .w,#cnt .w b{color:var(--blocked)}
+#top button{padding:7px 8px;font-size:12px;min-height:44px;letter-spacing:.04em}
+#top a.full{color:var(--sub);text-decoration:none;font-size:12px;padding:0 3px;white-space:nowrap;min-height:44px;min-width:44px;border:1px solid var(--line2);display:inline-flex;align-items:center;justify-content:center}
+#top a.full:active{border-color:var(--working);color:var(--working)}
+.pip{width:8px;height:8px;border-radius:50%!important;background:var(--unknown);flex:none}
+.pip.on{background:var(--done)}.pip.off{background:var(--bad)}
+#upd{position:fixed;left:50%;transform:translateX(-50%);top:calc(var(--vvtop,0px) + var(--top-h) + var(--net-h,0px) + 6px);z-index:60;background:var(--bg);border:1px solid var(--working);color:var(--working);padding:10px 15px;font-size:13px;min-height:44px;max-width:92vw}
+#net{position:sticky;top:var(--top-h,61px);z-index:11;flex:none;display:flex;align-items:center;gap:7px;padding:8px 11px;border-bottom:1px solid var(--blocked);background:var(--panel2);color:var(--blocked);font-size:12.5px;line-height:1.4;overflow-wrap:anywhere}
+#net::before{content:"▲";flex:none}
+#net.hidden{display:none}
+
+/* quick start */
+#qs{flex:none;max-height:calc(100% - var(--top-h,61px) - var(--net-h,0px));overflow-y:auto;overscroll-behavior:contain;border-bottom:1px solid var(--line);padding:10px 10px 9px;background:var(--panel)}
+#qs.compact{padding:7px 10px}
+#qs-bar{display:none;width:100%;align-items:center;justify-content:space-between;gap:8px;min-height:46px;padding:9px 12px;text-transform:none;letter-spacing:0;font-size:14.5px;color:var(--text)}
+#qs-bar .qbs{color:var(--sub);font-size:11.5px;letter-spacing:.09em;text-transform:uppercase}
+#qs.compact #qs-body{display:none}
+#qs.compact #qs-bar{display:flex}
+#qs .qh{font-size:12px;letter-spacing:.12em;color:var(--sub);margin-bottom:6px;display:flex;align-items:center;justify-content:space-between}
+#qs .qh #q-close{min-height:36px;padding:4px 12px;border-color:transparent;color:var(--sub);font-size:14px}
+#qs .qlab{font-size:11px;letter-spacing:.12em;color:var(--sub);margin:11px 0 5px}
+#q-in{min-height:68px;max-height:30vh;background:var(--bg);font-size:16px}
+#q-route{margin-top:7px;font-size:13px;line-height:1.45;color:var(--text);min-height:0;overflow-wrap:anywhere}
+#q-route:empty{display:none}
+#q-route .why{color:var(--sub)}
+#q-route .qwhy{color:var(--sub);font-size:12px;margin:2px 0 4px}
+.qdest{display:flex;align-items:center;gap:9px;width:100%;text-align:left;text-transform:none;letter-spacing:0;font-size:14px;padding:9px 10px;margin-top:-1px;min-height:48px}
+.qdest .rb{flex:none;width:14px;height:14px;border:1px solid var(--line2);border-radius:50%}
+.qdest.on{border-color:var(--working);position:relative;z-index:1}
+.qdest.on .rb{border-color:var(--working);background:radial-gradient(var(--working) 0 4px,transparent 5px)}
+.qdest .dn{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.qdest .dt{margin-left:auto;color:var(--sub);font-size:12px;white-space:nowrap;flex:none}
+.qdest:disabled{opacity:.45}
+#q-list{margin-top:4px;display:flex;flex-direction:column;gap:0}
+.qr{display:flex;align-items:baseline;gap:7px;padding:10px 4px;border-bottom:1px solid var(--line);cursor:pointer;min-width:0;font-size:13.5px;min-height:44px}
+.qr .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto}
+.qr .mc{color:var(--sub);font-size:12.5px;white-space:nowrap}
+.qr .pa{margin-left:auto;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:42%;direction:ltr}
+.qr .nm{flex:0 0 auto;max-width:62%}
+@media(max-width:560px){.qr .pa{display:none}.qr .mc:last-child{margin-left:auto}}
+.qr.on{background:var(--panel2);box-shadow:inset 2px 0 0 var(--working)}
+.qr.no{opacity:.7}
+.qfoot{display:flex;align-items:center;gap:6px;margin-top:9px;flex-wrap:wrap}
+#q-tool{display:flex;gap:0}
+#q-tool button{flex:1 1 0;border-right-width:0;padding:10px 6px;min-height:48px;text-transform:none;letter-spacing:.02em;font-size:14px}
+#q-tool button:last-child{border-right-width:1px}
+#q-tool button.on{background:var(--working);color:var(--bg);border-color:var(--working);font-weight:700}
+#q-tool.cont button.on{background:transparent;color:var(--working);box-shadow:inset 0 0 0 1px var(--working)}
+#q-go{display:block;width:100%;margin-top:11px;min-height:50px;font-size:14px;text-transform:none;letter-spacing:.02em;line-height:1.35;overflow-wrap:anywhere}
+#qs .qfoot{justify-content:flex-end;margin-top:6px}
+#q-new{border-color:transparent;color:var(--sub);text-transform:none;letter-spacing:.02em}
+#q-status{font-size:13px;color:var(--sub);min-height:0;margin-top:5px;overflow-wrap:anywhere}
+#q-status:empty{display:none}
+#q-status .err{color:var(--bad)}
+#q-status .ok{color:var(--done)}
+#q-newbox{margin-top:9px;border:1px solid var(--line2);padding:10px;display:flex;flex-direction:column;gap:8px;background:var(--bg)}
+#q-newbox .row{display:flex;gap:7px}
+#q-newbox .row button{flex:1 1 auto}
+#q-newbox label{font-size:12px;letter-spacing:.08em;color:var(--sub);text-transform:uppercase}
+
+/* list */
+#list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding-bottom:18px}
+.lsec{display:flex;align-items:baseline;gap:8px;padding:11px 12px 6px;font-size:11.5px;letter-spacing:.15em;color:var(--sub);border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5}
+.lsec b{font-weight:600;color:var(--sub)}.lsec.sec-blocked b{color:var(--blocked)}.lsec.sec-ready b{color:var(--done)}
+#l-clear{align-self:center;min-height:36px;padding:4px 9px;margin:-6px 0 -4px;font-size:12px;letter-spacing:.02em;text-transform:none;color:var(--sub)}
+.lsec .n{margin-left:auto;letter-spacing:.04em;color:var(--sub);font-size:12px}
+.rowi{position:relative;padding:12px 12px 12px 15px;border-bottom:1px solid var(--line);cursor:pointer;min-width:0}
+.rowi::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--c,var(--line2));opacity:.7}
+.rowi:active{background:var(--panel2)}
+.rowi{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.rowi.pressing{background:var(--panel2);transition:background .35s}
+#rowmenu .sb{display:flex;flex-direction:column;gap:8px}
+#rowmenu .sb button{min-height:50px;text-align:left;padding:10px 14px;font-size:15px}
+#rowmenu .rmn{color:var(--sub);font-size:13px;line-height:1.5;margin-bottom:4px;overflow-wrap:anywhere}
+.lhid{display:flex;justify-content:center;padding:10px 0 18px}
+.lhid button{min-height:40px;font-size:12.5px;color:var(--sub);border-color:var(--line)}
+.rowi.hid{opacity:.55}
+.rowi.sel{background:var(--panel2);box-shadow:inset 0 0 0 1px var(--c,var(--line2))}
+.rowi.s-blocked::before{opacity:1}
+.rowi .l1{display:flex;align-items:baseline;gap:7px;min-width:0}
+.rowi .gl{flex:none;color:var(--c);width:1.1em;text-align:center;font-size:14px}
+.rowi.s-blocked .gl{animation:pulse 1.2s steps(2) infinite}
+@keyframes pulse{50%{opacity:.25}}
+.rowi .nm{font-weight:600;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:15px}
+.rowi .k{flex:none;color:var(--sub);font-size:12px;white-space:nowrap}
+.rowi .l2{display:flex;gap:4px 8px;flex-wrap:wrap;color:var(--sub);font-size:12.5px;padding-left:1.7em;margin-top:2px;min-width:0}
+.rowi .l3{color:var(--sub);font-size:13px;line-height:1.45;padding-left:1.7em;margin-top:4px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.rowi.s-blocked .l3{color:var(--blocked)}.rowi.s-ready .l3{color:var(--done)}
+.rowi .mg{font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--bg);background:var(--done);padding:1px 5px;flex:none}
+.rowi .rule{font-size:12px;color:var(--done);padding-left:1.7em;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rowi .askbox{margin:8px 0 0 1.7em;border:1px solid var(--blocked);padding:9px 10px;background:var(--bg)}
+.rowi .askbox .sm{font-size:13.5px;line-height:1.45;color:var(--text);white-space:normal;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.rowi .askbox .sm b{color:var(--blocked)}
+.rowi .askbox .btns{display:flex;gap:7px;margin-top:8px;flex-wrap:wrap}
+.rowi .askbox .btns button{min-height:44px;flex:1 1 auto;padding:8px 10px}
+.listempty{padding:28px 15px;color:var(--sub);line-height:1.7;font-size:14.5px}
+
+/* sticky thumb bar */
+#keys{position:fixed;left:0;right:0;bottom:0;z-index:40;display:flex;justify-content:center;background:var(--bg);border-top:1px solid var(--line2);padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right);padding-bottom:env(safe-area-inset-bottom)}
+#keys .kb{display:flex;width:100%;max-width:760px;height:var(--kh)}
+#keys button{flex:1;min-width:0;border:0;border-right:1px solid var(--line);padding:4px 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:0;text-transform:none;letter-spacing:0}
+#keys button:last-child{border-right:0}
+#keys button b{font-size:16px;line-height:1.1}
+#keys button span{font-size:clamp(11px,2.9vw,11.5px);letter-spacing:0;color:var(--sub);white-space:nowrap}
+#keys button:active{background:var(--panel2)}
+#keys button.y b{color:var(--done)}#keys button.n b{color:var(--bad)}#keys button.W b{color:var(--working)}
+
+/* detail view */
+#view{position:fixed;top:var(--vvtop,0px);bottom:calc(var(--kh) + env(safe-area-inset-bottom));left:0;right:0;z-index:30;background:var(--bg);display:none;flex-direction:column}
+#view.on{display:flex}
+#view .inner{width:100%;max-width:760px;margin:0 auto;display:flex;flex-direction:column;min-height:0;flex:1;padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
+.vh{flex:none;display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"gl name close" "sub sub close";align-items:center;column-gap:8px;row-gap:1px;padding:calc(8px + env(safe-area-inset-top)) 10px 8px;border-bottom:1px solid var(--line);min-width:0}
+.vh .gl{grid-area:gl;color:var(--c);font-size:15px}
+.vh b{grid-area:name;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.vh .sub{grid-area:sub;color:var(--sub);font-size:12.5px;line-height:1.35;overflow-wrap:anywhere;min-width:0}
+.vh button{grid-area:close;align-self:center;padding:0;min-height:44px;min-width:44px;font-size:16px;line-height:1}
+#v-agent{flex:none;display:flex;align-items:center;padding:6px 10px;border-bottom:1px solid var(--line)}
+#v-agent.hidden,body.kb-open #v-agent{display:none}
+#v-agent .al{font-size:11px;letter-spacing:.12em;color:var(--sub);margin-right:9px}
+#v-agent button{flex:1 1 0;min-height:44px;padding:6px 4px;border-right-width:0;text-transform:none;letter-spacing:.02em;font-size:13.5px;color:var(--sub)}
+#v-agent button:last-child{border-right-width:1px}
+#v-agent button.on{color:var(--working);box-shadow:inset 0 0 0 1px var(--working);font-weight:700;opacity:1}
+#v-tabs{flex:none;display:flex;border-bottom:1px solid var(--line)}
+#v-tabs button{flex:1;border:0;border-bottom:2px solid transparent;padding:12px 4px;min-height:46px;color:var(--muted);letter-spacing:.1em;font-size:13px}
+#v-tabs button.on{color:var(--working);border-bottom-color:var(--working);font-weight:700}
+#v-need{flex:none}
+#v-need:empty{display:none}
+#v-need .nb{margin:9px 10px 0;padding:10px 11px;border:1px solid var(--blocked);background:var(--panel2)}
+#v-need .nb .h{font-size:11.5px;letter-spacing:.1em;color:var(--blocked);margin-bottom:4px}
+#v-need .nb .q{font-size:13.5px;line-height:1.45;white-space:normal;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+#v-need .nb .btns{display:flex;gap:7px;margin-top:8px;flex-wrap:wrap}
+#v-need .nb .btns button{flex:1 1 auto;min-height:44px}
+#v-body{flex:1;min-height:0;display:flex;flex-direction:column}
+.vtab{display:none;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:11px 10px 22px}
+.vtab.on{display:block}
+#v-chat.on{display:flex;flex-direction:column;overflow:hidden;padding:0}
+#v-term.on{display:flex;flex-direction:column;overflow:hidden;padding:0}
+#v-read .card{border:1px solid var(--line2);background:var(--panel);padding:12px;margin-bottom:11px}
+#v-read .card.ask{border-color:var(--blocked)}
+#v-read .head{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;color:var(--sub);font-size:12px;letter-spacing:.07em;text-transform:uppercase;margin-bottom:7px}
+#v-read .head b{color:var(--blocked)}
+#v-read .summary{white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.55}
+#v-read .summary .cmd{color:var(--blocked);font-weight:700}
+#v-read .summary .ln{padding:1px 0}
+#v-read .opts{display:flex;flex-direction:column;gap:8px;margin-top:11px}
+#v-read .opts button{text-align:left;padding:11px 12px;min-height:46px;white-space:normal;text-transform:none;letter-spacing:0;font-size:14.5px;line-height:1.4}
+#v-read .opts .desc{display:block;color:var(--sub);font-size:13px;margin-top:3px}
+#v-read .mkrule{width:100%;margin-top:8px;padding:9px 12px;min-height:44px;text-align:left;text-transform:none;letter-spacing:0;font-size:13px;line-height:1.4;color:var(--sub)}
+#v-read .qtext{display:flex;gap:8px;margin-top:10px}
+#v-read .qtext input{flex:1;min-width:0}
+#v-read .qtext button{flex:none;min-width:72px}
+#v-read .msgcard{color:var(--sub);font-size:14px;line-height:1.6}
+#v-read .kv{display:grid;grid-template-columns:9ch minmax(0,1fr);gap:2px 8px;font-size:13px;color:var(--sub);padding:1px 0}
+#v-read .kv span:first-child{color:var(--muted)}
+#v-read .kv span:last-child{overflow-wrap:anywhere}
+#v-read .screen{font:13px/1.5 var(--mono);color:var(--soft);background:var(--bg);border:1px solid var(--line);padding:9px 10px;white-space:pre-wrap;overflow-wrap:anywhere}
+#v-read .rulebadge{color:var(--done);font-size:13.5px;line-height:1.5;margin-bottom:8px;white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* chat */
+#v-chatlog{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:12px 11px 16px;font-size:14.5px;line-height:1.6}
+.cm{margin:0 0 15px;overflow-wrap:anywhere}
+.cm .r{display:block;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin-bottom:3px}
+.cm.user{border-left:2px solid var(--blocked);padding:2px 0 2px 9px;white-space:pre-wrap}
+.cm.user .r{color:var(--blocked)}
+.cm.assistant .r{color:var(--done)}
+.cm.pend{opacity:.6}
+.cm p{margin:0 0 9px}.cm ul,.cm ol{margin:0 0 9px;padding-left:20px}.cm blockquote{margin:0 0 9px;padding-left:10px;border-left:1px solid var(--line2);color:var(--sub)}
+.cm code{background:color-mix(in srgb,var(--line) 60%,transparent);padding:0 3px}
+.mdcodebox{margin:0 0 9px;border:1px solid var(--line);background:var(--bg)}
+.mdcodebar{display:flex;align-items:center;justify-content:space-between;padding:4px 5px 4px 10px;border-bottom:1px solid var(--line)}
+.mdcodebar::before{content:"code";font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.mdcodebar .copy{font-size:12px;padding:4px 10px;min-height:40px}
+.cm pre.mdcode{margin:0;padding:10px 11px;overflow-x:auto;white-space:pre;font-size:13px;line-height:1.45}
+.cm pre.mdcode code{background:none;padding:0}
+.cm table{border-collapse:collapse;margin:0 0 9px;font-size:13px;display:block;max-width:100%;overflow-x:auto}.cm th,.cm td{border:1px solid var(--line);padding:4px 6px;text-align:left}
+.cm .mdh{color:var(--working);margin:8px 0 5px}.cm hr{border:0;border-top:1px solid var(--line)}
+.ct{color:var(--sub);font-size:13px;margin:3px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ct b{color:var(--muted);font-weight:normal}
+details.ctg{margin:3px 0 7px}details.ctg summary{cursor:pointer;color:var(--sub);font-size:13px;list-style:none;min-height:40px;padding:8px 0}details.ctg summary::-webkit-details-marker{display:none}
+.cwk{color:var(--working);font-size:13.5px}.cwk i{font-style:normal;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.inrow{flex:none;display:flex;gap:7px;padding:9px 10px;border-top:1px solid var(--line);background:var(--bg);align-items:flex-end}
+.inrow textarea,.inrow input{flex:1;min-width:0;background:var(--bg)}
+.inrow button{flex:none;min-height:46px}
+#v-chat .inrow textarea{min-height:46px;max-height:30vh}
+.mic{flex:none;min-height:46px;min-width:46px;padding:0 10px;font-size:18px;line-height:1}
+.mic.on{border-color:var(--bad);color:var(--bad);animation:blink 1s steps(1) infinite}
+.micwrap{position:relative}.micwrap .mic{position:absolute;right:6px;bottom:6px;min-height:40px;min-width:40px;background:var(--bg)}
+.micwrap #q-in{padding-right:54px}
+#v-chatwarn{flex:none;color:var(--bad);font-size:13px;padding:2px 10px 4px}
+#v-chatwarn:empty{display:none}
+
+/* terminal */
+#v-termwarn{flex:none;margin:9px 10px 0;padding:10px 11px;border:1px solid var(--blocked);font-size:13.5px;line-height:1.45;display:none;flex-wrap:wrap;gap:7px;align-items:center}
+#v-termwarn.on{display:flex}
+#v-termwarn b{color:var(--blocked)}
+#v-termwarn .grow{flex:1 1 100%;min-width:0;color:var(--sub);white-space:pre-wrap;overflow-wrap:anywhere}
+#v-termwarn button{min-height:44px}
+#v-termscr{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch;margin:0;padding:10px 11px;font:12px/1.45 var(--mono);color:var(--soft);background:var(--bg)}
+#v-termkeys{flex:none;display:flex;gap:6px;padding:7px 10px;border-top:1px solid var(--line);overflow-x:auto}
+#v-termkeys button{flex:none;padding:9px 12px;min-height:44px;font-size:12.5px}
+#v-term .inrow{border-top:0}
+
+/* sheets (rules, push) */
+.ov{position:fixed;top:var(--vvtop,0px);left:0;right:0;height:var(--vvh,100dvh);z-index:50;background:rgba(0,0,0,.72);display:none;align-items:flex-end;justify-content:center}
+.ov.on{display:flex}
+.sheet{width:100%;max-width:760px;max-height:88vh;max-height:min(90dvh,calc(var(--vvh,100dvh) - 6px));background:var(--bg);border-top:1px solid var(--line2);display:flex;flex-direction:column;padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right);padding-bottom:env(safe-area-inset-bottom)}
+.sheet .sh{flex:none;display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid var(--line)}
+.sheet .sh b{font-size:13px;letter-spacing:.14em;color:var(--working)}
+.sheet .sh button{padding:8px 12px;min-height:44px}
+.sheet .sb{overflow-y:auto;overscroll-behavior:contain;padding:12px 12px 22px;font-size:14px;line-height:1.6}
+.sheet .note{color:var(--sub);font-size:13.5px;line-height:1.55;margin-bottom:12px}
+.sheet .note b{color:var(--text)}
+.rl{border:1px solid var(--line);padding:10px 11px;margin-bottom:9px}
+.rl .rp{color:var(--working);font-size:12.5px;letter-spacing:.06em}
+.rl .rq{font-size:14px;line-height:1.45;font-weight:600;white-space:pre-wrap;overflow-wrap:anywhere;margin:3px 0 6px}
+.rl .rm{display:flex;gap:8px;align-items:center;flex-wrap:wrap;color:var(--sub);font-size:12.5px}
+.rl .rm button{margin-left:auto;padding:7px 10px;min-height:44px;font-size:11.5px}
+.frow{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.frow input{flex:1 1 120px}
+.frow button{flex:none}
+#rules-projects{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
+#rules-projects:empty{display:none}
+#rules-projects button{padding:7px 11px;min-height:44px;font-size:12.5px;letter-spacing:0;text-transform:none;border-color:var(--line2)}
+#rules-projects button.on{border-color:var(--working);color:var(--working);background:var(--panel2)}
+#rules-projects .none{color:var(--sub);font-size:12.5px;padding:4px 0}
+#rules-err{color:var(--bad);font-size:13px;min-height:0;margin-top:6px}
+#rules-err:empty{display:none}
+.sec{font-size:11.5px;letter-spacing:.14em;color:var(--sub);margin:16px 0 7px;border-bottom:1px solid var(--line);padding-bottom:4px}
+.sec:first-child{margin-top:0}
+.cf{display:flex;align-items:center;gap:10px;min-height:44px;padding:6px 0;font-size:14px}
+.cf input{width:22px;height:22px;padding:0;flex:none;accent-color:var(--working);background:var(--bg);border:1px solid var(--line2);position:relative;cursor:pointer;border-radius:0}
+.cf input:checked{border-color:var(--working)}
+.cf input:checked::after{content:"✓";position:absolute;inset:0;display:grid;place-items:center;color:var(--working);font:700 16px var(--mono);line-height:1}
+.cf input:disabled{opacity:.5}
+.pbtns{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.pbtns button{min-height:44px}
+
+/* confirm + toast */
+#cfm{position:fixed;top:var(--vvtop,0px);left:0;right:0;height:var(--vvh,100dvh);z-index:70;background:rgba(0,0,0,.78);display:none;align-items:center;justify-content:center;padding:12px}
+#cfm.on{display:flex}
+.cfm{width:100%;max-width:560px;max-height:88vh;max-height:min(90dvh,calc(var(--vvh,100dvh) - 6px));background:var(--bg);border:1px solid var(--line2);display:flex;flex-direction:column}
+.cfm .ch{padding:12px 14px;border-bottom:1px solid var(--line);font-size:13px;letter-spacing:.1em;color:var(--blocked);font-weight:700;text-transform:uppercase}
+.cfm .cb{padding:12px 14px;overflow-y:auto;overscroll-behavior:contain;font-size:14.5px;line-height:1.55}
+.cfm .cb .who{color:var(--sub);font-size:13px;margin-bottom:8px;overflow-wrap:anywhere}
+.cfm .cb pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13.5px/1.5 var(--mono);background:var(--panel2);border:1px solid var(--line);padding:10px 11px;margin:0 0 9px}
+.cfm .cb .pick{font-size:13.5px;color:var(--sub)}
+.cfm .cb .pick b{color:var(--text)}
+.cfm .cb input{margin-top:9px}
+.cfm .cf{display:flex;gap:8px;padding:10px 12px;border-top:1px solid var(--line)}
+.cfm .cf button{flex:1;min-height:46px}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--kh) + env(safe-area-inset-bottom) + 14px);z-index:80;background:var(--bg);border:1px solid var(--line2);color:var(--text);padding:10px 15px;font-size:13.5px;line-height:1.4;max-width:min(92vw,560px);opacity:0;pointer-events:none;transition:opacity .15s}
+#toast.on{opacity:1}#toast.bad{border-color:var(--bad);color:var(--bad)}
+/* keyboard open (iOS Safari resizes visualViewport, not the layout viewport): the app is a visual-viewport shell,
+   the thumb bar hides and the chrome gets out of the way so chat/terminal text keeps the screen */
+body.kb-open #keys{display:none}
+body.kb-open #app{padding-bottom:env(safe-area-inset-bottom)}
+body.kb-open #view{height:var(--vvh,100dvh);bottom:auto}
+body.kb-open .sheet,body.kb-open .cfm{max-height:calc(var(--vvh,100dvh) - 6px)}
+body.kb-open #toast{bottom:calc(var(--kbbot,0px) + env(safe-area-inset-bottom) + 14px)}
+body.kb-open #top{padding-top:calc(4px + env(safe-area-inset-top));padding-bottom:4px}
+body.kb-open #qs{padding-top:7px;padding-bottom:7px}
+body.kb-open #qs .qh{display:none}
+body.kb-open .vh{grid-template-areas:"gl name close";padding:calc(4px + env(safe-area-inset-top)) 10px 4px;row-gap:0}
+body.kb-open .vh .sub{display:none}
+body.kb-open #v-tabs button{min-height:44px;padding:9px 4px}
+body.kb-open #v-need .nb{padding:6px 9px}
+body.kb-open #v-need .nb .q{display:none}
+body.kb-open #v-need .nb .btns{margin-top:4px}
+body.kb-open #v-chatlog{padding:8px 10px 10px}
+body.kb-open .inrow{padding:4px 8px}
+body.kb-open #v-termkeys{gap:5px;padding:3px 8px}
+body.kb-open #v-termwarn{margin:6px 10px 0;padding:6px 9px}
+body.kb-open #v-termwarn .grow.warn{display:none}
+body.kb-open #v-read{padding:8px 10px 16px}
+@media(max-width:640px){
+  #top .logo span{display:none}
+  #cnt .rd,#cnt .wk{display:none}
+  #top a.full .fl{display:none}
+  #top{gap:6px}
+}
+@media(max-width:360px){
+  #top{padding-left:8px;padding-right:8px;gap:5px}
+  #top .logo{font-size:12px;letter-spacing:.1em}
+  #cnt{font-size:11.5px}
+  #top button{padding:7px 6px;font-size:11.5px}
+}
+@media(max-width:350px){
+  #top{padding-left:7px;padding-right:7px;gap:4px}
+  #q-tool button{padding:8px 4px;font-size:13px;letter-spacing:0}
+}
+@media(min-width:761px){#app,#keys .kb,#view .inner,.sheet{box-shadow:0 0 0 1px var(--line)}}
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <span class="logo">GOD VIEW <span>POCKET</span></span>
+    <span id="cnt"></span>
+    <span class="sp"></span>
+    <span id="conn" class="pip" title="hub connection"></span>
+    <button id="b-rules" title="standing approvals">rules</button>
+    <button id="b-push" title="phone push">push</button>
+    <a class="full" href="/godview" title="open the full God View" aria-label="open the full God View"><span class="fl">full </span>↗</a>
+  </header>
+  <div id="net" class="hidden" role="status" aria-live="polite"></div>
+
+  <section id="qs" aria-label="start or continue work">
+    <button type="button" id="qs-bar"><span>＋ New task</span><span class="qbs">quick start</span></button>
+    <div id="qs-body">
+      <div class="qh"><span>▸ NEW TASK</span><button type="button" id="q-close" aria-label="close">✕</button></div>
+      <div class="micwrap"><textarea id="q-in" rows="2" spellcheck="false" autocapitalize="sentences" enterkeyhint="go" placeholder="what should it do? e.g. fix the login redirect in weatherMaps"></textarea><button type="button" class="mic hidden" data-mic="q-in" aria-label="speak the task" title="speak it (tap again to stop)">🎙</button></div>
+      <div class="qlab">AGENT</div>
+      <div id="q-tool"><button type="button" data-qt="claude" class="on">Claude</button><button type="button" data-qt="codex">Codex</button><button type="button" data-qt="opencode">OpenCode</button></div>
+      <div class="qlab" id="q-plab">PROJECT</div>
+      <div id="q-list"></div>
+      <div id="q-route"></div>
+      <button type="button" id="q-go" class="btn-ok">start</button>
+      <div class="qfoot"><button type="button" id="q-new">+ new project</button></div>
+      <div id="q-newbox" class="hidden">
+        <label for="q-name">new project name</label>
+        <input id="q-name" placeholder="my-project" spellcheck="false" autocapitalize="off" autocomplete="off">
+        <label for="q-parent">in folder</label>
+        <input id="q-parent" value="~/Projects" spellcheck="false" autocapitalize="off" autocomplete="off">
+        <div class="row"><button type="button" id="q-create" class="btn-ok">create &amp; start</button><button type="button" id="q-newx">cancel</button></div>
+      </div>
+    </div>
+    <div id="q-status"></div>
+  </section>
+
+  <main id="list" aria-live="polite"><div class="listempty">loading your agents…</div></main>
+</div>
+
+<section id="view" aria-label="agent">
+  <div class="inner">
+    <div id="v-head" class="vh"></div>
+    <div id="v-agent" class="hidden" aria-label="which agent works on this"></div>
+    <div id="v-tabs">
+      <button type="button" data-tab="read" class="on">READ</button>
+      <button type="button" data-tab="chat">CHAT</button>
+      <button type="button" data-tab="term">TERM</button>
+    </div>
+    <div id="v-need"></div>
+    <div id="v-body">
+      <div id="v-read" class="vtab on"></div>
+      <div id="v-chat" class="vtab">
+        <div id="v-chatlog"></div>
+        <div id="v-chatwarn"></div>
+        <div class="inrow">
+          <textarea id="v-chatin" rows="1" spellcheck="false" placeholder="message the agent…" enterkeyhint="send"></textarea>
+          <button type="button" class="mic hidden" data-mic="v-chatin" aria-label="speak a reply" title="speak it (tap again to stop)">🎙</button>
+          <button type="button" id="v-chatsend" class="btn-ok">send</button>
+        </div>
+      </div>
+      <div id="v-term" class="vtab">
+        <div id="v-termwarn"></div>
+        <pre id="v-termscr" tabindex="0"></pre>
+        <div class="inrow">
+          <input id="v-termin" placeholder="type a command…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send">
+          <button type="button" id="v-termsend">send ↵</button>
+        </div>
+        <div id="v-termkeys">
+          <button type="button" data-tk="esc">esc</button>
+          <button type="button" data-tk="ctrl+c">^C</button>
+          <button type="button" data-tk="enter">↵</button>
+          <button type="button" data-tk="tab">tab</button>
+          <button type="button" data-tk="up">↑</button>
+          <button type="button" data-tk="down">↓</button>
+          <button type="button" data-tk="left">←</button>
+          <button type="button" data-tk="right">→</button>
+          <button type="button" data-tk="backspace">⌫</button>
+          <button type="button" data-tk="ctrl+d">^D</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<nav id="keys" aria-label="gv keys">
+  <div class="kb">
+    <button type="button" data-k="w" title="next waiting or unread"><b>w</b><span>next</span></button>
+    <button type="button" data-k="y" class="y" title="allow once"><b>y</b><span>yes</span></button>
+    <button type="button" data-k="n" class="n" title="reject"><b>n</b><span>no</span></button>
+    <button type="button" data-k="a" title="answer / pick"><b>a</b><span>pick</span></button>
+    <button type="button" data-k="v" title="read"><b>v</b><span>read</span></button>
+    <button type="button" data-k="m" title="message"><b>m</b><span>msg</span></button>
+    <button type="button" data-k="l" title="later"><b>l</b><span>later</span></button>
+    <button type="button" data-k="W" class="W" title="wrap up"><b>W</b><span>wrap</span></button>
+    <button type="button" data-k="s" title="stop / esc"><b>s</b><span>stop</span></button>
+  </div>
+</nav>
+
+<div id="rules" class="ov" role="dialog" aria-modal="true" aria-label="standing approvals">
+  <div class="sheet">
+    <div class="sh"><b>STANDING APPROVALS</b><span class="sp"></span><button type="button" id="rules-x">close</button></div>
+    <div class="sb">
+      <div class="note">A rule lets the <b>hub</b> answer <b>Allow once</b> by itself for one exact request in one project. Questions, folder-trust prompts and unreadable prompts are never auto-answered, and a rule never picks <b>Allow always</b>. Every firing is logged in the audit; nothing is auto-approved unless you add a rule here.</div>
+      <div class="sec">your rules</div>
+      <div id="rules-list"><div class="muted">loading…</div></div>
+      <div class="sec">add a rule</div>
+      <input id="rules-proj" placeholder="project, e.g. stockTrade" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="project folder">
+      <div id="rules-projects" role="group" aria-label="pick a project"></div>
+      <input id="rules-req" placeholder="request, e.g. pytest -q" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="exact request text" style="margin-top:7px">
+      <div class="frow"><button type="button" id="rules-add" class="btn-ok">add rule</button></div>
+      <div id="rules-err"></div>
+    </div>
+  </div>
+</div>
+
+<div id="push" class="ov" role="dialog" aria-modal="true" aria-label="phone push">
+  <div class="sheet">
+    <div class="sh"><b>PHONE PUSH</b><span class="sp"></span><button type="button" id="push-x">close</button></div>
+    <div class="sb" id="push-body"><div class="muted">loading…</div></div>
+  </div>
+</div>
+
+<div id="rowmenu" class="ov" role="dialog" aria-modal="true" aria-label="session options">
+  <div class="sheet">
+    <div class="sh"><b id="rowmenu-t">SESSION</b><span class="sp"></span><button type="button" id="rowmenu-x">close</button></div>
+    <div class="sb" id="rowmenu-b"></div>
+  </div>
+</div>
+
+<div id="cfm" role="dialog" aria-modal="true" aria-label="confirm">
+  <div class="cfm">
+    <div class="ch" id="cfm-title"></div>
+    <div class="cb" id="cfm-body"></div>
+    <div class="cf"><button type="button" id="cfm-no">cancel</button><button type="button" id="cfm-yes" class="btn-ok">confirm</button></div>
+  </div>
+</div>
+
+<button type="button" id="upd" class="hidden">a newer God View is ready · reload</button>
+<div id="toast"></div>
+
+<script>
+'use strict';
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let TOKEN=(document.querySelector('meta[name=herdr-token]')||{}).content||'';
+let BUILD=(document.querySelector('meta[name=herdr-build]')||{}).content||'';
+const COL={working:[56,232,255],blocked:[255,176,32],idle:[91,107,127],done:[74,222,128],unknown:[59,70,86]};
+function syncCol(){if(!window.GV_THEME)return;for(const k in COL)COL[k]=GV_THEME.rgb[k].slice()}
+syncCol();
+const LS={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:v}catch{return d}},set(k,v){try{localStorage.setItem(k,v)}catch{}},del(k){try{localStorage.removeItem(k)}catch{}}};
+const draftKey=(kind,id)=>'gv.draft.'+kind+(id?'.'+id:'');
+const draftGet=(kind,id)=>LS.get(draftKey(kind,id),'');
+const draftSet=(kind,id,v)=>{if(v)LS.set(draftKey(kind,id),v);else LS.del(draftKey(kind,id))};
+/* overlays push one history entry, so Back closes the open detail/sheet/dialog instead of leaving the phone page */
+let skipPop=false;
+function cleanUrl(){return location.pathname+location.search}
+function histPush(gv,url){try{history.pushState({gv},'',url)}catch{}}
+function histBackFor(gv){try{if(history.state&&history.state.gv===gv){skipPop=true;history.back();return true}}catch{}return false}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const clean=t=>String(t==null?'':t).replace(/^OC\s*\|\s*/,'');
+const ago=s=>s==null?'':s<5?'now':s<60?Math.floor(s)+'s':s<3600?Math.floor(s/60)+'m':s<86400?Math.floor(s/3600)+'h':Math.floor(s/86400)+'d';
+const short=(s,n)=>{s=String(s==null?'':s);return s.length>n?s.slice(0,n-1)+'…':s};
+const GLY={blocked:'▲',working:'●',idle:'○',done:'◇',unknown:'·'};
+const AGENT_TOOLS=['claude','codex','opencode','hermes'];
+const READY_MAX=12*3600;
+const WRAP_UP="Let's wrap up for now. Please: 1) add a dated entry at the top of PROGRESS.md (make it if it's missing): what you did, what's left, anything I should know; 2) update BACKLOG.md: finished items to Done, the next step at the top of Now; 3) commit your work with a clear message (do not push); 4) then stop, and tell me in two lines where things stand.";
+function toast(m,bad){const t=$('#toast');t.textContent=m;t.className='on'+(bad?' bad':'');clearTimeout(toast.h);toast.h=setTimeout(()=>t.className='',3400)}
+
+/* ---------- hub ---------- */
+async function refreshToken(){
+  try{
+    const r=await fetch('/godview/pocket',{credentials:'same-origin',cache:'no-store'});
+    if(!r.ok)return false;
+    const body=await r.text();
+    const m=body.match(/name="herdr-token" content="([^"]+)"/),b=body.match(/name="herdr-build" content="([^"]+)"/);
+    let changed=false;
+    if(m&&m[1]!==TOKEN){TOKEN=m[1];changed=true}
+    if(b&&b[1]&&b[1]!==BUILD){BUILD=b[1]}
+    return changed;
+  }catch{return false}
+}
+function setPip(on){const c=$('#conn');if(c){c.className='pip '+(on?'on':'off');c.title=on?'hub connected':'reconnecting to hub'}}
+function renderNet(){
+  const el=$('#net');if(!el)return;
+  let msg='';
+  if(!P.net.online){
+    const off=typeof navigator!=='undefined'&&navigator.onLine===false;
+    const sec=P.net.lastOk?Math.max(0,Date.now()/1000-P.net.lastOk):0;
+    const seen=P.net.lastOk?(sec<5?'just now':ago(sec)+' ago'):'';
+    msg=(off?'offline':'reconnecting…')+(seen?' · last seen '+seen:'')+(P.booted?'':' · no saved view yet');
+  }
+  if(el.textContent!==msg)el.textContent=msg;
+  const hide=!msg;
+  if(el.classList.contains('hidden')!==hide){el.classList.toggle('hidden',hide);setTopH()}
+}
+function netOk(){
+  const was=P.net.online;
+  P.net.online=true;P.net.fails=0;P.net.lastOk=Date.now()/1000;setPip(true);
+  if(!was)renderNet();
+}
+function netFail(){P.net.online=false;P.net.fails++;setPip(false);renderNet()}
+function saveReturnHash(){
+  try{
+    const h=location.hash||'';
+    if(/^#(?:sel=|new$|rules$|waiting$)/.test(h))LS.set('gv.return',JSON.stringify({h,t:Date.now()}));
+  }catch{}
+}
+function goLogin(){saveReturnHash();location.href='/login?next=/godview/pocket'}
+async function j(url){
+  try{
+    const go=()=>fetch(url,{credentials:'same-origin',cache:'no-store',headers:{'X-Herdr-Web':TOKEN}});
+    let r=await go();
+    if(r.status===403){
+      const d=await r.clone().json().catch(()=>null);
+      if(d&&d.error==='forbidden'&&await refreshToken())r=await go();
+    }
+    if(r.status===401){goLogin();return null}
+    if(r.ok)netOk();else netFail();
+    return r.ok?await r.json():null;
+  }catch{netFail();return null}
+}
+async function postTo(url,body){
+  if(typeof navigator!=='undefined'&&navigator.onLine===false){netFail();return{ok:false,status:0,d:{error:'you are offline: reconnect before sending'}}}
+  const go=()=>fetch(url,{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json','X-Herdr-Web':TOKEN},body:JSON.stringify(body||{})});
+  try{
+    let r=await go(),d={};
+    try{d=await r.clone().json()}catch{}
+    if(r.status===403&&d.error==='forbidden'&&await refreshToken()){r=await go();d={};try{d=await r.clone().json()}catch{}}
+    if(r.status===403&&d.error==='forbidden')d={...d,error:'your session ended or the hub restarted: reload the page (and sign in if asked)'};
+    if(r.status===401){goLogin();return{ok:false,status:401,d:{error:'sign in required'}}}
+    if(r.status===0)netFail();else netOk();
+    return{ok:r.ok&&d.ok!==false,status:r.status,d};
+  }catch(e){netFail();return{ok:false,status:0,d:{error:'the hub did not answer'}}}
+}
+const act=(op,args)=>postTo('/api/action',{op,args});
+
+/* ---------- state ---------- */
+// a new phone starts clean: only what finished in the last hour (or later) counts as ready, not everything from before
+let CLEARED=Number(LS.get('pocket.cleared','0'))||0;
+if(!CLEARED){CLEARED=Math.floor(Date.now()/1000)-3600;LS.set('pocket.cleared',String(CLEARED))}
+let OPENED={};try{OPENED=JSON.parse(LS.get('pocket.opened','{}'))||{}}catch{OPENED={}}
+const P={
+  agents:[],prompts:{},now:Date.now()/1000,localName:'this machine',booted:false,
+  opened:OPENED,cleared:CLEARED,sel:null,tab:'read',
+  hidden:(()=>{try{return JSON.parse(LS.get('pocket.hidden','{}'))||{}}catch{return{}}})(),showHidden:false,
+  chat:{pane:null,next:null,msgs:[],pend:[],more:false,err:'',loaded:false,busy:false,at:0,shown:null},
+  term:{pane:null,shown:'',readonly:false,err:'',unlock:null,unlockSig:null,at:0,busy:false},
+  qs:{tool:LS.get('gv.qstool','claude')||'claude',rows:[],order:[],sel:0,r:null,routed:null,busy:false,timer:0,seq:0,seqGo:0,mode:'new',agent:null,newOpen:false,open:false},
+  rules:{open:false,rules:[],projects:[]},
+  push:{open:false,info:null,local:false,reg:null,events:[],at:0},
+  net:{online:true,fails:0,lastOk:0},
+  cachedAt:0,shortcutWait:false,
+  busy:false,busyKey:null,pendingSel:'',pendingUntil:0,
+  pollT:0,mcT:0,chatT:0,termT:0,reloadAt:0
+};
+const stRaw=a=>a.status==='blocked'?'blocked':a.status==='working'?'working':a.status==='done'?'done':a.status==='idle'?'idle':'unknown';
+const isLive=a=>!a.readonly;
+const machineOf=a=>a.machine||P.localName||'this machine';
+const agentOf=id=>P.agents.find(a=>a.id===id);
+const curAgent=()=>P.sel?agentOf(P.sel):null;
+const READONLY_MSG='this session runs outside herdr: read-only here, answer it in its own terminal';
+const busyNow=()=>!!P.busy;
+function projOf(a){
+  const cwd=String(a.cwd||'').replace(/\/+$/,''),ws=String(a.workspace||'');
+  let label=ws.includes(' / ')?ws.split(' / ').slice(1).join(' / '):ws;
+  if(!label||label==='discovered')label=cwd.split('/').filter(Boolean).pop()||'';
+  if(cwd&&/^\/(Users|home)\/[^/]+$/.test(cwd)&&label===cwd.split('/').pop())return '~';
+  return label||'?';
+}
+// <names>
+/* what a session is about, from its own title; '' when the title says nothing (a pane id, or just the tool's name) */
+function titleOf(name,cwd){
+  let t=String(name==null?'':name).replace(/^[A-Z]{1,3}\s*\|\s*/,'').trim();
+  const dir=String(cwd||'').replace(/\/+$/,'').split('/').pop();
+  if(dir&&t.endsWith(' | '+dir))t=t.slice(0,-(3+dir.length)).trim();
+  if(/^([\w.-]+\/)?w\w+:p\w+$/.test(t)||/^[^A-Za-z0-9]*(claude( code)?|codex|opencode|oc|\(?untitled( session)?\)?|new session)$/i.test(t))return '';
+  return t;
+}
+/* finished recently and not looked at since: seen is when you last opened it or cleared the list */
+const readyNow=(age,seen,now,max)=>age!=null&&age<max&&seen<now-age-5;
+// </names>
+const TOOLNAME={claude:'Claude',codex:'Codex',opencode:'OpenCode'};
+function nameOf(a){
+  const t=titleOf(a.name,a.cwd);if(t)return t;
+  const p=projOf(a);return p&&p!=='~'&&p!=='?'?p:'untitled '+(TOOLNAME[a.tool]||a.tool||'shell')+' session';
+}
+const promptOf=a=>{
+  const id=typeof a==='string'?a:a.id;
+  if(P.prompts[id])return P.prompts[id];
+  const ag=typeof a==='string'?agentOf(a):a;
+  return ag&&ag.needs_approval?Object.assign({selected:null,axis:'v'},ag.needs_approval):null;
+};
+const fullPrompt=id=>P.prompts[id]||null;
+const summaryText=pr=>((pr&&pr.summary)||[]).filter(x=>x!=null).map(x=>String(x)).join('\n');
+function summaryHtml(pr){
+  const lines=((pr&&pr.summary)||[]).filter(x=>x!=null).map(x=>String(x));
+  if(!lines.length)return '<span class="dim">(no request text could be read)</span>';
+  return lines.map(l=>`<div class="ln${/^\s*(?:\$|→|run:|bash )/.test(l)?' cmd':''}">${esc(l)}</div>`).join('');
+}
+function isReady(a){
+  if(a.readonly)return false;
+  const s=stRaw(a);if(s!=='idle'&&s!=='done')return false;
+  return readyNow(a.since_s,Math.max(P.opened[a.id]||0,P.cleared),P.now,READY_MAX);
+}
+const plain=t=>String(t==null?'':t).replace(/\x1b\[[0-9;:?]*[\x40-\x7e]|\x1b[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b./g,'');
+const JUNK=/^[\s│┃╭╮╰╯─━┌┐└┘├┤║═▌▐█░▒▓•·✻✶✳✢✽⏺⎿>❯$#*+-]+|[\s│┃╮╯┐┘║]+$/g;
+const HINT=/(for shortcuts|to interrupt|bypass permissions|accept edits|auto-accept|shift\+tab|ctrl\+[a-z] to|⏵|tokens? used|context left|^\d+% context|ctx:\d+%|^(build|plan) · |^gpt-[\w.-]+ |\/mcps?\b|enter to .*esc to|^\W*ask codex to |\/(update|restart) to |^ask anything|^try "|new task\? \/clear)/i;
+function activity(a){
+  const s=stRaw(a);
+  if(s==='blocked'){
+    if(!isLive(a))return '▲ waiting on you · outside herdr';
+    const pr=promptOf(a);return '▲ '+((pr&&pr.summary||[])[0]||'waiting on a permission prompt');
+  }
+  if(a.handed_off)return 'manager: '+(a.handed_off.note||'keeping it going');
+  if(a.loop)return `↻ loop ${a.loop.round}/${a.loop.of} ${a.loop.phase}${a.loop.paused?' · paused':''}`;
+  const ls=(a.screen||a.last_lines||[]).map(l=>String(l).replace(JUNK,'').trim()).filter(l=>/[A-Za-z0-9]{2}/.test(l)&&!HINT.test(l));
+  return ls.length?ls[ls.length-1]:'';
+}
+
+/* ---------- polling ---------- */
+function checkBuild(mc){
+  if(!mc||!mc.build||!BUILD||BUILD.startsWith('__')||mc.build===BUILD||mc.build==='unknown')return;
+  const b=$('#upd');b.classList.remove('hidden');
+  if(!P.reloadAt)P.reloadAt=Date.now()+5000;
+  const typing=/INPUT|TEXTAREA/.test((document.activeElement||{}).tagName||'');
+  const overOpen=$('#view').classList.contains('on')||$('#rules').classList.contains('on')||$('#push').classList.contains('on')||$('#cfm').classList.contains('on');
+  if(!typing&&!overOpen&&!busyNow()&&Date.now()>P.reloadAt)location.reload();
+}
+function loadWallCache(){
+  try{
+    const c=JSON.parse(LS.get('gv.wall','null'));
+    if(!c||!Array.isArray(c.agents))return false;
+    P.agents=c.agents.filter(a=>AGENT_TOOLS.includes(a.tool));
+    if(c.now)P.now=c.now;
+    P.cachedAt=Number(c.t)||0;
+    if(P.cachedAt)P.net.lastOk=Math.max(P.net.lastOk,P.cachedAt/1000);
+    P.booted=true;
+    return true;
+  }catch{return false}
+}
+function saveWallCache(w){
+  try{
+    const agents=(Array.isArray(w.agents)?w.agents:[]).filter(a=>AGENT_TOOLS.includes(a.tool));
+    LS.set('gv.wall',JSON.stringify({agents,now:w.now||Date.now()/1000,t:Date.now()}));
+  }catch{}
+}
+async function pollMachines(){
+  const t=Date.now();if(t-P.mcT<10000)return;P.mcT=t;
+  const mc=await j('/api/machines');
+  if(mc){P.localName=mc.local_name||P.localName;P.mc=mc;checkBuild(mc)}
+}
+async function poll(){
+  await pollMachines();
+  const w=await j('/api/wall');if(!w)return;
+  P.now=w.now||Date.now()/1000;
+  P.agents=(Array.isArray(w.agents)?w.agents:[]).filter(a=>AGENT_TOOLS.includes(a.tool));
+  saveWallCache(w);
+  const blocked=P.agents.filter(a=>stRaw(a)==='blocked');
+  if(blocked.length){const pr=await j('/api/prompts');P.prompts=pr&&typeof pr==='object'?pr:{}}
+  else P.prompts={};
+  P.booted=true;
+  if(P.pendingSel){
+    if(agentOf(P.pendingSel)){const id=P.pendingSel;P.pendingSel='';P.pendingUntil=0;openAgent(id,'read')}
+    else if(Date.now()>P.pendingUntil){P.pendingSel=''}
+  }
+  if(P.sel&&!agentOf(P.sel)){renderView();renderList();return}
+  renderList();
+  if(P.shortcutWait&&!groups().waiting.length)P.shortcutWait=false;
+  if(P.sel)renderView();
+  if(P.push.open&&Date.now()-P.push.at>4000){P.push.at=Date.now();loadPush().catch(()=>{})}
+}
+function groups(){
+  const waiting=[],ready=[],working=[],idle=[];
+  for(const a of P.agents){
+    const s=stRaw(a);
+    if(s!=='blocked'&&!P.showHidden&&isHidden(a,P.hidden))continue;   // hidden on this phone (never while it waits on you)
+    if(s==='blocked')waiting.push(a);
+    else if(s==='working')working.push(a);
+    else if(isReady(a))ready.push(a);
+    else if(isLive(a)||s==='idle'||s==='done'||s==='unknown')idle.push(a);
+  }
+  const byAge=(x,y)=>(y.since_s??-1)-(x.since_s??-1);
+  waiting.sort(byAge);ready.sort(byAge);
+  working.sort((a,b)=>(b.since_s??-1)-(a.since_s??-1));
+  idle.sort((a,b)=>(a.since_s??0)-(b.since_s??0));
+  return{waiting,ready,working,idle};
+}
+function nextTarget(){
+  const g=groups();
+  const order=[...g.waiting,...g.ready];
+  if(!order.length)return null;
+  const cur=P.sel;
+  if(cur&&order.some(a=>a.id===cur))return order[(order.findIndex(a=>a.id===cur)+1)%order.length];
+  return order[0];
+}
+function targetAgent(){return curAgent()||groups().waiting[0]||null}
+
+/* ---------- list render ---------- */
+function ruleLine(a){
+  const rf=a.rule_fired;
+  if(!rf||P.now-(rf.t||0)>300)return '';
+  return `<div class="rule">✓ standing rule · ${esc(rf.project)} · ${esc(rf.request)}</div>`;
+}
+function rowHtml(a){
+  const s=stRaw(a),k=s==='blocked'?'blocked':isReady(a)?'ready':s;
+  const pr=promptOf(a);
+  const act1=activity(a);
+  const nm=nameOf(a),pj=projOf(a),l2=[pj===nm?'':pj,machineOf(a),TOOLNAME[a.tool]||a.tool||'shell'].filter(Boolean).join(' · ');
+  let ask='';
+  if(s==='blocked'){
+    if(pr&&pr.kind==='question'){
+      ask=`<div class="askbox"><div class="sm"><b>▲ question</b> ${esc(summaryText(pr).replace(/\s+/g,' ').slice(0,180)||'tap to answer')}</div><div class="btns"><button type="button" data-act="open" data-id="${esc(a.id)}">answer…</button></div></div>`;
+    }else if(pr&&((pr.options||[]).includes('Allow once')||(pr.options||[]).includes('Reject'))){
+      const once=(pr.options||[]).includes('Allow once'),no=(pr.options||[]).includes('Reject');
+      ask=`<div class="askbox"><div class="sm"><b>▲ wants to:</b> ${esc(summaryText(pr).replace(/\s+/g,' ').slice(0,240)||'approval')}</div><div class="btns">${once?`<button type="button" class="btn-ok" data-act="once" data-id="${esc(a.id)}">allow once</button>`:''}${no?`<button type="button" class="btn-no" data-act="reject" data-id="${esc(a.id)}">reject</button>`:''}<button type="button" data-act="open" data-id="${esc(a.id)}">read</button></div></div>`;
+    }else{
+      ask=`<div class="askbox"><div class="sm">${isLive(a)?'▲ waiting on you · the prompt could not be read here':'▲ waiting on you · outside herdr, answer it in its own terminal'}</div></div>`;
+    }
+  }
+  return `<article class="rowi s-${k}${P.sel===a.id?' sel':''}${isHidden(a,P.hidden)?' hid':''}" data-id="${esc(a.id)}">
+    <div class="l1"><span class="gl">${GLY[k]||'·'}</span><span class="nm">${esc(nameOf(a))}</span>${a.handed_off?'<span class="mg">MGR</span>':''}${a.readonly?'<span class="mg" style="background:var(--muted)">RO</span>':''}<span class="k">${esc(ago(a.since_s))}</span></div>
+    <div class="l2">${esc(l2)}</div>
+    ${act1?`<div class="l3">${esc(act1)}</div>`:''}
+    ${ruleLine(a)}
+    ${ask}
+  </article>`;
+}
+let lastBadge=-1;
+function setBadge(n){
+  n=Math.max(0,Number(n)||0);
+  if(n===lastBadge)return;
+  lastBadge=n;
+  try{
+    if(n>0){if(typeof navigator.setAppBadge==='function'){const p=navigator.setAppBadge(n);if(p&&p.catch)p.catch(()=>{})}}
+    else if(typeof navigator.clearAppBadge==='function'){const p=navigator.clearAppBadge();if(p&&p.catch)p.catch(()=>{})}
+  }catch{}
+}
+function qsCollapseSync(){
+  const el=$('#qs');if(!el)return;
+  // folded to a one-line "+ New task" bar unless opened (or there is nothing else to show): what needs you comes first
+  el.classList.toggle('compact',!P.qs.open&&P.booted&&P.agents.length>0);
+}
+function qsAfterSubmit(){
+  P.qs.open=false;draftSet('qs','');qsCollapseSync();
+}
+function renderList(){
+  const g=groups();
+  const waiting=g.waiting.length;
+  $('#cnt').innerHTML=`<span class="w"><b>${waiting}</b> waiting</span><span class="rd"><b>${g.ready.length}</b> ready</span><span class="wk"><b>${g.working.length}</b> working</span>`;
+  document.title=(waiting?`(${waiting}) `:'')+'God View Pocket';
+  setBadge(waiting);
+  qsCollapseSync();
+  let h='';
+  const sec=(cls,label,items,btn)=>{if(!items.length)return;h+=`<div class="lsec ${cls}"><b>${label}</b><span class="n">${items.length}</span>${btn||''}</div>`;items.forEach(a=>{h+=rowHtml(a)})};
+  if(!P.booted)h='<div class="listempty">loading your agents…</div>';
+  else{
+    sec('sec-blocked','WAITING',g.waiting);
+    sec('sec-ready','READY',g.ready,'<button type="button" id="l-clear">mark all seen</button>');
+    sec('sec-working','WORKING',g.working);
+    sec('sec-idle','IDLE',g.idle);
+    const nh=P.agents.filter(a=>isHidden(a,P.hidden)).length;
+    if(!h&&!nh)h='<div class="listempty">Nothing yet. Use the box above to start work, or say what you want and pick a project.</div>';
+    if(nh)h+=`<div class="lhid"><button type="button" id="l-hid">${P.showHidden?`hide the ${nh} hidden again`:`${nh} hidden · show`}</button></div>`;
+  }
+  const el=$('#list');if(el.dataset.h!==h){el.innerHTML=h;el.dataset.h=h}
+  if(P.shortcutWait&&waiting){
+    const first=el.querySelector('.rowi.s-blocked');
+    if(first){P.shortcutWait=false;setTimeout(()=>{try{first.scrollIntoView({block:'start'})}catch{}},60)}
+  }
+}
+// <termkeys>
+/* what one key press means in the live terminal: {keys:[...]} to press, {text} to type, or null to ignore it */
+function termKeyFor(e){
+  if(e.metaKey||e.altKey)return null;
+  const k=e.key,named={Enter:'enter',Tab:'tab',Backspace:'backspace',ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',Escape:'esc'};
+  if(e.ctrlKey){const c=String(k).toLowerCase();return ['c','d','l','a','e','u','w','r','z','k'].includes(c)?{keys:['ctrl+'+c]}:null}
+  if(named[k])return {keys:[named[k]]};
+  if(typeof k==='string'&&k.length===1)return {text:k};
+  return null;
+}
+// </termkeys>
+// <hide>
+// Hidden on this phone: {id: folder}. A hidden id whose folder changed is a new session that reused the pane id: not hidden.
+function isHidden(a,hidden){
+  if(!a||!hidden||!Object.prototype.hasOwnProperty.call(hidden,a.id))return false;
+  const was=hidden[a.id]||'';
+  return !was||!a.cwd||was===a.cwd;
+}
+// Forget hidden ids that no longer exist (keeps the list from growing forever); keeps all when the agent list is empty (not loaded).
+function pruneHidden(hidden,agents){
+  if(!agents||!agents.length)return hidden;
+  const live=new Set(agents.map(a=>a.id)),out={};
+  for(const k of Object.keys(hidden||{}))if(live.has(k))out[k]=hidden[k];
+  return out;
+}
+// </hide>
+// <voice>
+// Dictation joins what was already typed: one space between, nothing doubled, interim words shown until they settle.
+function mergeDictation(base,finals,interim){
+  const said=[finals,interim].map(x=>(x||'').trim()).filter(Boolean).join(' ');
+  if(!said)return base||'';
+  const b=(base||'').replace(/\s+$/,'');
+  return b?b+' '+said:said.charAt(0).toUpperCase()+said.slice(1);
+}
+// </voice>
+// <md>
+// A small, safe Markdown renderer for agent replies. Everything is HTML-escaped FIRST; only a fixed set of tags is
+// ever produced, links must be http(s), and code is never interpreted. No raw HTML can get through.
+const mdEsc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+function mdInline(raw) {
+  const stash = []; let s = mdEsc(raw);
+  const keep = html => '\u0000' + (stash.push(html) - 1) + '\u0000';
+  s = s.replace(/`([^`\n]+)`/g, (m, c) => keep('<code>' + c + '</code>'));
+  s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)<>"]+)\)/g, (m, t, u) => keep('<a href="' + u + '" target="_blank" rel="noopener noreferrer">' + t + '</a>'));
+  s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/(^|[\s(])\*([^*\s][^*\n]*?[^*\s]|[^*\s])\*(?=[\s).,;:!?]|$)/g, '$1<em>$2</em>');
+  return s.replace(/\u0000(\d+)\u0000/g, (m, i) => stash[Number(i)]);
+}
+function mdHtml(src) {
+  if (src == null || src === '') return '';
+  const lines = String(src).replace(/\r/g, '').split('\n'), out = [];
+  let i = 0, para = [];
+  const flush = () => { if (para.length) { out.push('<p>' + para.map(mdInline).join('\n') + '</p>'); para = []; } };
+  const cells = l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+  while (i < lines.length) {
+    const l = lines[i];
+    const fence = /^\s*```\s*([A-Za-z0-9_+-]*)/.exec(l);
+    if (fence) {
+      flush(); const body = []; i++;
+      while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) body.push(lines[i++]);
+      i++;
+      out.push('<div class="mdcodebox"><div class="mdcodebar"><button class="copy" type="button">Copy</button></div><pre class="mdcode"><code>' + mdEsc(body.join('\n')) + '</code></pre></div>');
+      continue;
+    }
+    if (!l.trim()) { flush(); i++; continue; }
+    let m;
+    if ((m = /^(#{1,4})\s+(.*)$/.exec(l))) { flush(); out.push('<div class="mdh mdh' + m[1].length + '">' + mdInline(m[2]) + '</div>'); i++; continue; }
+    if (/^\s*(---+|\*\*\*+)\s*$/.test(l)) { flush(); out.push('<hr>'); i++; continue; }
+    if (/^\s*>/.test(l)) { flush(); const q = []; while (i < lines.length && /^\s*>/.test(lines[i])) q.push(lines[i++].replace(/^\s*>\s?/, '')); out.push('<blockquote>' + q.map(mdInline).join('\n') + '</blockquote>'); continue; }
+    if (/^\s*[-*•]\s+/.test(l)) { flush(); const it = []; while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) it.push(lines[i++].replace(/^\s*[-*•]\s+/, '')); out.push('<ul>' + it.map(x => '<li>' + mdInline(x) + '</li>').join('') + '</ul>'); continue; }
+    if (/^\s*\d+[.)]\s+/.test(l)) { flush(); const it = []; while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) it.push(lines[i++].replace(/^\s*\d+[.)]\s+/, '')); out.push('<ol>' + it.map(x => '<li>' + mdInline(x) + '</li>').join('') + '</ol>'); continue; }
+    if (l.includes('|') && i + 1 < lines.length && /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(lines[i + 1])) {
+      flush(); const head = cells(l); i += 2; const rows = [];
+      while (i < lines.length && lines[i].includes('|') && lines[i].trim()) rows.push(cells(lines[i++]));
+      out.push('<table><tr>' + head.map(c => '<th>' + mdInline(c) + '</th>').join('') + '</tr>' + rows.map(r => '<tr>' + r.map(c => '<td>' + mdInline(c) + '</td>').join('') + '</tr>').join('') + '</table>');
+      continue;
+    }
+    para.push(l); i++;
+  }
+  flush();
+  return out.join('');
+}
+// </md>
+// <ansi>
+/* The terminal text comes from a program we do not trust: keep only colour and style codes, drop every other escape or control character, and escape what is left.
+   Returns {html, cols, rows}: html is safe to set as innerHTML, cols is the widest line in characters. */
+const ANSI16=['#000000','#cd3131','#0dbc79','#e5e510','#2472c8','#bc3fbc','#11a8cd','#e5e5e5','#666666','#f14c4c','#23d18b','#f5f543','#3b8eea','#d670d6','#29b8db','#ffffff'];
+function ansi256(n){if(n<16)return ANSI16[n];if(n<232){n-=16;const f=v=>v?55+v*40:0;return`rgb(${f(Math.floor(n/36))},${f(Math.floor(n/6)%6)},${f(n%6)})`}const g=8+(n-232)*10;return`rgb(${g},${g},${g})`}
+function ansiHtml(text){
+  const src=String(text==null?'':text).replace(/\r\n?/g,'\n'),re=/\x1b\[([0-9;:]*)([\x40-\x7e])|\x1b[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[^\[]?|[\x00-\x08\x0b-\x1f\x7f]/g;
+  let st={fg:null,bg:null,b:0,d:0,u:0,i:0,r:0},out='',last=0,cur='',cols=0,rows=1;
+  const esc2=t=>t.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const style=()=>{let fg=st.fg,bg=st.bg;if(st.r){[fg,bg]=[bg||'var(--bg)',fg||'var(--text)']}const c=[];if(fg)c.push('color:'+fg);if(bg)c.push('background:'+bg);if(st.b)c.push('font-weight:700');if(st.d)c.push('opacity:.6');if(st.u)c.push('text-decoration:underline');if(st.i)c.push('font-style:italic');return c.join(';')};
+  const flush=t=>{if(!t)return;rows+=(t.match(/\n/g)||[]).length;const sty=style();out+=sty?`<span style="${sty}">${esc2(t)}</span>`:esc2(t)};
+  const sgr=args=>{const a=args.length?args.split(/[;:]/).map(x=>parseInt(x,10)||0):[0];for(let k=0;k<a.length;k++){const n=a[k];
+    if(n===0)st={fg:null,bg:null,b:0,d:0,u:0,i:0,r:0};else if(n===1)st.b=1;else if(n===2)st.d=1;else if(n===3)st.i=1;else if(n===4)st.u=1;else if(n===7)st.r=1;
+    else if(n===22){st.b=0;st.d=0}else if(n===23)st.i=0;else if(n===24)st.u=0;else if(n===27)st.r=0;
+    else if(n>=30&&n<=37)st.fg=ANSI16[n-30];else if(n>=90&&n<=97)st.fg=ANSI16[n-90+8];else if(n===39)st.fg=null;
+    else if(n>=40&&n<=47)st.bg=ANSI16[n-40];else if(n>=100&&n<=107)st.bg=ANSI16[n-100+8];else if(n===49)st.bg=null;
+    else if(n===38||n===48){const key=n===38?'fg':'bg';if(a[k+1]===5){const v=a[k+2];if(v>=0&&v<=255)st[key]=ansi256(v);k+=2}else if(a[k+1]===2){const r=a[k+2],g=a[k+3],b=a[k+4];if([r,g,b].every(v=>v>=0&&v<=255))st[key]=`rgb(${r},${g},${b})`;k+=4}}}};
+  let m;
+  while((m=re.exec(src))){flush(src.slice(last,m.index));cur+=src.slice(last,m.index);last=re.lastIndex;if(m[2]==='m')sgr(m[1]||'')}
+  flush(src.slice(last));cur+=src.slice(last);
+  cur.split('\n').forEach(l=>{cols=Math.max(cols,[...l].length)});
+  return{html:out,cols,rows};
+}
+/* the font size (px) that makes `cols` characters fit `width` px; never below `min`, never above `max` (a monospace character is about 0.6 of its size wide) */
+function termFit(cols,width,min=9,max=14){if(!cols||!width)return max;return Math.max(min,Math.min(max,Math.floor(width/(cols*0.605)*2)/2))}
+// </ansi>
+
+/* ---------- confirm dialog (used for every answer and every risky key) ---------- */
+let cfmResolve=null;
+function confirmAct(o){
+  return new Promise(res=>{
+    const wasOpen=$('#cfm').classList.contains('on');
+    if(cfmResolve){const old=cfmResolve;cfmResolve=null;old(false)}
+    cfmResolve=res;
+    $('#cfm-title').textContent=o.title||'confirm';
+    $('#cfm-body').innerHTML=o.html||'';
+    if(o.input){const inp=document.createElement('input');inp.id='cfm-in';inp.placeholder=o.input.placeholder||'';inp.value=o.input.value||'';inp.autocomplete='off';inp.setAttribute('autocapitalize','sentences');$('#cfm-body').appendChild(inp);setTimeout(()=>{try{inp.focus()}catch{}},50)}
+    const y=$('#cfm-yes');y.textContent=o.label||'confirm';y.className=o.tone==='bad'?'btn-no':(o.tone==='work'?'btn-work':'btn-ok');
+    $('#cfm-no').textContent=o.cancel||'cancel';
+    $('#cfm').classList.add('on');
+    if(!wasOpen)histPush('cfm',location.pathname+location.search+location.hash);
+  });
+}
+function cfmClose(v){
+  const el=$('#cfm');if(!el||!el.classList.contains('on'))return;
+  const r=cfmResolve;cfmResolve=null;
+  blurInput();
+  el.classList.remove('on');
+  histBackFor('cfm');
+  if(r)r(v);
+}
+$('#cfm-no').onclick=()=>cfmClose(false);
+$('#cfm-yes').onclick=()=>{const inp=$('#cfm-in');if(inp){const v=inp.value.trim();if(!v){toast('type something first',true);inp.focus();return}cfmClose(v)}else cfmClose(true)};
+$('#cfm').addEventListener('click',e=>{if(e.target.id==='cfm')cfmClose(false)});
+$('#cfm').addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();cfmClose(false)}else if(e.key==='Enter'&&e.target.id==='cfm-in'){e.preventDefault();$('#cfm-yes').click()}});
+
+/* ---------- answering requests ---------- */
+const whoOf=a=>`${projOf(a)} · ${nameOf(a)} · ${a.tool||'shell'} · ${machineOf(a)}`;
+function pickText(pr,choice,extra){
+  if(choice==='once')return 'Choice: <b>Allow once</b>';
+  if(choice==='always')return 'Choice: <b>Allow always</b> (this session, on this computer only)';
+  if(choice==='reject')return 'Choice: <b>Reject</b>';
+  if(choice==='option'){const labels=pr.labels||pr.options||[];return `Choice: <b>${esc(labels[extra.index]||('option '+(extra.index+1)))}</b>`}
+  return `Answer: <b>${esc(extra.text)}</b>`;
+}
+function pushClear(pane){
+  if(!pane)return;
+  try{
+    const reg=P.push.reg||(('serviceWorker' in navigator)?navigator.serviceWorker.controller:null);
+    const sw=(reg&&reg.active)||reg;
+    if(sw&&sw.postMessage)sw.postMessage({type:'gv-close',pane});
+  }catch{}
+}
+async function sendAnswer(a,pr,choice,extra){
+  if(P.busy){toast('one answer at a time…',true);return}
+  P.busy=true;
+  const args={pane:a.id,choice,sig:pr.sig};
+  if(choice==='option')args.index=extra.index;
+  if(choice==='text')args.text=extra.text;
+  const r=await act('permission',args);
+  P.busy=false;
+  if(r.ok){
+    pushClear(a.id);
+    const labels=pr.labels||pr.options||[];
+    const what=choice==='once'?'Allow once':choice==='always'?'Allow always':choice==='reject'?'Reject':choice==='option'?(labels[extra.index]||'answer'):'your answer';
+    toast('sent: '+short(what,48));
+    P.prompts={};
+    setTimeout(()=>{P.pollT=0;poll()},350);
+  }else{
+    toast(r.d.error||'could not answer',true);
+    setTimeout(()=>{P.pollT=0;poll()},300);
+  }
+}
+async function answerByChoice(id,choice){
+  const a=agentOf(id);if(!a)return;
+  if(!isLive(a)){toast(READONLY_MSG,true);return}
+  if(stRaw(a)!=='blocked'){toast('it is not waiting on a request',true);return}
+  const pr=fullPrompt(id);
+  if(!pr){toast('the request cannot be read from here right now',true);return}
+  if(pr.kind==='question'){openAgent(id,'read');toast('that is a question: pick an option or type an answer');return}
+  const opts=pr.options||[],want=choice==='once'?'Allow once':choice==='reject'?'Reject':choice==='always'?'Allow always':null;
+  if(!want||!opts.includes(want)){toast('that choice is not offered here',true);return}
+  if(choice==='always'&&String(id).includes('/')){toast('agents on other computers can only be allowed once',true);return}
+  if(pr.selected==null){toast('could not tell which option is highlighted: answer it in the pane',true);return}
+  if(P.busy){toast('one answer at a time…',true);return}
+  const idx=opts.indexOf(want),lab=(pr.labels&&pr.labels.length===opts.length)?pr.labels[idx]:want;
+  const ok=await confirmAct({
+    title:(choice==='reject'?'Reject':'Allow')+'?',
+    tone:choice==='reject'?'bad':'ok',label:choice==='reject'?'reject':choice==='always'?'allow always':'allow once',
+    html:`<div class="who">${esc(whoOf(a))}</div><pre>${esc(summaryText(pr)||'(no request text)')}</pre><div class="pick">${pickText(pr,choice,{})}${choice==='once'&&(pr.options||[]).includes('Allow always')?' · just this once (never always)':''}</div>`
+  });
+  if(!ok)return;
+  await sendAnswer(a,pr,choice,{});
+}
+async function answerOption(id,index){
+  const a=agentOf(id);if(!a||!isLive(a)){if(a)toast(READONLY_MSG,true);return}
+  const pr=fullPrompt(id);
+  if(!pr||pr.kind!=='question'){toast('that question changed: look again',true);setTimeout(poll,200);return}
+  if(pr.selected==null){toast('could not tell which option is highlighted: answer it in the pane',true);return}
+  const labels=pr.labels||pr.options||[];
+  if(!(index>=0&&index<labels.length)){toast('no such option',true);return}
+  if(index===pr.free){const inp=$('#v-qtext');if(inp)inp.focus();return}
+  if(P.busy){toast('one answer at a time…',true);return}
+  const ok=await confirmAct({title:'Send this answer?',tone:'ok',label:'send answer',html:`<div class="who">${esc(whoOf(a))}</div><pre>${esc(summaryText(pr)||'(no request text)')}</pre><div class="pick">${pickText(pr,'option',{index})}</div>`});
+  if(!ok)return;
+  await sendAnswer(a,pr,'option',{index});
+}
+async function answerTyped(id){
+  const a=agentOf(id);if(!a||!isLive(a)){if(a)toast(READONLY_MSG,true);return}
+  const pr=fullPrompt(id);
+  if(!pr||pr.kind!=='question'||pr.free==null){toast('this question has no typed answer: pick an option',true);return}
+  if(pr.selected==null){toast('could not tell which option is highlighted: answer it in the pane',true);return}
+  const inp=$('#v-qtext');const text=inp?inp.value.trim():'';
+  if(!text){toast('type an answer first',true);if(inp)inp.focus();return}
+  if(text.length>500){toast('the answer must be one line of text (max 500 characters)',true);return}
+  if(P.busy){toast('one answer at a time…',true);return}
+  const ok=await confirmAct({title:'Send this answer?',tone:'ok',label:'send answer',html:`<div class="who">${esc(whoOf(a))}</div><pre>${esc(summaryText(pr)||'(no request text)')}</pre><div class="pick">${pickText(pr,'text',{text})}</div>`});
+  if(!ok)return;
+  await sendAnswer(a,pr,'text',{text});
+}
+
+/* ---------- detail view ---------- */
+function askCardHtml(a){
+  if(stRaw(a)!=='blocked')return '';
+  const pr=promptOf(a),full=fullPrompt(a.id);
+  const kind=pr&&pr.kind==='question'?'question':'approval';
+  const head=`<div class="head"><b>▲ ${kind==='question'?'QUESTION':'IT WANTS TO'}</b><span>${esc(projOf(a))} · ${esc(machineOf(a))}</span></div>`;
+  const sum=`<div class="summary">${summaryHtml(pr)}</div>`;
+  if(!isLive(a))return `<div class="card ask">${head}${sum}<div class="msgcard" style="margin-top:8px">${esc(READONLY_MSG)}</div></div>`;
+  if(!full)return `<div class="card ask">${head}${sum}<div class="msgcard" style="margin-top:8px">The request text could not be read from the hub right now. Wait a moment for the next poll, or answer it in the agent's own terminal.</div></div>`;
+  const sel=full.selected;
+  let h=`<div class="card ask">${head}${sum}`;
+  if(full.kind==='question'){
+    const labels=full.labels||full.options||[],descs=full.descs||[],free=full.free;
+    h+='<div class="opts">';
+    labels.forEach((lab,i)=>{if(i===free)return;const d=descs[i];h+=`<button type="button" data-ans-i="${i}" data-id="${esc(a.id)}"${sel==null?' disabled':''}>${i+1}. ${esc(lab)}${d?`<span class="desc">${esc(d)}</span>`:''}</button>`});
+    h+='</div>';
+    if(free!=null)h+=`<div class="qtext"><input id="v-qtext" placeholder="type your own answer" autocomplete="off" spellcheck="false"${sel==null?' disabled':''}><button type="button" id="v-qsend" class="btn-ok"${sel==null?' disabled':''}>send</button></div>`;
+    else h+='<div class="msgcard" style="margin-top:6px">This question has no typed-answer option: pick one of the options above.</div>';
+    if(sel==null)h+='<div class="msgcard" style="margin-top:8px">Could not tell which option is highlighted; answer it in the pane.</div>';
+  }else{
+    const opts=full.options||[],labels=full.labels||[];
+    const labOf=name=>{const i=opts.indexOf(name);return i>=0&&labels.length===opts.length?labels[i]:name};
+    const remote=String(a.id).includes('/');
+    h+='<div class="opts">';
+    if(opts.includes('Allow once'))h+=`<button type="button" class="btn-ok" data-perm="once" data-id="${esc(a.id)}"${sel==null?' disabled':''}>${esc(labOf('Allow once'))}</button>`;
+    if(opts.includes('Allow always')&&!remote)h+=`<button type="button" data-perm="always" data-id="${esc(a.id)}"${sel==null?' disabled':''}>${esc(labOf('Allow always'))} <span class="desc">this session, on this computer</span></button>`;
+    if(opts.includes('Reject'))h+=`<button type="button" class="btn-no" data-perm="reject" data-id="${esc(a.id)}"${sel==null?' disabled':''}>${esc(labOf('Reject'))}</button>`;
+    h+='</div>';
+    const rreq=rulePrimary(full.rule_requests),rp=full.rule_project||'';
+    if(rreq)h+=`<button type="button" class="mkrule" data-mkrule="1" data-rule-req="${esc(rreq)}" data-rule-proj="${esc(rp)}">＋ make this a rule${rp?' · '+esc(rp):''} · Allow once only</button>`;
+    if(sel==null)h+='<div class="msgcard" style="margin-top:8px">Could not tell which option is highlighted; answer it in the pane.</div>';
+  }
+  return h+'</div>';
+}
+function rulePrimary(reqs){
+  const list=(Array.isArray(reqs)?reqs:[]).map(x=>String(x||'').trim()).filter(Boolean);
+  if(!list.length)return '';
+  const plain=list.filter(x=>!/^(?:\$ |[→▶•➜]|->|(?:run|cmd|command|bash|shell|exec)\s*[:\-])/i.test(x));
+  return plain[0]||list[0];
+}
+function renderRead(){
+  const el=$('#v-read'),a=curAgent();let h='';
+  if(!a)h='<div class="card"><div class="msgcard">This session ended or is not here any more.</div></div>';
+  else{
+    const s=stRaw(a),rf=a.rule_fired;
+    if(s==='blocked')h+=askCardHtml(a);
+    if(rf&&P.now-(rf.t||0)<=300)h+=`<div class="card"><div class="rulebadge">✓ Answered by a standing rule · ${esc(rf.project)}<br>${esc(rf.request)}</div><div class="muted" style="font-size:11.5px">${esc(ago(Math.max(0,P.now-rf.t)))} ago · the hub answered Allow once</div></div>`;
+    const lines=a.last_lines||[],screen=a.screen||[];
+    if(lines.length||screen.length){
+      const txt=(screen.length?screen:lines).join('\n').replace(/\s+$/,'');
+      h+=`<div class="card"><div class="head"><b>ITS SCREEN</b><span>${esc(a.tool||'shell')}</span></div><pre class="screen">${esc(txt)||'(empty)'}</pre></div>`;
+    }
+    const kv=[['project',projOf(a)],['machine',machineOf(a)],['tool',a.tool||'shell'],['model',a.model||''],['status',s],['cwd',String(a.cwd||'').replace(/^\/(Users|home)\/[^/]+/,'~')],['flags',(a.flags||[]).join(', ')]];
+    if(a.handed_off)kv.push(['manager',(a.handed_off.note||'keeping it going')+' · '+a.handed_off.minutes+'m']);
+    if(a.loop)kv.push(['loop',`${a.loop.round}/${a.loop.of} ${a.loop.phase}${a.loop.paused?' paused'+(a.loop.why_paused?': '+a.loop.why_paused:''):''}`]);
+    h+=`<div class="card"><div class="head"><b>DETAILS</b></div>${kv.filter(x=>x[1]!==''&&x[1]!=null).map(([k,v])=>`<div class="kv"><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join('')}</div>`;
+    if(s!=='blocked')h+=`<div class="card"><div class="msgcard">${isLive(a)?'Not waiting on you. Tap CHAT to message it, TERM to type into its terminal, or a key below (m message, l later, W wrap up, s stop).':'Read-only: this session runs outside herdr.'}</div></div>`;
+  }
+  const qkey=a?a.id+':'+((promptOf(a)&&promptOf(a).sig)||''):'';
+  if(el.dataset.h!==h){
+    const q=$('#v-qtext');
+    const keep=P.readQKey===qkey&&q&&document.activeElement===q?{v:q.value,s:q.selectionStart,e:q.selectionEnd}:null;
+    el.innerHTML=h;el.dataset.h=h;
+    if(keep){const q2=$('#v-qtext');if(q2){q2.value=keep.v;try{q2.focus();q2.setSelectionRange(keep.s,keep.e)}catch{}}}
+  }
+  P.readQKey=qkey;
+}
+function renderNeed(){
+  const el=$('#v-need'),a=curAgent();let h='';
+  if(a&&stRaw(a)==='blocked'&&P.tab==='chat'){
+    const pr=promptOf(a),full=fullPrompt(a.id),kind=pr&&pr.kind==='question';
+    h=`<div class="nb"><div class="h">▲ ${kind?'QUESTION':'WAITING ON YOU'}</div><div class="q">${esc(summaryText(pr).replace(/\s+/g,' ').slice(0,200)||'waiting for your answer')}</div><div class="btns">`;
+    if(isLive(a)&&full&&!kind){
+      if((full.options||[]).includes('Allow once')&&full.selected!=null)h+=`<button type="button" class="btn-ok" data-perm="once" data-id="${esc(a.id)}">allow once</button>`;
+      if((full.options||[]).includes('Reject')&&full.selected!=null)h+=`<button type="button" class="btn-no" data-perm="reject" data-id="${esc(a.id)}">reject</button>`;
+    }
+    h+=`<button type="button" data-need="read">${isLive(a)&&full&&kind?'answer in READ':'read'}</button></div></div>`;
+  }
+  if(el.dataset.h!==h){el.innerHTML=h;el.dataset.h=h}
+}
+function renderView(){
+  const a=curAgent(),head=$('#v-head');
+  let hh;
+  if(!a){head.className='vh';hh='<span class="gl">·</span><b>session</b><span class="sub">not here any more</span><button type="button" id="v-close">✕</button>'}
+  else{
+    const s=stRaw(a),k=s==='blocked'?'blocked':isReady(a)?'ready':s;
+    head.className='vh s-'+k;
+    hh=`<span class="gl">${GLY[k]||'·'}</span><b>${esc(nameOf(a))}</b><span class="sub">${projOf(a)===nameOf(a)?'':esc(projOf(a))+' · '}${esc(machineOf(a))} · ${esc(TOOLNAME[a.tool]||a.tool||'shell')}${a.since_s!=null?' · '+esc(ago(a.since_s)):''}</span><button type="button" id="v-close">✕</button>`;
+  }
+  if(head.dataset.h!==hh){head.innerHTML=hh;head.dataset.h=hh}
+  renderSwitch(a);
+  document.querySelectorAll('#v-tabs [data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===P.tab));
+  document.querySelectorAll('#v-body .vtab').forEach(el=>el.classList.toggle('on',el.id==='v-'+P.tab));
+  renderNeed();renderRead();renderTermWarn();
+}
+/* ---------- switch agent: another agent takes the task over in the same folder, with a written brief ---------- */
+function renderSwitch(a){
+  const el=$('#v-agent'),can=!!a&&isLive(a)&&!!TOOLNAME[a.tool]&&!!a.cwd;
+  el.classList.toggle('hidden',!can);if(!can)return;
+  const h='<span class="al">AGENT</span>'+Object.keys(TOOLNAME).map(t=>`<button type="button" data-sw="${t}"${t===a.tool?' class="on" disabled':P.sw?' disabled':''}>${P.sw===t?'starting…':TOOLNAME[t]}</button>`).join('');
+  if(el.dataset.h!==h){el.innerHTML=h;el.dataset.h=h}
+}
+// <brief>
+/* the first prompt for the agent taking over (same wording as gv's /handoff): where, what was asked, where it got to */
+function briefFor(tool,cwd,messages,limit=3900){
+  const say=r=>(messages||[]).filter(m=>m.role===r).map(m=>(m.items||[]).filter(i=>i.t==='text').map(i=>i.text).join(' ').replace(/\s+/g,' ').trim()).filter(Boolean);
+  const asks=say('user'),says=say('assistant');
+  const parts=[`You are taking over a task from another coding agent (${tool}) that worked in ${cwd}. Carry it on from where it stopped. Read PROGRESS.md and BACKLOG.md there first if they exist, and check git status and git log to see what it did. Do not push.`];
+  if(asks.length)parts.push('What it was asked (from its recent history):\n'+asks[0].slice(0,900));
+  const late=asks.slice(1).slice(-3);
+  if(late.length)parts.push('The latest requests:\n'+late.map(x=>'- '+x.slice(0,400)).join('\n'));
+  if(says.length)parts.push('Its last words:\n'+says[says.length-1].slice(0,900));
+  const t=parts.join('\n\n');
+  return {text:t.length<=limit?t:t.slice(0,limit-20)+'\n… (cut short)',read:asks.length+says.length>0};
+}
+// </brief>
+const swStop=a=>!a?'that session is not here any more':stRaw(a)==='working'?'it is still working: let it finish or stop it first, so two agents do not edit the same files':projOf(a)==='~'||/^\/(Users|home)\/[^/]+\/?$/.test(a.cwd||'')?'this session is in your home folder, not a project, so there is nothing to hand over':'';
+async function switchAgent(tool){
+  const a=curAgent();if(!a||P.sw||tool===a.tool||!TOOLNAME[tool])return;
+  let no=swStop(a);if(no){toast(no,true);return}
+  const id=a.id,cwd=a.cwd,from=TOOLNAME[a.tool],to=TOOLNAME[tool],machine=machineOf(a),name=nameOf(a);
+  P.sw=tool;renderSwitch(a);
+  const end=(msg,bad)=>{P.sw='';renderSwitch(curAgent());if(msg)toast(msg,bad)};
+  const d=await j('/api/chat?pane='+encodeURIComponent(id));
+  const b=briefFor(from,cwd,d&&d.messages);
+  const ok=await confirmAct({title:`Switch to ${to}?`,tone:'work',label:`switch to ${to}`,html:`<div class="who">${esc(name)} · ${esc(machine)}</div><div>A new ${esc(to)} session takes this over in the same folder, starting from the brief below. The ${esc(from)} session stays open.</div>${b.read?'':`<div class="err">The ${esc(from)} conversation could not be read, so ${esc(to)} would only be told the folder.</div>`}<pre>${esc(b.text)}</pre>`});
+  if(!ok)return end();
+  no=swStop(agentOf(id));if(no)return end(no,true);
+  const local=machine===P.localName||!a.machine;
+  const res=await postTo('/api/project/start',{machine:local?'':machine,mode:'existing',path:cwd,tool,count:1,model:'',prompt:b.text,git:'none',label:(projOf(a)+' '+tool).slice(0,40),trust:tool==='claude'});
+  if(!res.ok)return end(res.d.error||('error '+res.status),true);
+  let last=null;
+  for(let i=0;i<300;i++){last=await j('/api/project/job?id='+encodeURIComponent(res.d.job));if(!last||last.done||last.error)break;await sleep(600)}
+  if(!last||!last.done)return end(last&&last.error||'still starting in the background; check the list in a moment',!!(last&&last.error));
+  if(last.ok===false||last.error)return end(last.error||'could not start it',true);
+  const x=last.result||{},pid=x.pane||((x.agents||[])[0]||{}).pane,full=pid?(local?'':machine+'/')+pid:'';
+  for(let i=0;full&&i<24&&!agentOf(full);i++){P.pollT=0;await poll();if(!agentOf(full))await sleep(500)}
+  end(`${to} took over`);
+  if(full&&agentOf(full)&&P.sel===id)openAgent(full,'chat');       // only if you are still looking at the old one
+}
+const chatMaxH=()=>Math.round(((window.visualViewport&&window.visualViewport.height)||window.innerHeight||600)*.3);
+function chatReset(id){
+  Object.assign(P.chat,{pane:id,next:null,msgs:[],pend:[],more:false,err:'',loaded:false,busy:false,shown:null});
+  const log=$('#v-chatlog');log.innerHTML=id?'<div class="cwk">reading the conversation<i>▌</i></div>':'';log.dataset.h='';
+  const w=$('#v-chatwarn');w.textContent='';
+  const inp=$('#v-chatin');
+  if(inp){
+    inp.value=id?draftGet('chat',id):'';inp.style.height='';
+    if(inp.value){inp.style.height='auto';inp.style.height=Math.min(inp.scrollHeight+2,chatMaxH())+'px'}
+  }
+}
+function termReset(id){
+  P.term.pane=id;P.term.shown='';P.term.cols=0;P.term.readonly=false;P.term.err='';P.term.unlock=null;P.term.unlockSig=null;P.term.busy=false;
+  const el=$('#v-termscr');if(el){el.innerHTML='';el.dataset.h=''}
+  const w=$('#v-termwarn');if(w){w.className='';w.innerHTML='';w.dataset.h=''}
+  const inp=$('#v-termin');if(inp)inp.value=id?draftGet('term',id):'';
+}
+function openAgent(id,tab){
+  const a=agentOf(id);if(!a){toast('that session is not here right now',true);return}
+  const wasOpen=$('#view').classList.contains('on');
+  if(!wasOpen||tab)blurInput();
+  P.sel=id;if(tab)P.tab=tab;
+  if(isLive(a)&&(stRaw(a)==='idle'||stRaw(a)==='done')){
+    P.opened[id]=Math.floor(Date.now()/1000);
+    const ks=Object.keys(P.opened);if(ks.length>200)for(const k of ks.slice(0,ks.length-200))delete P.opened[k];
+    LS.set('pocket.opened',JSON.stringify(P.opened));
+  }
+  const u=location.pathname+location.search+'#sel='+encodeURIComponent(id);
+  if(!wasOpen)histPush('view',u);else try{history.replaceState({gv:'view'},'',u)}catch{}
+  $('#view').classList.add('on');
+  if(!wasOpen||P.chat.pane!==id)chatReset(id);
+  if(!wasOpen||P.term.pane!==id)termReset(id);
+  renderView();
+  if(P.tab==='chat'){P.chatT=0;chatPoll()}
+  if(P.tab==='term'){P.termT=0;termPoll()}
+  renderList();
+}
+function _closeView(){
+  blurInput();
+  P.sel=null;P.chat.pane=null;P.term.pane=null;
+  $('#view').classList.remove('on');
+  renderList();
+}
+function closeView(){
+  if(!P.sel)return;
+  _closeView();
+  if(!histBackFor('view')){try{history.replaceState(null,'',cleanUrl())}catch{}}
+}
+function setTab(tab){
+  const next=(tab==='chat'||tab==='term')?tab:'read';
+  if(next!==P.tab){blurInput();P.tab=next}
+  renderView();
+  if(P.tab==='chat'){P.chatT=0;chatPoll()}
+  if(P.tab==='term'){P.termT=0;termPoll()}
+}
+
+/* ---------- chat ---------- */
+function chatItems(items){
+  const out=[];let tools=[];
+  const flushT=()=>{
+    if(!tools.length)return;
+    const line=t=>`<div class="ct" title="${esc(t.name+' '+(t.summary||''))}"><b>[${esc(t.name)}]</b> ${esc(t.summary||'')}</div>`;
+    out.push(tools.length<=3?tools.map(line).join(''):`<details class="ctg"><summary>▸ ${tools.length} tool calls · last: ${esc(tools[tools.length-1].name)} ${esc(short(tools[tools.length-1].summary||'',60))}</summary>${tools.map(line).join('')}</details>`);
+    tools=[];
+  };
+  for(const it of items||[]){
+    if(it.t==='tool'){tools.push(it);continue}
+    flushT();
+    if(it.t==='text'&&it.text)out.push(mdHtml(it.text));
+    else if(it.t==='patch')out.push(`<div class="ct"><b>[PATCH]</b> ${esc((it.files||[]).join(', '))}</div>`);
+  }
+  flushT();return out.join('');
+}
+function chatRender(){
+  const log=$('#v-chatlog'),a=curAgent();if(!a)return;
+  const atEnd=log.scrollHeight-log.scrollTop-log.clientHeight<90;
+  let h='';
+  if(!isLive(a))h=`<div class="msgcard">${esc(READONLY_MSG)}</div>`;
+  else{
+    if(P.chat.more)h+='<div class="ct" style="text-align:center">· earlier messages are in its terminal history ·</div>';
+    h+=P.chat.msgs.map(m=>{
+      const body=m.role==='user'?esc((m.items||[]).filter(i=>i.t==='text').map(i=>i.text).join('\n')):chatItems(m.items);
+      return body?`<div class="cm ${m.role==='user'?'user':'assistant'}"><span class="r">${m.role==='user'?'you':esc(a.tool||'agent')}${m.time?' · '+esc(new Date(m.time).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})):''}</span>${body}</div>`:'';
+    }).join('');
+    h+=P.chat.pend.map(x=>`<div class="cm user pend"><span class="r">you · sending</span>${esc(x.text)}</div>`).join('');
+    if(!P.chat.msgs.length&&!P.chat.pend.length)h+=`<div class="ct">${P.chat.loaded?(P.chat.err?esc(P.chat.err):'no messages yet'):'reading…'}</div>`;
+    else if(P.chat.err)h+=`<div class="ct">${esc(P.chat.err)}</div>`;
+    if(stRaw(a)==='working')h+='<div class="cwk">working<i>▌</i></div>';
+  }
+  if(log.dataset.h!==h){log.innerHTML=h;log.dataset.h=h;if(atEnd||P.chat.shown!==a.id)log.scrollTop=log.scrollHeight;P.chat.shown=a.id}
+}
+async function chatPoll(){
+  const id=P.sel,a=agentOf(id);if(!id||!a)return;
+  if(!isLive(a)){P.chat.loaded=true;P.chat.err='';chatRender();return}
+  const d=await j('/api/chat?pane='+encodeURIComponent(id)+(P.chat.next!=null?'&since='+P.chat.next:''));
+  if(P.sel!==id)return;
+  if(d){
+    if(d.replace||P.chat.next==null){P.chat.msgs=d.messages||[];P.chat.more=!!d.more}
+    else P.chat.msgs=P.chat.msgs.concat(d.messages||[]);
+    if(!d.replace&&d.next!=null)P.chat.next=d.next;
+    if(P.chat.msgs.length>400)P.chat.msgs=P.chat.msgs.slice(-300);
+    const said=new Set(P.chat.msgs.filter(m=>m.role==='user').map(m=>(m.items||[]).filter(i=>i.t==='text').map(i=>i.text).join('\n')));
+    P.chat.pend=P.chat.pend.filter(x=>!said.has(x.text)&&Date.now()-x.t<60000);
+    P.chat.err='';
+  }else P.chat.err='could not read the conversation';
+  P.chat.loaded=true;chatRender();
+}
+async function chatSend(){
+  const a=curAgent();if(!a)return;
+  micStop();const inp=$('#v-chatin');const text=inp.value.trim();if(!text||P.chat.busy)return;
+  if(!isLive(a)){toast(READONLY_MSG,true);return}
+  if(stRaw(a)==='blocked'){$('#v-chatwarn').textContent='it is waiting on a request: answer it first (READ tab)';return}
+  P.chat.busy=true;$('#v-chatwarn').textContent='';
+  const id=a.id;
+  const r=await act('send_prompt',{pane:id,text});
+  P.chat.busy=false;
+  if(P.sel!==id)return;
+  if(r.ok){inp.value='';inp.style.height='';draftSet('chat',id,'');P.chat.pend.push({text,t:Date.now()});chatRender();P.chatT=0;setTimeout(()=>{P.pollT=0;poll()},500)}
+  else $('#v-chatwarn').textContent=r.status===409&&r.d.blocked?'it is waiting on a request: answer it first':(r.d.error||'send failed');
+}
+
+/* ---------- terminal ---------- */
+function termLocked(a){
+  if(!a||stRaw(a)!=='blocked')return false;
+  const pr=promptOf(a),sig=(pr&&pr.sig)||'';
+  return !(P.term.unlock===a.id&&P.term.unlockSig===sig);
+}
+function renderTermWarn(){
+  const a=curAgent(),w=$('#v-termwarn');
+  let h='';
+  if(a&&stRaw(a)==='blocked'){
+    const pr=promptOf(a),sig=(pr&&pr.sig)||'';
+    if(P.term.unlockSig&&P.term.unlockSig!==sig){P.term.unlock=null;P.term.unlockSig=null}
+    const unlocked=P.term.unlock===a.id&&P.term.unlockSig===sig;
+    if(!isLive(a))h=`<b>▲ Waiting on a request.</b><span class="grow warn">This session is read-only here; answer it in its own terminal.</span>`;
+    else if(unlocked)h=`<b>▲ Unlocked.</b><span class="grow warn">Keys and text now go straight into the request. It locks again when the request changes.</span><button type="button" id="v-relock">lock again</button>`;
+    else h=`<b>▲ Locked: waiting on a request.</b><span class="grow warn">${esc(short(summaryText(pr).replace(/\s+/g,' '),140)||'Use READ to answer it.')} A stray key could approve it.</span><button type="button" id="v-unlock">answer here…</button>`;
+  }else if(P.term.unlock){P.term.unlock=null;P.term.unlockSig=null}
+  if(P.term.err)h=(h?h+' ':'')+`<span class="grow err">${esc(P.term.err)}</span>`;
+  if(w.dataset.h!==h){w.innerHTML=h;w.dataset.h=h;w.className=h?'on':''}
+  const ro=!!(a&&P.term.readonly);
+  ['#v-termin','#v-termsend','#v-termkeys'].forEach(sel=>{const e=$(sel);if(e)e.style.opacity=ro?'0.45':''});
+  const inp=$('#v-termin');
+  if(inp)inp.placeholder=ro?'read-only':(a&&termLocked(a)?'locked · answer in READ':'type a command…');
+}
+function termRefit(){
+  const el=$('#v-termscr');if(!el||!P.term.cols)return;
+  el.style.fontSize=termFit(P.term.cols,Math.max(0,el.clientWidth-22),10,14)+'px';
+}
+async function termPoll(){
+  const id=P.sel,a=agentOf(id);if(!id||!a)return;
+  const el=$('#v-termscr');
+  const atEnd=el.scrollHeight-el.scrollTop-el.clientHeight<50;
+  const d=await j('/api/term?pane='+encodeURIComponent(id));
+  if(P.sel!==id)return;
+  if(d&&d.ok){
+    P.term.readonly=!!d.readonly;P.term.err='';
+    const t=String(d.text||'').replace(/\s+$/,'');
+    if(t!==P.term.shown){
+      P.term.shown=t;const r=ansiHtml(t);P.term.cols=r.cols;
+      const fs=termFit(P.term.cols,Math.max(0,el.clientWidth-22),10,14);
+      el.style.fontSize=fs+'px';
+      el.innerHTML=t?r.html:'<span class="dim">(empty screen)</span>';
+      el.scrollLeft=0;
+      if(atEnd)el.scrollTop=el.scrollHeight;
+    }
+  }else P.term.err='cannot read that terminal right now';
+  renderTermWarn();
+}
+async function termUnlock(){
+  const a=curAgent();if(!a)return;
+  const pr=promptOf(a),sig=(pr&&pr.sig)||'';
+  const ok=await confirmAct({title:'Unlock the terminal?',tone:'work',label:'unlock',html:`<div class="who">${esc(whoOf(a))}</div><pre>${esc(summaryText(pr)||'waiting on a request')}</pre><div class="muted">While unlocked, every key or line you send goes straight into the agent's terminal and can answer this request. It locks again when the request changes.</div>`});
+  if(!ok)return;
+  const cur=curAgent();if(!cur||cur.id!==a.id)return;
+  P.term.unlock=a.id;P.term.unlockSig=sig;renderTermWarn();
+}
+async function termSendKey(k){
+  const a=curAgent();if(!a)return;
+  if(!isLive(a)){toast(READONLY_MSG,true);return}
+  if(P.term.busy)return;
+  const blocked=stRaw(a)==='blocked',locked=termLocked(a);
+  if(locked&&!['esc','ctrl+c'].includes(k)){toast('terminal locked: answer the request in READ, or unlock it above',true);return}
+  P.term.busy=true;
+  const args={pane:a.id,keys:[k]};if(blocked&&!locked)args.ack=true;
+  const r=await act('send_keys',args);
+  P.term.busy=false;
+  if(!r.ok)toast(r.d.error||'key failed',true);
+  P.termT=0;setTimeout(termPoll,150);
+}
+async function termSendText(){
+  const a=curAgent();if(!a)return;
+  if(!isLive(a)){toast(READONLY_MSG,true);return}
+  const inp=$('#v-termin');const text=inp.value;if(!text||P.term.busy)return;
+  const blocked=stRaw(a)==='blocked',locked=termLocked(a);
+  if(blocked&&locked){toast('terminal locked: answer the request in READ, or unlock it above',true);return}
+  if(text.length>2000){toast('too long for the terminal input (max 2000)',true);return}
+  P.term.busy=true;
+  const args={pane:a.id,text};if(blocked&&!locked)args.ack=true;
+  const r=await act('send_text',args);
+  if(r.ok){
+    const kargs={pane:a.id,keys:['enter']};if(blocked&&!locked)kargs.ack=true;
+    const r2=await act('send_keys',kargs);
+    P.term.busy=false;
+    if(!r2.ok){toast(r2.d.error||'typed, but Enter was not sent',true)}
+    else{inp.value='';draftSet('term',a.id,'');P.termT=0;setTimeout(termPoll,150)}
+  }else{P.term.busy=false;toast(r.d.error||'could not send the text',true)}
+}
+/* ---------- quick start: say what you want; it picks the project, computer and session ---------- */
+const qsKey=r=>r.machine+':'+r.path;
+const qsRecent=()=>{try{const a=JSON.parse(LS.get('gv.recent')||'[]');return Array.isArray(a)?a:[]}catch{return[]}};
+function qsStatus(msg,cls){const el=$('#q-status');if(!el)return;el.innerHTML=msg?`<span class="${cls||''}">${esc(msg)}</span>`:''}
+function qsToolSync(){
+  const ag=P.qs.mode==='continue'&&qsAgentFor(qsCur());
+  const t=ag?((qsCur().agents||[]).find(x=>x.id===ag)||{}).tool:P.qs.tool;
+  document.querySelectorAll('#q-tool [data-qt]').forEach(b=>b.classList.toggle('on',b.dataset.qt===t));
+  const el=$('#q-tool');if(el)el.classList.toggle('cont',!!ag);
+}
+function qsTool(t){P.qs.tool=t;P.qs.mode='new';P.qs.agent=null;LS.set('gv.qstool',t);qsRender()}   // picking an agent always means a NEW session with it
+const qsCanTake=a=>a&&(a.status==='idle'||a.status==='done'||a.status==='unknown');
+async function qsRoute(now){
+  clearTimeout(P.qs.timer);
+  const go=async()=>{
+    const inp=$('#q-in');if(!inp)return;
+    const text=inp.value.trim(),seq=++P.qs.seq;
+    if(text)qsStatus('routing…','');
+    const res=await postTo('/api/route',{text,recent:qsRecent(),tool:P.qs.tool});
+    if(seq!==P.qs.seq)return;
+    if(!res.ok){if(text)qsStatus(res.d.error||'could not route','err');return}
+    const r=res.d||{};P.qs.r=r;P.qs.routed=text;P.qs.rows=Array.isArray(r.projects)?r.projects:[];
+    P.qs.order=[r.pick,...(Array.isArray(r.alternatives)?r.alternatives:[])].filter(i=>i!=null&&P.qs.rows[i]);
+    P.qs.sel=0;P.qs.mode=r.agent?'continue':'new';P.qs.agent=r.agent||null;
+    const pr=P.qs.rows[r.pick];
+    if(pr&&!r.agent){const t=LS.get('gv.tool.'+qsKey(pr));if(t&&['claude','codex','opencode'].includes(t)){P.qs.tool=t}}
+    qsStatus(text&&r.ai_error?'model unavailable, matched by name only':'',text&&r.ai_error?'':'');
+    qsRender();
+  };
+  if(now)return go();
+  P.qs.timer=setTimeout(go,450);
+}
+function qsCur(){return P.qs.rows[P.qs.order[P.qs.sel]]}
+function qsAgentFor(row){          // the session you explicitly chose to continue in this project, if it can still take a message
+  if(!row||!P.qs.agent)return null;
+  const a=(Array.isArray(row.agents)?row.agents:[]).find(x=>x.id===P.qs.agent);
+  return qsCanTake(a)?a.id:null;
+}
+function qsAgentName(a){           // its title, or "existing X session" (the project is already picked above)
+  const x=agentOf(a.id)||{};
+  return titleOf(x.name,x.cwd)||'existing '+(TOOLNAME[a.tool]||'')+' session';
+}
+function qsLine(){
+  const row=qsCur(),el=$('#q-route'),go=$('#q-go');if(!el)return;
+  const text=($('#q-in')||{}).value?.trim()||'';
+  const lab=$('#q-plab');if(lab)lab.textContent=text?'PROJECT · best match first':'PROJECT · recent';
+  if(!row){el.innerHTML='';if(go){go.textContent='pick a project';go.disabled=true}qsToolSync();return}
+  if(P.qs.mode==='continue'&&!qsAgentFor(row)){P.qs.mode='new';P.qs.agent=null}
+  const ag=P.qs.mode==='continue'?qsAgentFor(row):null;
+  const r=P.qs.r||{};
+  const why=P.qs.sel===0&&r.why&&text?`<div class="qwhy">${esc(r.why)}${r.via==='ai'?' (ai)':''}</div>`:'';
+  const ags=Array.isArray(row.agents)?row.agents:[];
+  const tn=TOOLNAME[P.qs.tool]||P.qs.tool;
+  let h=why;
+  if(ags.length){
+    h+=`<div class="qlab">SEND IT TO</div>`;
+    h+=`<button type="button" class="qdest${ag?'':' on'}" data-qdest=""><span class="rb"></span><span class="dn">a new ${esc(tn)} session</span><span class="dt">fresh start</span></button>`;
+    for(const a of ags.slice(0,6)){
+      const ok=qsCanTake(a),st=a.status==='blocked'?'waiting on you':a.status==='working'?'busy':(a.status==='done'?'finished':'idle');
+      h+=`<button type="button" class="qdest${ag===a.id?' on':''}" data-qdest="${esc(a.id)}"${ok?'':' disabled'}><span class="rb"></span><span class="dn">${esc(qsAgentName(a))}</span><span class="dt">${esc(TOOLNAME[a.tool]||a.tool||'')} · ${st}</span></button>`;
+    }
+  }
+  if(row.can_start===false&&!ag)h+=`<div class="qwhy">cannot start new work on ${esc(row.machine)} from here</div>`;
+  if(el.dataset.h!==h){el.innerHTML=h;el.dataset.h=h}
+  if(go){
+    if(ag){const a=ags.find(x=>x.id===ag);const nm=qsAgentName(a),tl=TOOLNAME[a.tool]||a.tool||'';go.textContent=(text?'Send to ':'Open ')+nm+(nm.includes(tl)?'':' ('+tl+')')}
+    else go.textContent=`Start ${tn} in ${row.name}`+(row.machine&&row.machine!==P.localName?` · ${row.machine}`:'');
+    go.disabled=!ag&&row.can_start===false;
+  }
+  qsToolSync();
+}
+function qsRender(){
+  P.qs.sel=Math.max(0,Math.min(P.qs.sel,Math.max(0,P.qs.order.length-1)));
+  const list=$('#q-list');if(!list)return;
+  const h=P.qs.order.slice(0,5).map((i,k)=>{
+    const r=P.qs.rows[i];if(!r)return '';
+    const ags=Array.isArray(r.agents)?r.agents:[];
+    return `<div class="qr${k===P.qs.sel?' on':''}${r.can_start===false?' no':''}" data-qi="${k}"><span class="nm">${esc(r.name)}</span><span class="mc">${esc(r.machine)}</span>${ags.length?`<span class="mc">${ags.length} agent${ags.length>1?'s':''}</span>`:''}<span class="pa"><bdi dir="ltr">${esc(String(r.path||'').replace(/^\/(Users|home)\/[^/]+/,'~'))}</bdi></span></div>`;
+  }).join('');
+  if(list.dataset.h!==h){list.innerHTML=h;list.dataset.h=h}
+  qsLine();
+}
+function qsDest(id){
+  if(!id){P.qs.mode='new';P.qs.agent=null}
+  else{P.qs.mode='continue';P.qs.agent=id}
+  qsRender();
+}
+function qsNewOpen(){P.qs.newOpen=true;$('#q-newbox').classList.remove('hidden');const n=$('#q-name');if(n){n.value='';setTimeout(()=>{try{n.focus()}catch{}},60)}}
+function qsNewClose(){P.qs.newOpen=false;$('#q-newbox').classList.add('hidden')}
+async function qsGo(){
+  micStop();
+  if(P.qs.busy)return;
+  const inp=$('#q-in');if(!inp)return;
+  const text=inp.value.trim();
+  if(P.qs.routed!==text){const was=qsKey(qsCur()||{machine:'',path:''});await qsRoute(true);if(P.qs.routed===text&&qsKey(qsCur()||{machine:'',path:''})!==was){toast('check the project it picked, then tap again');return}}
+  const row=qsCur();
+  if(!row){qsStatus('no project picked · type what you want, or use + new','err');return}
+  const ag=P.qs.mode==='continue'?qsAgentFor(row):null;
+  if(P.qs.mode==='continue'&&!ag){P.qs.mode='new';qsRender()}
+  const local=row.machine===P.localName||!!(P.mc&&row.machine===(P.mc.local_name||''));
+  const key=qsKey(row),rec=[key,...qsRecent().filter(k=>k!==key)].slice(0,5);
+  if(P.qs.mode==='continue'&&ag){
+    if(!text){LS.set('gv.recent',JSON.stringify(rec));openAgent(ag,'chat');return}
+    P.qs.busy=true;qsStatus('sending…','');
+    const res=await act('send_prompt',{pane:ag,text});
+    P.qs.busy=false;
+    if(!res.ok){qsStatus(res.status===409&&res.d.blocked?'that agent is waiting on a request: answer it first':(res.d.error||'send failed'),'err');return}
+    LS.set('gv.recent',JSON.stringify(rec));qsStatus('sent to '+((agentOf(ag)?nameOf(agentOf(ag)):row.name)),'ok');inp.value='';
+    qsAfterSubmit();
+    openAgent(ag,'chat');P.chat.pend.push({text,t:Date.now()});chatRender();P.chatT=0;P.pollT=0;
+    return;
+  }
+  if(P.qs.mode==='continue'&&!ag)P.qs.mode='new';
+  if(row.can_start===false){qsStatus('cannot start work on '+row.machine+' from here','err');return}
+  const body={machine:local?'':row.machine,tool:P.qs.tool,model:'',prompt:text,trust:P.qs.tool==='claude'};
+  const add=!!row.workspace;
+  if(add)body.workspace=row.workspace;else Object.assign(body,{mode:'existing',path:row.path,count:1,label:row.name,git:'none'});
+  P.qs.busy=true;qsStatus('starting…','');
+  LS.set('gv.qstool',P.qs.tool);LS.set('gv.tool.'+key,P.qs.tool);LS.set('gv.recent',JSON.stringify(rec));
+  const seq=++P.qs.seqGo;
+  const res=await postTo(add?'/api/project/session':'/api/project/start',body);
+  if(!res.ok){P.qs.busy=false;qsStatus(res.d.error||('error '+res.status),'err');return}
+  let last=null;
+  for(let i=0;i<300&&P.qs.seqGo===seq;i++){
+    last=await j('/api/project/job?id='+encodeURIComponent(res.d.job));
+    if(last&&last.steps&&last.steps.length)qsStatus(short(last.steps[last.steps.length-1].msg,70)+'…','');
+    if(!last||last.done||last.error)break;
+    await sleep(600);
+  }
+  P.qs.busy=false;
+  if(P.qs.seqGo!==seq)return;
+  if(!last||!last.done){qsStatus('still starting in the background; check the list in a moment','');return}
+  if(last.ok===false||last.error){qsStatus(last.error||'could not start it','err');return}
+  const x=last.result||{},pid=x.pane||((x.agents||[])[0]||{}).pane;
+  inp.value='';qsAfterSubmit();qsStatus('started in '+row.name+(pid?'':' · waiting for its pane'),'ok');
+  if(!pid)return;
+  const full=(local?'':row.machine+'/')+pid;
+  for(let i=0;i<24&&P.qs.seqGo===seq&&!agentOf(full);i++){P.pollT=0;await poll();if(agentOf(full))break;await sleep(500)}
+  if(P.qs.seqGo===seq&&agentOf(full)){P.pollT=0;await poll();openAgent(full,'chat')}
+  else if(P.qs.seqGo===seq)qsStatus('started · waiting for it to show up in the list','ok');
+}
+async function qsCreate(){
+  if(P.qs.busy)return;
+  const name=$('#q-name').value.trim(),parent=$('#q-parent').value.trim()||'~/Projects';
+  if(!name){qsStatus('give the new project a name first','err');$('#q-name').focus();return}
+  if(!/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/.test(name)||name.endsWith('.')){qsStatus('project name: letters, numbers, space . _ - only (max 64, must start with a letter or number)','err');return}
+  const text=$('#q-in').value.trim(),tool=P.qs.tool;
+  const seq=++P.qs.seqGo;
+  P.qs.busy=true;qsStatus('creating '+name+' in '+parent+' with '+tool+'… this can take a moment','');
+  const body={machine:'',mode:'new',name,parent,tool,count:1,model:'',prompt:text,trust:tool==='claude',git:'init',branch:'main',first_commit:true,readme:true,agents_md:true,label:name};
+  const res=await postTo('/api/project/create',body);
+  P.qs.busy=false;
+  if(P.qs.seqGo!==seq)return;
+  if(!res.ok){qsStatus(res.d.error||('error '+res.status),'err');return}
+  const x=(res.d&&res.d.result)||{};
+  const pid=x.pane||((x.agents||[])[0]||{}).pane;
+  const first=((x.agents||[])[0]||{}).name||'';
+  qsNewClose();$('#q-name').value='';$('#q-in').value='';qsAfterSubmit();
+  const key=P.localName+':'+(x.path||(parent.replace(/\/+$/,'')+'/'+name));
+  LS.set('gv.recent',JSON.stringify([key,...qsRecent().filter(k=>k!==key)].slice(0,5)));
+  LS.set('gv.qstool',tool);
+  const warn=(x.warnings||[]).length?' · note: '+x.warnings[0]:'';
+  qsStatus('created '+(x.path||name)+(first?' · started '+first:'')+warn,'ok');
+  if(!pid)return;
+  for(let i=0;i<24&&P.qs.seqGo===seq&&!agentOf(pid);i++){P.pollT=0;await poll();if(agentOf(pid))break;await sleep(500)}
+  if(P.qs.seqGo===seq&&agentOf(pid)){P.pollT=0;await poll();openAgent(pid,'chat')}
+}
+
+/* ---------- standing rules sheet ---------- */
+function ruleRow(r){
+  const last=r.last?`last fired ${ago(Math.max(0,(P.now||Date.now()/1000)-(r.last||0)))} ago`:'never fired';
+  return `<div class="rl"><div class="rp">${esc(r.project)}</div><div class="rq">${esc(r.request)}</div><div class="rm"><span>${r.hits||0}× fired · ${last}</span><button type="button" data-rule-rm="${esc(r.id)}">remove</button></div></div>`;
+}
+function renderRules(){
+  const rules=P.rules.rules||[],projects=P.rules.projects||[];
+  const list=$('#rules-list');
+  if(list){const h=rules.length?rules.map(ruleRow).join(''):'<div class="muted">no rules yet · nothing is auto-approved</div>';if(list.dataset.h!==h){list.innerHTML=h;list.dataset.h=h}}
+  const box=$('#rules-projects'),cur=($('#rules-proj')?$('#rules-proj').value.trim():'');
+  if(box){
+    const all=[...new Set([...projects,...(cur?[cur]:[])])].sort((a,b)=>a.localeCompare(b));
+    const h=all.length?all.map(p=>`<button type="button" data-rproj="${esc(p)}" class="${p===cur?'on':''}">${esc(p)}</button>`).join(''):'<span class="none">no projects seen yet: type the folder name</span>';
+    if(box.dataset.h!==h){box.innerHTML=h;box.dataset.h=h}
+  }
+  const err=$('#rules-err');if(err)err.textContent=P.rules.err||'';
+}
+async function loadRules(){
+  const d=await j('/api/rules');
+  if(!d||!d.ok){P.rules.err='could not load rules';if(P.rules.open)renderRules();return}
+  P.rules.rules=Array.isArray(d.rules)?d.rules:[];P.rules.projects=Array.isArray(d.projects)?d.projects:[];
+  if(d.now)P.now=d.now;
+  P.rules.err='';
+  if(P.rules.open)renderRules();
+}
+function openRules(prefill){
+  if(P.rules.open)return;
+  blurInput();
+  P.rules.open=true;P.rules.err='';P.rules.rules=[];P.rules.projects=[];
+  if(prefill&&typeof prefill==='object'){
+    const pr=$('#rules-proj'),rq=$('#rules-req');
+    if(pr)pr.value=String(prefill.project||'');
+    if(rq)rq.value=String(prefill.request||'');
+    if(prefill.project)P.rules.projects=[String(prefill.project)];
+    if(prefill.request)toast('prefilled from the request · check it, then add the rule');
+  }
+  $('#rules').classList.add('on');
+  const l=$('#rules-list');if(l){l.innerHTML='<div class="muted">loading…</div>';l.dataset.h=''}
+  renderRules();
+  const url=cleanUrl()+(P.sel?'#sel='+encodeURIComponent(P.sel):'#rules');
+  histPush('rules',url);
+  loadRules();
+}
+function _closeRules(){blurInput();P.rules.open=false;const el=$('#rules');if(el)el.classList.remove('on')}
+function closeRules(){
+  if(!P.rules.open)return;
+  _closeRules();
+  if(!histBackFor('rules'))try{history.replaceState(null,'',cleanUrl())}catch{}
+}
+async function ruleAdd(){
+  const proj=$('#rules-proj').value.trim(),req=$('#rules-req').value.trim();
+  if(!proj||!req){P.rules.err='the project and the exact request text are both needed';renderRules();return}
+  P.rules.err='';renderRules();
+  const ok=await confirmAct({title:'Add standing rule?',tone:'work',label:'add rule',html:`<div class="who">hub-enforced · answers Allow once only</div><pre>project: ${esc(proj)}\nrequest: ${esc(req)}</pre><div class="muted">The hub will answer <b>Allow once</b> by itself whenever ${esc(proj)} shows this exact request. Never Allow always. Every firing is logged in the audit.</div>`});
+  if(!ok)return;
+  const r=await postTo('/api/rules',{op:'add',project:proj,request:req});
+  if(!r.ok){P.rules.err=r.d.error||'could not add the rule';renderRules();return}
+  P.rules.rules=Array.isArray(r.d.rules)?r.d.rules:[];
+  if(r.d.rule)P.rules.projects=[...new Set([...(P.rules.projects||[]),r.d.rule.project])].sort();
+  const reqEl=$('#rules-req');if(reqEl)reqEl.value='';
+  P.rules.err='';renderRules();toast('rule added: '+short(proj+' · '+req,48));
+}
+async function ruleRemove(id){
+  const rule=(P.rules.rules||[]).find(x=>x.id===id);if(!rule)return;
+  const ok=await confirmAct({title:'Remove standing rule?',tone:'bad',label:'remove rule',html:`<div class="who">${esc(rule.project)}</div><pre>${esc(rule.request)}</pre><div class="muted">The hub will stop auto-answering this request. (${rule.hits||0}× fired so far.)</div>`});
+  if(!ok)return;
+  const r=await postTo('/api/rules',{op:'remove',id});
+  if(!r.ok){P.rules.err=r.d.error||'could not remove the rule';renderRules();return}
+  P.rules.rules=Array.isArray(r.d.rules)?r.d.rules:[];
+  P.rules.err='';renderRules();toast('rule removed');
+}
+
+/* ---------- push: subscribe this phone, test, events ---------- */
+const isIOS=()=>/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const isStandalone=()=>{try{return matchMedia('(display-mode: standalone)').matches||navigator.standalone===true}catch{return false}};
+const pushSupported=()=>!!(window.isSecureContext&&'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window);
+function b64uToBytes(s){const b=atob(s.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-s.length%4)%4));const u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u}
+const sameBytes=(a,b)=>a.length===b.length&&a.every((v,i)=>v===b[i]);
+function pushOpen(data){
+  const pane=String((data&&data.pane)||'');if(!pane)return;
+  P.pendingSel=pane;P.pendingUntil=Date.now()+8000;
+  try{history.replaceState(null,'',location.pathname+location.search+'#sel='+encodeURIComponent(pane))}catch{}
+  if(agentOf(pane)){P.pendingSel='';P.pendingUntil=0;openAgent(pane,'read')}
+  else{toast('waiting for '+short(pane,28)+' to appear');P.pollT=0;poll()}
+}
+async function pushRegister(){
+  if(!window.isSecureContext||!('serviceWorker' in navigator))return null;
+  if(isIOS()&&!isStandalone())return null;
+  try{
+    const reg=await navigator.serviceWorker.register('/sw.js',{scope:'/'});
+    P.push.reg=reg;
+    if(!P.push.listening){P.push.listening=true;navigator.serviceWorker.addEventListener('message',e=>{if(e.data&&e.data.type==='gv-open')pushOpen(e.data)})}
+    return reg;
+  }catch{return null}
+}
+async function pushLocalSub(){
+  try{
+    if(!('serviceWorker' in navigator)){P.push.local=false;return false}
+    const reg=P.push.reg||await navigator.serviceWorker.getRegistration('/');
+    if(!reg||!reg.pushManager){P.push.local=false;return false}
+    P.push.reg=reg;const sub=await reg.pushManager.getSubscription();P.push.local=!!sub;return P.push.local;
+  }catch{P.push.local=false;return false}
+}
+async function loadPush(){
+  const info=await j('/api/push');
+  const local=await pushLocalSub();
+  P.push.info=info||null;P.push.local=local;
+  P.push.events=info&&Array.isArray(info.events)?info.events.slice():[];
+  if(P.push.open)renderPush();
+}
+function openPush(){
+  if(P.push.open)return;
+  blurInput();
+  P.push.open=true;$('#push').classList.add('on');
+  const b=$('#push-body');if(b){b.innerHTML='<div class="muted">loading…</div>';b.dataset.h=''}
+  histPush('push',cleanUrl()+(P.sel?'#sel='+encodeURIComponent(P.sel):''));
+  loadPush();
+}
+function _closePush(){blurInput();P.push.open=false;const el=$('#push');if(el)el.classList.remove('on')}
+function closePush(){
+  if(!P.push.open)return;
+  _closePush();
+  if(!histBackFor('push'))try{history.replaceState(null,'',cleanUrl())}catch{}
+}
+function renderPush(){
+  const body=$('#push-body');if(!body)return;
+  const info=P.push.info;
+  const evLabels={blocked:'agent waiting on you',loop:'loop stopped or paused',review:'idea branch ready to review',computer:'computer offline or back',service:'service warning or fixed',idea:'new ideas (optional, can be noisy)'};
+  let h='';
+  if(!info){
+    h='<div class="note">push status unavailable right now. Check the hub connection and try again.</div>';
+  }else{
+    const iosInstall=isIOS()&&!isStandalone();
+    const perm=('Notification' in window)?Notification.permission:'unsupported';
+    if(iosInstall){
+      h='<div class="note">On iPhone/iPad, notifications only work from the installed app: open this page in Safari → Share → Add to Home Screen, then open <b>God View Pocket</b> from the home-screen icon first. Come back here and enable phone push.</div>';
+    }else if(!pushSupported()){
+      h=`<div class="note">${window.isSecureContext?'This browser does not support Web Push.':'Phone push needs HTTPS: open God View at its tailscale serve https:// address, not plain http.'}</div>`;
+    }else if(!info.available){
+      h='<div class="note">Phone push is off because the hub is missing Python\'s <b>cryptography</b> package. Install it (<code>pip install cryptography</code> or <code>apt install python3-cryptography</code>) and restart the hub.</div>';
+    }else{
+      const on=P.push.local&&info.count>0;
+      const last=info.last&&info.last.t?`last push ${info.last.ok?'sent':'<span style="color:var(--bad)">failed'+(info.last.error?': '+esc(info.last.error):'')+'</span>'}${info.last.event?' ('+esc(info.last.event)+')':''} · ${ago(Math.max(0,Date.now()/1000-info.last.t))} ago`:'no pushes sent yet';
+      h+=`<div class="note">${info.count?`${info.count} device${info.count===1?'':'s'} subscribed.`:'No devices subscribed yet.'} Pushes are generic (agent, workspace, computer — never prompts or terminal text) and open the relevant agent here when tapped.</div>`;
+      if(perm==='denied')h+=`<div class="note" style="color:var(--blocked)">Notifications are blocked for this site. Allow them in the browser settings${isIOS()?' (iPhone/iPad: Settings → Notifications → God View)':''}, then reload this page.</div>`;
+      const quietS=Math.max(0,Number(info.quiet_left_s)||0);
+      if(quietS>0)h+=`<div class="note" style="color:var(--blocked)">Alerts are quiet for about ${Math.max(1,Math.ceil(quietS/60))} more minute${Math.ceil(quietS/60)===1?'':'s'}. Test notifications still arrive.</div>`;
+      h+='<div class="pbtns">';
+      if(on)h+='<span style="color:var(--done);align-self:center">push on for this device</span>';
+      if(!on&&perm!=='denied')h+='<button type="button" class="btn-ok" data-pact="on">enable phone push</button>';
+      if(on||info.count)h+='<button type="button" data-pact="test">send test</button>';
+      if(quietS>0)h+='<button type="button" data-pact="quiet-off">resume alerts</button>';
+      else if(info.count)h+='<button type="button" data-pact="quiet">quiet for 1 hour</button>';
+      if(on)h+='<button type="button" data-pact="off">turn off</button>';
+      if(info.count)h+='<button type="button" class="btn-no" data-pact="all">remove all devices</button>';
+      h+='</div>';
+      const opts=(Array.isArray(info.event_options)&&info.event_options.length?info.event_options:['blocked','loop','computer','service','idea','review']).filter(x=>typeof x==='string'&&x);
+      h+='<div class="sec">send a push when</div>'+opts.map(k=>`<label class="cf"><input type="checkbox" data-pev="${esc(k)}" ${P.push.events.includes(k)?'checked':''}> ${esc(evLabels[k]||k)}</label>`).join('');
+      h+=`<div class="note" style="margin-top:8px">${last}</div>`;
+    }
+  }
+  if(body.dataset.h!==h){body.innerHTML=h;body.dataset.h=h}
+}
+async function pushEnable(){
+  if(isIOS()&&!isStandalone()){toast('on iPhone: Safari → Share → Add to Home Screen, then open God View from the icon first',true);return}
+  if(!pushSupported()){toast(window.isSecureContext?'this browser has no web push':'phone push needs https (tailscale serve)',true);return}
+  let perm=Notification.permission;
+  if(perm!=='granted'){try{perm=await Notification.requestPermission()}catch{perm='denied'}}
+  if(perm!=='granted'){toast('notifications are blocked: allow them in the browser settings',true);return}
+  const info=await j('/api/push');
+  if(!info||!info.available){toast((info&&info.error)||'push is not available on the hub',true);return}
+  try{
+    const reg=await pushRegister();
+    if(!reg){toast('could not start the service worker',true);return}
+    const key=b64uToBytes(info.public_key);
+    let sub=await reg.pushManager.getSubscription();
+    if(sub){const cur=sub.options&&sub.options.applicationServerKey;if(cur&&!sameBytes(new Uint8Array(cur),key)){await sub.unsubscribe();sub=null}}
+    if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
+    const r=await postTo('/api/push/subscribe',{subscription:sub.toJSON()});
+    if(!r.ok){toast((r.d&&r.d.error)||'could not save this phone',true);return}
+    P.push.local=true;toast('phone push on: this device will get God View alerts');
+    await loadPush();renderPush();
+  }catch(e){toast('push setup failed: '+short(String((e&&e.message)||e),80),true)}
+}
+async function pushDisable(){
+  try{
+    const reg=P.push.reg||(('serviceWorker' in navigator)?(await navigator.serviceWorker.getRegistration('/')):null);
+    const sub=reg&&reg.pushManager?await reg.pushManager.getSubscription():null;
+    if(sub){await postTo('/api/push/unsubscribe',{endpoint:sub.endpoint});await sub.unsubscribe()}
+    P.push.local=false;toast('phone push off for this device');
+    await loadPush();renderPush();
+  }catch{toast('could not turn off push',true)}
+}
+async function pushTest(){
+  const r=await postTo('/api/push/test',{});
+  toast(r.ok?'test sent: check your phone':(r.d&&r.d.error)||'test failed',!r.ok);
+  await loadPush();renderPush();
+}
+async function pushRemoveAll(){
+  const ok=await confirmAct({title:'Remove all subscribed phones?',tone:'bad',label:'remove all',html:'<div class="muted">Every device stops receiving God View phone pushes until you enable push on each device again.</div>'});
+  if(!ok)return;
+  const r=await postTo('/api/push/unsubscribe',{all:true});
+  if(r.ok){P.push.local=false;toast('all phones removed from push');await loadPush();renderPush()}
+  else toast((r.d&&r.d.error)||'could not remove devices',true);
+}
+async function pushSetEvent(k,on){
+  const cur=new Set(P.push.events||[]);
+  if(on)cur.add(k);else cur.delete(k);
+  const r=await postTo('/api/push/config',{events:[...cur]});
+  toast(r.ok?(on?'push on for '+k:'push off for '+k):(r.d&&r.d.error)||'failed',!r.ok);
+  const b=$('#push-body');if(b)b.dataset.h='';                 // always redraw from the hub's answer (a failed save puts the box back)
+  await loadPush();renderPush();
+}
+async function pushQuiet(minutes){
+  const r=await postTo('/api/push/config',{quiet_minutes:minutes});
+  toast(r.ok?(minutes?'alerts quiet for 1 hour':'alerts resumed'):(r.d&&r.d.error)||'failed',!r.ok);
+  await loadPush();renderPush();
+}
+
+/* ---------- gv keys: the thumb bar and the keyboard ---------- */
+function askTarget(){
+  const a=curAgent();
+  if(a&&stRaw(a)==='blocked')return a;
+  const w=groups().waiting;
+  return w.length?w[0]:(a||null);
+}
+function targetFor(){
+  const a=curAgent();if(a)return a;
+  const g=groups();
+  return g.waiting[0]||g.ready[0]||g.working[0]||null;
+}
+async function laterKey(){
+  const a=targetFor();if(!a){toast('no session selected: tap one or press w',true);return}
+  if(!isLive(a)){toast(READONLY_MSG,true);return}
+  const s=stRaw(a);
+  if(s==='blocked'){toast('waiting on you: the hub has no later queue. Answer the request first, then press l again',true);return}
+  if(s==='working'){toast('it is working: the l queue is only on the computer running gv. Wait until it is free, or press m to message now',true);return}
+  if(P.busy){toast('one action at a time…',true);return}
+  const text=await confirmAct({title:'Send a task now?',tone:'work',label:'send',input:{placeholder:'task to send…'},html:`<div class="who">${esc(whoOf(a))}</div><div class="muted">It is free now, so this goes straight to it. The gv “later” queue lives on the computer running gv; from this page tasks are sent directly when the agent is idle or done.</div>`});
+  if(!text)return;
+  const cur=agentOf(a.id);if(!cur||!isLive(cur)){toast('that session is not here any more',true);return}
+  P.busy=true;const r=await act('send_prompt',{pane:cur.id,text});P.busy=false;
+  if(!r.ok){toast(r.d.error||'could not send',true);return}
+  openAgent(cur.id,'chat');P.chat.pend.push({text,t:Date.now()});chatRender();P.chatT=0;P.pollT=0;
+  toast('sent to '+short(nameOf(cur),28));
+}
+async function wrapKey(){
+  const a=targetFor();if(!a){toast('no session selected: tap one or press w',true);return}
+  if(!isLive(a)){toast(READONLY_MSG,true);return}
+  if(stRaw(a)==='blocked'){toast('it is waiting on you: answer the request first, then W (the gv queue is only on the computer running gv)',true);return}
+  if(P.busy){toast('one action at a time…',true);return}
+  const T=nameOf(a);
+  const ok=await confirmAct({title:'Ask to wrap up?',tone:'work',label:'send wrap up',html:`<div class="who">${esc(whoOf(a))}</div><pre>${esc(WRAP_UP)}</pre><div class="muted">It will log progress, update BACKLOG, commit (no push) and stop.${stRaw(a)==='working'?' It is working now: this goes in after its current step.':''}</div>`});
+  if(!ok)return;
+  const cur=agentOf(a.id);if(!cur||!isLive(cur)){toast('that session is not here any more',true);return}
+  P.busy=true;const r=await act('send_prompt',{pane:cur.id,text:WRAP_UP});P.busy=false;
+  if(!r.ok){toast(r.d.error||'could not send',true);return}
+  toast('asked '+short(T,24)+' to wrap up · it will log, commit and stop');
+  P.pollT=0;setTimeout(poll,500);
+}
+async function stopKey(){
+  const a=curAgent();if(!a){toast('select a session first: tap a row or press w',true);return}
+  if(!isLive(a)){toast(READONLY_MSG,true);return}
+  if(P.busy){toast('one action at a time…',true);return}
+  const blocked=stRaw(a)==='blocked';
+  const ok=await confirmAct({title:blocked?'Cancel its request?':'Interrupt this session?',tone:'bad',label:'send esc',html:`<div class="who">${esc(whoOf(a))}</div><pre>${esc(short(summaryText(promptOf(a)).replace(/\s+/g,' '),400)||nameOf(a))}</pre><div class="muted">Sends Esc (the interrupt key) to its terminal.${blocked?' It cancels the request that is waiting on you.':' It stops the current step; the session stays open.'}</div>`});
+  if(!ok)return;
+  const cur=agentOf(a.id);if(!cur||!isLive(cur)){toast('that session is not here any more',true);return}
+  P.busy=true;const r=await act('send_keys',{pane:cur.id,keys:['esc']});P.busy=false;
+  if(!r.ok){toast(r.d.error||'could not send Esc',true);return}
+  toast('sent Esc to '+short(nameOf(cur),28));
+  P.pollT=0;setTimeout(poll,400);
+}
+async function doKey(k){
+  if(k==='w'){
+    const t=nextTarget();if(!t){toast('nothing waiting or ready');return}
+    openAgent(t.id,'read');P.pollT=0;return;
+  }
+  if(k==='v'){
+    const a=targetFor();if(!a){toast('no session selected: tap one or press w');return}
+    openAgent(a.id,'read');return;
+  }
+  if(k==='y'||k==='n'){
+    const a=askTarget();if(!a){toast('nothing is waiting on you');return}
+    if(!isLive(a)){toast(READONLY_MSG,true);return}
+    if(stRaw(a)!=='blocked'){toast('it is not waiting on a request',true);return}
+    const pr=promptOf(a);
+    if(pr&&pr.kind==='question'){toast('that is a question: press a to answer it',true);return}
+    await answerByChoice(a.id,k==='y'?'once':'reject');return;
+  }
+  if(k==='a'){
+    const a=askTarget();if(!a){toast('nothing is waiting on you');return}
+    if(!isLive(a)){toast(READONLY_MSG,true);return}
+    if(stRaw(a)!=='blocked'){toast('it is not waiting on a request',true);return}
+    openAgent(a.id,'read');
+    const pr=promptOf(a);
+    if(pr&&pr.kind==='question'){
+      const full=fullPrompt(a.id)||pr;
+      if(full.free==null)toast('pick one of the options above');
+      else setTimeout(()=>{const q=$('#v-qtext');if(q){try{q.focus()}catch{}}},80);
+    }else toast('pick allow once, allow always (this computer) or reject above');
+    return;
+  }
+  if(k==='m'){
+    const a=targetFor();if(!a){toast('no session selected: tap one or press w');return}
+    if(!isLive(a)){toast(READONLY_MSG,true);return}
+    const blocked=stRaw(a)==='blocked';
+    openAgent(a.id,'chat');
+    if(blocked)$('#v-chatwarn').textContent='it is waiting on a request: answer it first (READ tab)';
+    setTimeout(()=>{const i=$('#v-chatin');if(i){try{i.focus()}catch{}}},80);
+    return;
+  }
+  if(k==='l'){await laterKey();return}
+  if(k==='W'){await wrapKey();return}
+  if(k==='s'){await stopKey();return}
+}
+
+/* ---------- events ---------- */
+// A haptic tick: Android vibrates; on iPhone (iOS 18+) clicking the label of a fresh <input switch> gives the system's own tick.
+// iOS only does it inside a real touch/click handler (not from a timer), so a long press ticks when the finger lifts.
+function haptic(){
+  try{if(typeof navigator.vibrate==='function'&&navigator.vibrate(15))return}catch{}
+  try{
+    const l=document.createElement('label'),i=document.createElement('input');
+    l.setAttribute('aria-hidden','true');l.style.display='none';i.type='checkbox';i.setAttribute('switch','');
+    l.appendChild(i);document.head.appendChild(l);l.click();document.head.removeChild(l);
+  }catch{}
+}
+function saveHidden(){P.hidden=pruneHidden(P.hidden,P.agents);LS.set('pocket.hidden',JSON.stringify(P.hidden))}
+function rowMenu(id){
+  const a=agentOf(id);if(!a)return;
+  const hid=isHidden(a,P.hidden),s=stRaw(a);
+  $('#rowmenu-t').textContent=nameOf(a).toUpperCase().slice(0,40);
+  $('#rowmenu-b').innerHTML=`<div class="rmn">${esc([projOf(a),machineOf(a),TOOLNAME[a.tool]||a.tool||'shell'].filter(Boolean).join(' · '))}</div>
+    <button type="button" data-rm="open">open</button>
+    ${isReady(a)?'<button type="button" data-rm="seen">mark as seen</button>':''}
+    <button type="button" data-rm="${hid?'unhide':'hide'}">${hid?'unhide on this phone':'hide on this phone'}</button>
+    ${s==='blocked'?'<div class="rmn">It waits on you, so it stays in the list even if hidden.</div>':''}
+    <div class="rmn">Hiding only tidies this phone's list. The session keeps running; gv and God View still show it.</div>`;
+  $('#rowmenu').dataset.id=id;
+  $('#rowmenu').classList.add('on');
+}
+function rowMenuClose(){$('#rowmenu').classList.remove('on')}
+$('#rowmenu-x').onclick=rowMenuClose;
+$('#rowmenu').addEventListener('click',e=>{
+  if(e.target.id==='rowmenu'){rowMenuClose();return}
+  const b=e.target.closest('[data-rm]');if(!b)return;
+  const id=$('#rowmenu').dataset.id,a=agentOf(id),what=b.dataset.rm;
+  haptic();rowMenuClose();
+  if(!a)return;
+  if(what==='open')openAgent(id,'read');
+  else if(what==='seen'){P.opened[id]=Math.floor(Date.now()/1000);LS.set('pocket.opened',JSON.stringify(P.opened));renderList()}
+  else if(what==='hide'){P.hidden[id]=a.cwd||'';saveHidden();renderList();toast(`hidden: ${nameOf(a)} · long-press it under "hidden · show" to bring it back`)}
+  else if(what==='unhide'){delete P.hidden[id];saveHidden();renderList();toast(`back in the list: ${nameOf(a)}`)}
+});
+const LP={t:0,id:'',x:0,y:0,fired:false,el:null};
+function lpCancel(){clearTimeout(LP.t);LP.t=0;if(LP.el)LP.el.classList.remove('pressing');LP.el=null}
+$('#list').addEventListener('touchstart',e=>{
+  const row=e.target.closest('.rowi[data-id]');
+  if(!row||e.target.closest('button')||e.touches.length!==1){lpCancel();return}
+  lpCancel();LP.fired=false;LP.id=row.dataset.id;LP.x=e.touches[0].clientX;LP.y=e.touches[0].clientY;LP.el=row;row.classList.add('pressing');
+  LP.t=setTimeout(()=>{LP.fired=true;const id=LP.id;lpCancel();try{navigator.vibrate&&navigator.vibrate(15)}catch{}rowMenu(id)},480);
+},{passive:true});
+$('#list').addEventListener('touchmove',e=>{if(!LP.t)return;const t=e.touches[0];if(Math.abs(t.clientX-LP.x)>10||Math.abs(t.clientY-LP.y)>10)lpCancel()},{passive:true});
+$('#list').addEventListener('touchend',()=>{lpCancel();if(LP.fired&&!navigator.vibrate)haptic()},{passive:true});   // iPhone: tick on lift (a real touch event)
+$('#list').addEventListener('touchcancel',lpCancel,{passive:true});
+$('#list').addEventListener('scroll',lpCancel,{passive:true});
+$('#list').addEventListener('contextmenu',e=>{const row=e.target.closest('.rowi[data-id]');if(row){e.preventDefault();lpCancel();LP.fired=false;rowMenu(row.dataset.id)}});
+$('#list').addEventListener('click',e=>{
+  if(LP.fired){LP.fired=false;e.preventDefault();e.stopPropagation();return}   // the tap that ended a long press doesn't also open it
+  if(e.target.closest('#l-hid')){P.showHidden=!P.showHidden;renderList();return}
+  if(e.target.closest('#l-clear')){P.cleared=Math.floor(Date.now()/1000);LS.set('pocket.cleared',String(P.cleared));renderList();return}
+  const btn=e.target.closest('[data-act]');
+  if(btn){
+    const id=btn.dataset.id,what=btn.dataset.act;
+    if(what==='once')answerByChoice(id,'once');
+    else if(what==='reject')answerByChoice(id,'reject');
+    else openAgent(id,'read');
+    return;
+  }
+  const row=e.target.closest('.rowi[data-id]');
+  if(row)openAgent(row.dataset.id,'read');
+});
+$('#keys').addEventListener('click',e=>{const b=e.target.closest('[data-k]');if(b)doKey(b.dataset.k)});
+$('#v-agent').addEventListener('click',e=>{const b=e.target.closest('[data-sw]');if(b&&!b.disabled)switchAgent(b.dataset.sw)});
+$('#v-tabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b)setTab(b.dataset.tab)});
+$('#v-head').addEventListener('click',e=>{if(e.target.closest('#v-close'))closeView()});
+$('#v-need').addEventListener('click',e=>{
+  const p=e.target.closest('[data-perm]');if(p){answerByChoice(p.dataset.id,p.dataset.perm);return}
+  const n=e.target.closest('[data-need]');if(n&&n.dataset.need==='read')setTab('read');
+});
+$('#v-read').addEventListener('click',e=>{
+  const mk=e.target.closest('[data-mkrule]');if(mk){openRules({project:mk.dataset.ruleProj||'',request:mk.dataset.ruleReq||''});return}
+  const p=e.target.closest('[data-perm]');if(p){answerByChoice(p.dataset.id,p.dataset.perm);return}
+  const o=e.target.closest('[data-ans-i]');if(o){answerOption(o.dataset.id,+o.dataset.ansI);return}
+  if(e.target.closest('#v-qsend'))answerTyped(P.sel);
+});
+$('#v-read').addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&e.target.id==='v-qtext'&&!e.isComposing){e.preventDefault();answerTyped(P.sel)}
+});
+$('#v-chatsend').onclick=chatSend;
+// Voice: speech to text into the box (the phone's own recognizer). It never sends by itself: you read it, then tap send.
+const Rec=window.SpeechRecognition||window.webkitSpeechRecognition;
+const V={rec:null,btn:null};
+function micStop(){if(V.rec){try{V.rec.stop()}catch{}}}
+function micStart(btn){
+  if(V.rec){const same=V.btn===btn;micStop();if(same)return}
+  const box=document.getElementById(btn.dataset.mic);if(!box)return;
+  const r=new Rec();r.lang=navigator.language||'en-US';r.interimResults=true;r.continuous=true;
+  const base=box.value;let finals='';
+  r.onresult=e=>{let interim='';for(let i=e.resultIndex;i<e.results.length;i++){const t=e.results[i][0].transcript;if(e.results[i].isFinal)finals+=' '+t;else interim+=t}
+    box.value=mergeDictation(base,finals,interim);box.dispatchEvent(new Event('input'))};
+  r.onerror=e=>{toast(e.error==='not-allowed'||e.error==='service-not-allowed'?'microphone blocked: allow it for this site in Settings':'voice: '+e.error,true)};
+  r.onend=()=>{btn.classList.remove('on');btn.setAttribute('aria-label','speak');if(V.rec===r){V.rec=null;V.btn=null}try{box.focus()}catch{}};
+  V.rec=r;V.btn=btn;btn.classList.add('on');btn.setAttribute('aria-label','stop listening');
+  try{r.start()}catch(err){V.rec=null;btn.classList.remove('on');toast('voice did not start',true)}
+}
+document.querySelectorAll('.mic').forEach(b=>{if(Rec){b.classList.remove('hidden');b.onclick=()=>micStart(b)}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)micStop()});
+$('#v-chatin').addEventListener('input',()=>{
+  const i=$('#v-chatin'),log=$('#v-chatlog');
+  const atEnd=log&&log.scrollHeight-log.scrollTop-log.clientHeight<90;
+  i.style.height='auto';i.style.height=Math.min(i.scrollHeight+2,chatMaxH())+'px';
+  if(atEnd&&log)log.scrollTop=log.scrollHeight;
+  if(P.sel)draftSet('chat',P.sel,i.value);
+});
+$('#v-chatin').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();chatSend()}});
+$('#v-chatlog').addEventListener('click',e=>{const b=e.target.closest('.copy');if(b){const box=b.closest('.mdcodebox')||b.parentElement;const c=box?box.querySelector('code'):null;try{navigator.clipboard.writeText(c?c.textContent:'');toast('copied')}catch{toast('could not copy',true)}}});
+$('#v-termsend').onclick=termSendText;
+$('#v-termin').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();termSendText()}});
+$('#v-termin').addEventListener('input',()=>{const i=$('#v-termin');if(P.sel)draftSet('term',P.sel,i.value)});
+$('#v-termkeys').addEventListener('click',e=>{const b=e.target.closest('[data-tk]');if(b)termSendKey(b.dataset.tk)});
+$('#v-termwarn').addEventListener('click',e=>{
+  if(e.target.id==='v-unlock')termUnlock();
+  else if(e.target.id==='v-relock'){P.term.unlock=null;P.term.unlockSig=null;renderTermWarn()}
+});
+$('#b-rules').onclick=()=>{if(P.rules.open)closeRules();else openRules()};
+$('#rules-x').onclick=closeRules;
+$('#rules').addEventListener('click',e=>{if(e.target.id==='rules')closeRules()});
+$('#rules-add').onclick=ruleAdd;
+$('#rules-req').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();ruleAdd()}});
+$('#rules-proj').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();const r=$('#rules-req');if(r)r.focus()}});
+$('#rules-proj').addEventListener('input',()=>renderRules());
+$('#rules-projects').addEventListener('click',e=>{
+  const b=e.target.closest('[data-rproj]');if(!b)return;
+  const pr=$('#rules-proj');if(pr)pr.value=b.dataset.rproj||'';
+  renderRules();
+  const r=$('#rules-req');if(r)setTimeout(()=>{try{r.focus()}catch{}},40);
+});
+$('#rules-list').addEventListener('click',e=>{const b=e.target.closest('[data-rule-rm]');if(b)ruleRemove(b.dataset.ruleRm)});
+$('#b-push').onclick=()=>{if(P.push.open)closePush();else openPush()};
+$('#push-x').onclick=closePush;
+$('#push').addEventListener('click',e=>{if(e.target.id==='push')closePush()});
+$('#push-body').addEventListener('click',e=>{
+  const b=e.target.closest('[data-pact]');if(!b)return;
+  const what=b.dataset.pact;
+  if(what==='on')pushEnable();
+  else if(what==='off')pushDisable();
+  else if(what==='test')pushTest();
+  else if(what==='quiet')pushQuiet(60);
+  else if(what==='quiet-off')pushQuiet(0);
+  else if(what==='all')pushRemoveAll();
+});
+$('#push-body').addEventListener('change',e=>{const c=e.target.closest('[data-pev]');if(c){c.disabled=true;haptic();pushSetEvent(c.dataset.pev,c.checked)}});
+$('#q-in').addEventListener('input',()=>{const i=$('#q-in');draftSet('qs','',i.value);qsRoute(false)});
+$('#qs-bar').onclick=()=>{P.qs.open=true;qsCollapseSync();const i=$('#q-in');setTimeout(()=>{try{i.focus();i.scrollIntoView({block:'nearest'})}catch{}},40)};
+$('#q-in').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();qsGo()}});
+$('#q-go').onclick=qsGo;
+$('#q-close').onclick=()=>{P.qs.open=false;qsNewClose();qsCollapseSync()};
+$('#q-new').onclick=()=>{if(P.qs.newOpen)qsNewClose();else qsNewOpen()};
+$('#q-newx').onclick=qsNewClose;
+$('#q-create').onclick=qsCreate;
+$('#q-name').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();qsCreate()}});
+$('#qs').addEventListener('click',e=>{
+  const d=e.target.closest('[data-qdest]');if(d){if(!d.disabled)qsDest(d.dataset.qdest);return}
+  const r=e.target.closest('[data-qi]');if(r){P.qs.sel=+r.dataset.qi;P.qs.mode='new';P.qs.agent=null;const row=qsCur();if(row){const t=LS.get('gv.tool.'+qsKey(row));if(t&&['claude','codex','opencode'].includes(t))P.qs.tool=t}qsRender();return}
+  const t=e.target.closest('[data-qt]');if(t)qsTool(t.dataset.qt);
+});
+$('#upd').onclick=()=>location.reload();
+
+function hashSel(){try{return new URLSearchParams(location.hash.replace(/^#/,'')).get('sel')||''}catch{return''}}
+function restoreReturn(){
+  try{
+    if(location.hash){LS.del('gv.return');return}
+    const raw=LS.get('gv.return','');if(!raw)return;
+    const r=JSON.parse(raw);LS.del('gv.return');
+    if(r&&typeof r.h==='string'&&/^#(?:sel=|new$|rules$|waiting$)/.test(r.h)&&Date.now()-Number(r.t||0)<10*60*1000){
+      history.replaceState(null,'',location.pathname+location.search+r.h);
+    }
+  }catch{}
+}
+function takeHash(){
+  const raw=location.hash||'';
+  if(raw==='#new'){
+    P.qs.open=true;qsCollapseSync();
+    try{history.replaceState(null,'',cleanUrl())}catch{}
+    setTimeout(()=>{const i=$('#q-in');if(i){try{i.focus()}catch{}}},80);
+    return true;
+  }
+  if(raw==='#rules'){
+    try{history.replaceState(null,'',cleanUrl())}catch{}
+    if(!P.rules.open)openRules();
+    return true;
+  }
+  if(raw==='#waiting'){
+    P.shortcutWait=true;
+    try{history.replaceState(null,'',cleanUrl())}catch{}
+    if(P.booted)renderList();
+    return true;
+  }
+  const h=hashSel();if(!h)return false;
+  P.pendingSel=h;P.pendingUntil=Date.now()+8000;
+  if(agentOf(h)){P.pendingSel='';P.pendingUntil=0;openAgent(h,'read')}
+  return true;
+}
+addEventListener('hashchange',()=>{takeHash()});
+addEventListener('popstate',()=>{
+  if(skipPop){skipPop=false;return}
+  if($('#cfm').classList.contains('on')){cfmClose(false);return}
+  if(P.rules.open){_closeRules();if(location.hash==='#rules')try{history.replaceState(null,'',cleanUrl())}catch{};return}
+  if(P.push.open){_closePush();return}
+  if(P.sel){_closeView();try{history.replaceState(null,'',cleanUrl())}catch{};return}
+});
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){
+    if($('#cfm').classList.contains('on')){cfmClose(false);return}
+    if(P.rules.open){closeRules();return}
+    if(P.push.open){closePush();return}
+    if($('#view').classList.contains('on')){closeView();return}
+    return;
+  }
+  if(e.metaKey||e.ctrlKey||e.altKey)return;
+  const tag=(e.target&&e.target.tagName)||'';
+  if(/^(INPUT|TEXTAREA|SELECT)$/.test(tag)||(e.target&&e.target.isContentEditable))return;
+  if($('#cfm').classList.contains('on')||P.rules.open||P.push.open)return;
+  if(e.key.length===1&&'wynavmlWs'.includes(e.key)){e.preventDefault();doKey(e.key)}
+});
+/* ---------- zoom/pan lock: the terminal must never pinch or double-tap zoom around on a phone ---------- */
+['gesturestart','gesturechange','gestureend'].forEach(ev=>document.addEventListener(ev,e=>e.preventDefault(),{passive:false}));
+document.addEventListener('touchmove',e=>{if(e.touches&&e.touches.length>1)e.preventDefault()},{passive:false});
+document.addEventListener('dblclick',e=>e.preventDefault(),{passive:false});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){P.pollT=0;if(P.sel&&P.tab==='chat')P.chatT=0;if(P.sel&&P.tab==='term')P.termT=0;poll()}});
+addEventListener('online',()=>{P.pollT=0;poll().catch(()=>{})});
+addEventListener('offline',()=>{netFail()});
+
+async function tick(){
+  const now=Date.now();
+  if(!document.hidden){
+    if(!P.pollT||now-P.pollT>2500){P.pollT=now;poll().catch(()=>{})}
+    if(P.sel&&$('#view').classList.contains('on')){
+      if(P.tab==='chat'&&(!P.chatT||now-P.chatT>1400)){P.chatT=now;chatPoll().catch(()=>{})}
+      if(P.tab==='term'&&(!P.termT||now-P.termT>1000)){P.termT=now;termPoll().catch(()=>{})}
+    }
+  }
+  setTimeout(tick,450);
+}
+function setTopH(){
+  const t=$('#top');if(t)document.documentElement.style.setProperty('--top-h',Math.ceil(t.getBoundingClientRect().height)+'px');
+  const n=$('#net');
+  const nh=n&&!n.classList.contains('hidden')?Math.ceil(n.getBoundingClientRect().height):0;
+  document.documentElement.style.setProperty('--net-h',nh+'px');
+}
+function editingField(){
+  const ae=document.activeElement;
+  return !!(ae&&/^(INPUT|TEXTAREA)$/.test(ae.tagName)&&!ae.disabled);
+}
+function blurInput(){
+  const ae=document.activeElement;
+  if(ae&&/^(INPUT|TEXTAREA)$/.test(ae.tagName)){try{ae.blur()}catch{}}
+}
+function vvMetrics(){
+  const vv=window.visualViewport;
+  const ih=window.innerHeight||document.documentElement.clientHeight||0;
+  const h=Math.max(1,Math.round((vv&&vv.height)||ih));
+  const top=Math.max(0,Math.round((vv&&vv.offsetTop)||0));
+  const kb=Math.max(0,Math.round(ih-h-top));
+  return {h,top,kb};
+}
+let kbRaf=0;
+function applyKeyboard(){
+  kbRaf=0;
+  const root=document.documentElement,m=vvMetrics(),body=document.body;
+  const wasOpen=body.classList.contains('kb-open');
+  const oldH=root.style.getPropertyValue('--vvh'),oldTop=root.style.getPropertyValue('--vvtop');
+  const chat=$('#v-chatlog'),term=$('#v-termscr');
+  const chatEnd=!!chat&&chat.scrollHeight-chat.scrollTop-chat.clientHeight<90;
+  const termEnd=!!term&&term.scrollHeight-term.scrollTop-term.clientHeight<50;
+  const nh=m.h+'px',nt=m.top+'px';
+  if(oldH!==nh)root.style.setProperty('--vvh',nh);
+  if(oldTop!==nt)root.style.setProperty('--vvtop',nt);
+  root.style.setProperty('--kbbot',m.kb+'px');
+  const open=editingField()||m.kb>100;
+  if(open!==wasOpen)body.classList.toggle('kb-open',open);
+  if(oldH!==nh||oldTop!==nt||open!==wasOpen){
+    requestAnimationFrame(()=>{
+      if(chat&&chatEnd)chat.scrollTop=chat.scrollHeight;
+      if(term){termRefit();if(termEnd){term.scrollTop=term.scrollHeight;term.scrollLeft=0}}
+      setTopH();
+    });
+    if(!open&&wasOpen){try{window.scrollTo(0,0)}catch{}}
+  }
+}
+function syncKeyboard(){applyKeyboard()}
+function queueKeyboard(){if(kbRaf)return;kbRaf=requestAnimationFrame(applyKeyboard)}
+addEventListener('resize',()=>{setTopH();queueKeyboard()});
+addEventListener('orientationchange',()=>setTimeout(()=>{setTopH();syncKeyboard()},120));
+document.addEventListener('focusin',e=>{
+  const t=e.target;if(!t)return;
+  if(/^(INPUT|TEXTAREA)$/.test(t.tagName)){
+    syncKeyboard();setTimeout(syncKeyboard,60);
+    if(t.closest('.sheet,#cfm'))setTimeout(()=>{try{t.scrollIntoView({block:'center'})}catch{};syncKeyboard()},260);
+    else if(t.closest('#qs'))setTimeout(()=>{try{t.scrollIntoView({block:'nearest'})}catch{}},120);
+  }
+});
+document.addEventListener('focusout',()=>setTimeout(()=>{if(!editingField())syncKeyboard()},60));
+if(window.visualViewport){
+  window.visualViewport.addEventListener('resize',queueKeyboard);
+  window.visualViewport.addEventListener('scroll',queueKeyboard);
+}
+$('#v-head').addEventListener('click',e=>{if(!e.target.closest('button'))blurInput()});
+function init(){
+  loadWallCache();
+  restoreReturn();
+  const qin=$('#q-in');if(qin){const d=draftGet('qs');if(d)qin.value=d}
+  qsToolSync();
+  renderList();
+  qsRender();
+  renderNet();
+  setTopH();
+  if(typeof navigator!=='undefined'&&navigator.onLine===false){P.net.online=false;setPip(false);renderNet()}
+  takeHash();
+  syncKeyboard();
+  poll().catch(()=>{});
+  qsRoute(true).catch(()=>{});
+  pushRegister().catch(()=>{});
+  tick();
+}
+init();
+</script>
+</body>
+</html>

@@ -1,0 +1,229 @@
+{
+ "bundles": {
+  "hub": [
+   "MANAGER.md",
+   "agent_scan.py",
+   "alerts.py",
+   "assistants.example.json",
+   "auth.py",
+   "beacon.py",
+   "box.py",
+   "controller.py",
+   "controllers.example.json",
+   "controllers.py",
+   "desk.html",
+   "diskstats.py",
+   "docs.html",
+   "gitview.py",
+   "godclient.py",
+   "godctl",
+   "godsimple.py",
+   "godview-docs.html",
+   "godview-themes.js",
+   "godview-tunnel",
+   "godview.html",
+   "godview_mcp.py",
+   "hwstats.py",
+   "icons",
+   "ideas.py",
+   "index.html",
+   "login.html",
+   "loops.py",
+   "manager.py",
+   "manifest-pocket.webmanifest",
+   "manifest.webmanifest",
+   "models.example.json",
+   "opencode_scan.py",
+   "pocket.html",
+   "previews.py",
+   "projects.py",
+   "prompts.py",
+   "proxmox.example.json",
+   "proxmox.py",
+   "roles.example.json",
+   "router.example.json",
+   "router.py",
+   "rules.py",
+   "server.py",
+   "service.py",
+   "servicestatus.py",
+   "setup_here.py",
+   "spinup.py",
+   "starts.py",
+   "sw.js",
+   "toolinfo.py",
+   "toolusage.py",
+   "transcripts.py",
+   "webpush.py"
+  ],
+  "reporter": [
+   "agent_scan.py",
+   "beacon.py",
+   "diskstats.py",
+   "gitview.py",
+   "godclient.py",
+   "godctl",
+   "godview-tunnel",
+   "hwstats.py",
+   "opencode_scan.py",
+   "previews.py",
+   "projects.py",
+   "prompts.py",
+   "service.py",
+   "servicestatus.py",
+   "toolinfo.py",
+   "toolusage.py",
+   "transcripts.py"
+  ],
+  "runner": [
+   "agent_scan.py",
+   "beacon.py",
+   "controller.py",
+   "controllers.example.json",
+   "controllers.py",
+   "diskstats.py",
+   "gitview.py",
+   "godclient.py",
+   "godctl",
+   "godsimple.py",
+   "godview-tunnel",
+   "godview_mcp.py",
+   "hwstats.py",
+   "opencode_scan.py",
+   "previews.py",
+   "projects.py",
+   "prompts.py",
+   "service.py",
+   "servicestatus.py",
+   "toolinfo.py",
+   "toolusage.py",
+   "transcripts.py"
+  ]
+ },
+ "digest": {
+  "agents": [
+   {
+    "cwd": "str",
+    "flags": [
+     "str"
+    ],
+    "handed_off": "null",
+    "id": "str",
+    "last_lines": [
+     "str"
+    ],
+    "loop": "null",
+    "machine": "null",
+    "model": "null",
+    "name": "str",
+    "needs_approval": {
+     "options": [
+      "str"
+     ],
+     "sig": "str",
+     "summary": "str"
+    },
+    "quiet_s": "null",
+    "readonly": "bool",
+    "since_s": "number",
+    "status": "str",
+    "subagents_active": "number",
+    "tokens": "number",
+    "tool": "str",
+    "workspace": "str"
+   }
+  ],
+  "attention": [
+   {
+    "flags": [
+     "str"
+    ],
+    "id": "str",
+    "name": "str",
+    "readonly": "bool"
+   }
+  ],
+  "counts": {
+   "blocked": "number",
+   "done": "number",
+   "idle": "number",
+   "unknown": "number",
+   "working": "number"
+  },
+  "display": {
+   "auto": "bool",
+   "idle": "bool",
+   "set": "null",
+   "until": "null"
+  },
+  "hardware": [],
+  "last_event_seq": "number",
+  "lease": {
+   "approve_granted": "bool",
+   "caps": [],
+   "expires_in": "number",
+   "holder": "null",
+   "note": "str",
+   "since": "null"
+  },
+  "now": "number",
+  "pet": {
+   "fps": "number",
+   "frames": [
+    [
+     "str"
+    ]
+   ],
+   "hat": "str",
+   "level": "number",
+   "mood": "str",
+   "name": "str",
+   "pet": "str",
+   "streak": "number",
+   "title": "str",
+   "updated": "number",
+   "xp": "number",
+   "xp_into": "number",
+   "xp_need": "number"
+  },
+  "plan_limits": [
+   {
+    "5h": {
+     "pct": "number",
+     "resets": "str"
+    },
+    "age_s": "number",
+    "name": "str",
+    "week": {
+     "pct": "number",
+     "resets": "str"
+    }
+   }
+  ],
+  "text_channel": {},
+  "theme": {
+   "bg": "str",
+   "id": "str",
+   "label": "str",
+   "light": "bool",
+   "text": "str"
+  },
+  "tokens": {
+   "by_machine": [
+    {
+     "machine": "str",
+     "tokens": "number"
+    }
+   ],
+   "by_model": [
+    {
+     "model": "str",
+     "tokens": "number"
+    }
+   ],
+   "local_totals": {},
+   "top": [],
+   "total": "number"
+  }
+ }
+}

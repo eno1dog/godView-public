@@ -1,0 +1,61 @@
+{
+  "name": "God View",
+  "short_name": "God View",
+  "description": "One screen for every coding agent on every computer, with controls.",
+  "id": "/godview",
+  "start_url": "/godview",
+  "orientation": "any",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icons/god.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Waiting on you",
+      "short_name": "Waiting",
+      "description": "Jump to agents waiting for an answer",
+      "url": "/godview/pocket#waiting",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "New task",
+      "short_name": "New task",
+      "description": "Start or continue work from Quick Start",
+      "url": "/godview/pocket#new",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Standing rules",
+      "short_name": "Rules",
+      "description": "Review and add standing approvals",
+      "url": "/godview/pocket#rules",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

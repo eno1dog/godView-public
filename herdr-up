@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# One command: make sure herdr is running, start the web UI, optionally spin up OpenCode agents.
+#   ./herdr-up                         just the web UI
+#   ./herdr-up ~/proj 2 [model]        UI + 2 OpenCode agents in ~/proj
+set -euo pipefail
+cd "$(dirname "$0")"
+PORT="${HERDR_WEB_PORT:-8787}"
+
+command -v herdr >/dev/null || { echo "herdr not found on PATH"; exit 1; }
+command -v opencode >/dev/null || { echo "opencode not found on PATH"; exit 1; }
+
+# herdr's CLI talks to a running server; start one detached if needed.
+if ! herdr api snapshot >/dev/null 2>&1; then
+  echo "No herdr session running. Open a terminal and run 'herdr' once, then re-run this."
+  exit 1
+fi
+
+if ! curl -fs "http://127.0.0.1:$PORT/api/state" >/dev/null 2>&1; then
+  nohup python3 server.py --port "$PORT" >/tmp/herdr-web.log 2>&1 &
+  sleep 1
+  echo "web UI started (log: /tmp/herdr-web.log)"
+fi
+
+if [ $# -ge 1 ]; then
+  python3 spinup.py --cwd "$1" --count "${2:-1}" ${3:+--model "$3"}
+fi
+
+echo "http://127.0.0.1:$PORT"
+command -v open >/dev/null && open "http://127.0.0.1:$PORT" || true

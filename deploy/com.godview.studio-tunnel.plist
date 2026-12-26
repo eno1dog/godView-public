@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- SSH tunnel from the machine that runs `godctl run` to the Mac Studio's loopback-only services, so the controller backends
+     "ollama-studio" (:18434 -> Ollama :11434) and "hermes-api" (:18642 -> Hermes API server :8642) work without exposing either
+     on the network. Needs an ssh alias `my-studio` with key login. Install (it does NOT change the Mac Studio):
+       cp com.godview.studio-tunnel.plist ~/Library/LaunchAgents/ && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.godview.studio-tunnel.plist -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.godview.studio-tunnel</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/ssh</string><string>-N</string><string>-T</string>
+    <string>-o</string><string>BatchMode=yes</string>
+    <string>-o</string><string>ExitOnForwardFailure=yes</string>
+    <string>-o</string><string>ServerAliveInterval=30</string>
+    <string>-L</string><string>127.0.0.1:18434:127.0.0.1:11434</string>
+    <string>-L</string><string>127.0.0.1:18642:127.0.0.1:8642</string>
+    <string>my-studio</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>20</integer>
+</dict>
+</plist>

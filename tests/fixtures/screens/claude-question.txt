@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.351
+▝▜██████▀  Haiku 5.5 · Claude Pro
+ ▝▝   ▝▝   /Users/me/projects/demo
+
+
+❯ Use the AskUserQuestion tool to ask me one question: which colour should the new button be? Offer three options: red,
+  green, blue. Do nothing else.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Button colour
+
+  Which colour should the new button be?
+  ❯ 1. Red
+       Make the new button red.
+    2. Green
+       Make the new button green.
+    3. Blue
+       Make the new button blue.
+    4. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel

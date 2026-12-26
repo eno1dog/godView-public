@@ -1,0 +1,140 @@
+"""Install the God View reporter (beacon) or the controller runner so it starts by itself and restarts if it stops. Standard library only.
+
+macOS: a LaunchAgent that runs at login and is kept alive. Linux: a systemd user unit, plus lingering so it also starts at boot
+without anyone logging in. Used by `godctl install`; the file generation is separate from loading it so it can be tested.
+"""
+import os
+import plistlib
+import shlex
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROLES = {"beacon", "runner", "tunnel"}
+
+
+def label(role):
+    return f"com.godview.{role}"
+
+
+def command_args(role, machine=None, scans=(), max_repos=None, allow_control=False, dry_run=False, allow_create=False):
+    """The godctl arguments for a role (without python and the godctl path)."""
+    if role == "beacon":
+        a = ["beacon", "--machine", machine]
+        for s in scans:
+            a += ["--scan", s]
+        if max_repos:
+            a += ["--max-repos", str(max_repos)]
+        if allow_control:
+            a.append("--allow-control")
+        if allow_create:
+            a.append("--allow-create")
+        return a
+    return ["run"] + (["--dry-run"] if dry_run else [])
+
+
+def render(role, *, system, home, python, here, url, key_file, **opts):
+    """(path, text_or_bytes, kind) for the service file. `system` is "Darwin" or "Linux"."""
+    if role not in ROLES:
+        raise ValueError(f"role must be one of {sorted(ROLES)}")
+    if role == "beacon" and not opts.get("machine"):
+        raise ValueError("a beacon needs --machine NAME (the name this computer shows under in the God View)")
+    if role == "tunnel":                                   # an SSH tunnel to the hub for computers that cannot use Tailscale (a full-tunnel VPN)
+        if not (opts.get("ssh_user") and opts.get("hosts") and opts.get("target")):
+            raise ValueError("a tunnel needs --ssh-user, --hosts (comma separated, home-network address first) and --hub-target IP:PORT")
+        # a background /bin/sh may not read ~/Desktop or ~/Documents on macOS, so the script lives in a plain folder (install() copies it there)
+        args = ["/bin/sh", f"{home}/.local/share/godview/godview-tunnel", opts["ssh_user"], str(opts.get("port", 18787)), opts["target"], *opts["hosts"]]
+    else:
+        args = [python, os.path.join(here, "godctl")] + command_args(role, **{k: v for k, v in opts.items() if k in ("machine", "scans", "max_repos", "allow_control", "allow_create", "dry_run")})
+    path_env = ":".join([f"{home}/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"])
+    env = {"GODVIEW_URL": url, "GODVIEW_KEY_FILE": key_file, "PATH": path_env} if role != "tunnel" else {"PATH": path_env, **({"GODVIEW_TUNNEL_ALIAS": opts["alias"]} if opts.get("alias") else {})}
+    if system == "Darwin":
+        log = f"{home}/Library/Logs/godview-{role}.log"
+        data = {"Label": label(role), "ProgramArguments": args, "WorkingDirectory": home if role == "tunnel" else here, "EnvironmentVariables": env,
+                "RunAtLoad": True, "KeepAlive": True, "ThrottleInterval": 15, "StandardOutPath": log, "StandardErrorPath": log}
+        return f"{home}/Library/LaunchAgents/{label(role)}.plist", plistlib.dumps(data), "launchd"
+    unit = "\n".join([
+        "[Unit]", f"Description=God View {role}", "After=network-online.target", "Wants=network-online.target", "",
+        "[Service]", f"WorkingDirectory={home if role == 'tunnel' else here}", *[f"Environment={shlex.quote(k + '=' + v)}" for k, v in env.items()],
+        f"ExecStart={shlex.join(args)}", "Restart=always", "RestartSec=10", "",
+        "[Install]", "WantedBy=default.target", ""])
+    return f"{home}/.config/systemd/user/godview-{role}.service", unit, "systemd"
+
+
+def _run(*cmd):
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    return p.returncode, (p.stdout + p.stderr).strip()
+
+
+def load(path, role, kind):
+    """Start the service now and on every login or boot. Returns a list of human-readable steps."""
+    steps = []
+    if kind == "launchd":
+        dom, lab = f"gui/{os.getuid()}", label(role)
+        _run("launchctl", "bootout", f"{dom}/{lab}")                    # an edited file is only read after a full reload
+        for attempt in range(3):
+            rc, out = _run("launchctl", "bootstrap", dom, path)
+            if rc == 0:
+                break
+            time.sleep(1.5)                                             # right after a bootout launchd can briefly refuse
+        else:
+            raise RuntimeError(f"launchctl bootstrap failed: {out}")
+        steps.append(f"loaded {lab}: it runs at every login and is restarted if it stops")
+    else:
+        name = f"godview-{role}.service"
+        _run("systemctl", "--user", "daemon-reload")
+        rc, out = _run("systemctl", "--user", "enable", "--now", name)
+        if rc != 0:
+            raise RuntimeError(f"systemctl enable failed: {out}")
+        steps.append(f"enabled {name}: it is restarted if it stops")
+        rc, out = _run("loginctl", "enable-linger", os.environ.get("USER", ""))
+        steps.append("lingering is on: it also starts at boot, before anyone logs in" if rc == 0
+                     else f"could not enable lingering ({out}); run `sudo loginctl enable-linger $USER` so it starts at boot")
+    return steps
+
+
+def unload(role, kind, path):
+    if kind == "launchd":
+        _run("launchctl", "bootout", f"gui/{os.getuid()}/{label(role)}")
+    else:
+        _run("systemctl", "--user", "disable", "--now", f"godview-{role}.service")
+    try:
+        Path(path).unlink()
+    except OSError:
+        pass
+
+
+def install(role, *, url, key_file, here=None, print_only=False, uninstall=False, **opts):
+    import platform
+    system = platform.system()
+    if system not in ("Darwin", "Linux"):
+        raise RuntimeError("automatic start is supported on macOS and Linux")
+    here = here or os.path.dirname(os.path.realpath(__file__))
+    key_file = os.path.abspath(os.path.expanduser(key_file)) if key_file else ""
+    path, text, kind = render(role, system=system, home=str(Path.home()), python=sys.executable, here=here, url=url, key_file=key_file, **opts)
+    if uninstall:
+        unload(role, kind, path)
+        return {"ok": True, "removed": path}
+    if role != "tunnel":
+        if not url or not key_file:
+            raise ValueError("--hub URL and --key-file PATH are required (the hub address, and the file holding this computer's key)")
+        if not os.path.isfile(key_file):
+            raise ValueError(f"key file not found: {key_file}")
+    out = {"ok": True, "file": path}
+    if print_only:
+        out["text"] = text.decode() if isinstance(text, bytes) else text
+        return out
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    if role == "tunnel":
+        dest = Path.home() / ".local" / "share" / "godview" / "godview-tunnel"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes((Path(here) / "godview-tunnel").read_bytes())
+        dest.chmod(0o755)
+    Path(path).write_bytes(text if isinstance(text, bytes) else text.encode())
+    if system == "Darwin":
+        Path(f"{Path.home()}/Library/Logs").mkdir(parents=True, exist_ok=True)
+    out["steps"] = load(path, role, kind)
+    if role != "tunnel" and oct(os.stat(key_file).st_mode & 0o077) != "0o0":
+        out["warning"] = f"{key_file} is readable by other users; run chmod 600 on it"
+    return out

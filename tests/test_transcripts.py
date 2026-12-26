@@ -1,0 +1,109 @@
+"""transcripts.py: Claude Code / Codex transcripts as chat messages for the chat view. No tool output, incremental reads."""
+import json
+import sys
+import threading
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+import transcripts  # noqa: E402
+
+CWD = "/Users/me/My Proj"
+
+
+def _claude(home, sid, recs):
+    d = home / ".claude" / "projects" / transcripts.encode_cwd(CWD)
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / f"{sid}.jsonl"
+    with open(f, "a") as fh:
+        for r in recs:
+            fh.write(json.dumps(r) + "\n")
+    return f
+
+
+def U(text, **kw):
+    return {"type": "user", "timestamp": "2026-12-06T10:00:00Z", "uuid": "u" + text[:4], "message": {"role": "user", "content": text}, **kw}
+
+
+def A(mid, *content, **kw):
+    return {"type": "assistant", "timestamp": "2026-12-06T10:00:01Z", "message": {"id": mid, "role": "assistant", "content": list(content)}, **kw}
+
+
+def test_claude_messages_tools_and_no_tool_output(tmp_path):
+    _claude(tmp_path, "abc-123", [
+        {"type": "ai-title", "aiTitle": "x"},
+        U("<command-name>/clear</command-name>"),
+        U("fix the login bug"),
+        A("m1", {"type": "thinking", "thinking": "secret thoughts"}),
+        A("m1", {"type": "tool_use", "name": "Read", "input": {"file_path": "/srv/a.py"}}),
+        {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "TOOL OUTPUT password=hunter2"}]}},
+        A("m1", {"type": "text", "text": "Fixed it. api_key=abcdef123456"}),
+        A("m2", {"type": "text", "text": "side"}, isSidechain=True),
+    ])
+    r = transcripts.read("claude", "abc-123", CWD, home=tmp_path)
+    assert [m["role"] for m in r["messages"]] == ["user", "assistant"]
+    assert r["messages"][0]["items"] == [{"t": "text", "text": "fix the login bug"}]
+    items = r["messages"][1]["items"]
+    assert items[0] == {"t": "tool", "name": "Read", "summary": "/srv/a.py"}
+    assert items[1]["text"].startswith("Fixed it.") and "abcdef123456" not in items[1]["text"]
+    blob = json.dumps(r)
+    assert "TOOL OUTPUT" not in blob and "secret thoughts" not in blob and "side" not in blob
+
+
+def test_claude_incremental_reads_only_new_lines(tmp_path):
+    f = _claude(tmp_path, "s1", [U("hello")])
+    r = transcripts.read("claude", "s1", CWD, home=tmp_path)
+    assert len(r["messages"]) == 1 and r["next"] == f.stat().st_size
+    assert transcripts.read("claude", "s1", CWD, since=r["next"], home=tmp_path)["messages"] == []
+    with open(f, "a") as fh:
+        fh.write(json.dumps(A("m9", {"type": "text", "text": "hi back"})) + "\n")
+        fh.write('{"type": "user", "mess')                       # half-written line: left for the next poll
+    r2 = transcripts.read("claude", "s1", CWD, since=r["next"], home=tmp_path)
+    assert [m["role"] for m in r2["messages"]] == ["assistant"]
+    assert r2["next"] < f.stat().st_size
+
+
+def test_claude_finds_session_when_cwd_unknown(tmp_path):
+    _claude(tmp_path, "s2", [U("where am i")])
+    assert transcripts.read("claude", "s2", "/elsewhere", home=tmp_path)["messages"]
+
+
+def test_bad_ids_and_unknown_tools_are_refused(tmp_path):
+    assert transcripts.read("claude", "../../etc/passwd", CWD, home=tmp_path).get("error")
+    assert transcripts.read("shell", "x", CWD, home=tmp_path).get("error")
+
+
+def test_codex_rollout(tmp_path):
+    d = tmp_path / ".codex" / "sessions" / "2026" / "12" / "06"
+    d.mkdir(parents=True)
+    recs = [{"type": "session_meta", "payload": {"id": "th-1", "cwd": CWD}},
+            {"type": "response_item", "timestamp": "2026-12-06T10:00:00Z", "payload": {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "SYSTEM"}]}},
+            {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "<environment_context>x</environment_context>"}]}},
+            {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "add tests"}]}},
+            {"type": "response_item", "payload": {"type": "function_call", "name": "shell", "arguments": json.dumps({"command": ["pytest", "-q"]})}},
+            {"type": "response_item", "payload": {"type": "function_call_output", "output": "OUTPUT"}},
+            {"type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "done"}]}}]
+    (d / "rollout-2026-12-06T10-00-00-th-1.jsonl").write_text("\n".join(json.dumps(r) for r in recs) + "\n")
+    r = transcripts.read("codex", "th-1", CWD, home=tmp_path)
+    assert [m["role"] for m in r["messages"]] == ["user", "assistant"]
+    assert r["messages"][1]["items"][0] == {"t": "tool", "name": "shell", "summary": "pytest -q"}
+    blob = json.dumps(r)
+    assert "SYSTEM" not in blob and "OUTPUT" not in blob and "environment_context" not in blob
+
+
+def test_long_poll_wakes_on_enqueue_and_times_out():
+    import server
+    server.COMMANDS.clear()
+    t0 = time.time()
+    assert server.take_commands("box", wait=0.3) == []
+    assert 0.25 <= time.time() - t0 < 2
+    got = {}
+    th = threading.Thread(target=lambda: got.setdefault("c", server.take_commands("box", wait=10)))
+    th.start()
+    time.sleep(0.2)
+    server.enqueue_command("box", "read_chat", {"pane": "w1:p1"})
+    th.join(3)
+    assert not th.is_alive() and got["c"][0]["op"] == "read_chat"
+    t0 = time.time()
+    assert server.take_commands("box", wait=0.3) == []           # the event was cleared with the take
+    assert time.time() - t0 >= 0.25

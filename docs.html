@@ -1,0 +1,376 @@
+<section id="quick-start">
+<h2>Quick start</h2>
+<p>herdr web is a browser view and remote control for your running <a href="https://herdr.dev/docs/" target="_blank" rel="noopener">herdr</a> session. It shows every workspace, pane and agent, lets you type to them, approve their permission requests, and start new projects, all without leaving the page.</p>
+<pre>cd ~/Desktop/AI\ Projects/01_Agents-and-Swarms/godView
+./herdr-up                          # start the web UI and open it
+./herdr-up ~/my-project 2           # also start 2 OpenCode agents there</pre>
+<p>Or run <code>python3 server.py</code> and open <a href="http://127.0.0.1:8787">http://127.0.0.1:8787</a>. You need Python 3, <code>herdr</code> on your PATH, and a herdr session already running (start one by typing <code>herdr</code> in a terminal).</p>
+<div class="note"><b>First five minutes</b>
+<ol>
+<li>You land on <b>Chat</b>. The list on the left is your agents, with anything that <b>needs you</b> pinned at the top.</li>
+<li>Pick an agent. Its conversation is on the right and <b>Message to this agent</b> is the one box at the bottom: type and press <kbd>Enter</kbd>.</li>
+<li>If an agent is waiting for approval, press <b>Allow once</b> or <b>Reject</b> right on its row.</li>
+<li>Press <b>＋ New</b> to start a project with OpenCode agents. Open <b>Overview</b> (top) for cards and the graph of everything.</li>
+</ol></div>
+</section>
+
+<section id="concepts">
+<h2>How herdr is organized</h2>
+<p>herdr groups work in four levels. This page mirrors them exactly.</p>
+<table>
+<tr><th>Level</th><th>What it is</th></tr>
+<tr><td><b>Workspace</b></td><td>A project-sized container. Listed in the left sidebar.</td></tr>
+<tr><td><b>Tab</b></td><td>A page inside a workspace. A workspace can have several.</td></tr>
+<tr><td><b>Pane</b></td><td>One real terminal. A tab can be split into several panes.</td></tr>
+<tr><td><b>Agent</b></td><td>A coding agent (OpenCode, Claude Code, Codex…) running in a pane. herdr detects it automatically.</td></tr>
+</table>
+<h3 id="states">Pane states</h3>
+<table>
+<tr><th>State</th><th>Meaning</th></tr>
+<tr><td><b style="color:var(--blocked)">blocked</b></td><td>Waiting on you, usually a permission prompt. herdr is deliberately strict: it only says blocked when it recognises an approval dialog.</td></tr>
+<tr><td><b style="color:var(--working)">working</b></td><td>The agent is running a turn.</td></tr>
+<tr><td><b style="color:var(--idle)">idle</b></td><td>Ready for a prompt.</td></tr>
+<tr><td><b style="color:var(--done)">done</b></td><td>Finished a turn since you last looked.</td></tr>
+<tr><td><b>unknown</b></td><td>Plain shell or an agent herdr can't classify.</td></tr>
+</table>
+<h3 id="freshness">How fresh is the data?</h3>
+<p>Nothing is stored on the server except the dot trail. Everything is read from herdr as you watch:</p>
+<table>
+<tr><th>What</th><th>Refreshes</th></tr>
+<tr><td>Workspaces, panes, states</td><td>every 2 s</td></tr>
+<tr><td>Permission prompts</td><td>every 2 s</td></tr>
+<tr><td>Output inside each card</td><td>every 3 s</td></tr>
+<tr><td>Live output in the open panel</td><td>every 1.5 s</td></tr>
+<tr><td>Dot trail sample</td><td>every 5 s (recorded by the server)</td></tr>
+</table>
+</section>
+
+<section id="chat">
+<h2>Chat (the home screen)</h2>
+<p>The Chat page is built around two questions: <i>what needs me?</i> and <i>where do I type?</i> Everything else is tucked away.</p>
+<h3 id="inbox">The agent list</h3>
+<p>The left side lists every agent in plain groups, not nested folders:</p>
+<table>
+<tr><th>Group</th><th>Who is in it</th><th>Order</th></tr>
+<tr><td><b>Needs you</b> (amber)</td><td>Agents waiting on a permission request</td><td>The one that has waited longest first</td></tr>
+<tr><td><b>Working</b></td><td>Agents running a turn</td><td>Running longest first</td></tr>
+<tr><td><b>Ready</b></td><td>Idle or finished</td><td>Most recently finished first</td></tr>
+<tr><td><b>Shells &amp; other</b></td><td>Plain terminals and anything herdr can't classify</td><td>Newest first</td></tr>
+</table>
+<p>Each row shows the task, the project and agent, how long it has been in that state, and its latest line of output. A blocked agent shows what it wants with <b>Allow once / Allow always… / Reject</b> on the row itself, so you can deal with it without opening anything. The header badge (<b>N blocked, needs you</b>) jumps to the first one.</p>
+<p>In a project with more than one agent, the <b>orchestrator</b> is marked with a <b>★</b>, a soft accent tint and the words <i>Orchestrator · leads N agents</i> on its row, and a <b>★ Orchestrator</b> chip in its conversation header. A project with a single agent isn't marked, since there is nothing to lead. To change which agent leads, open it and choose <b>⋯ → Make orchestrator</b>.</p>
+<p><b>Search</b> filters by task, agent, project, folder or recent output. The <b>project</b> menu below it limits the list to one project. <b>＋ New</b> starts a project, an OpenCode session, an empty workspace or a worktree.</p>
+<h3 id="conversation">The conversation</h3>
+<p>Click an agent to read its conversation: your messages as blue bubbles labelled <b>You</b>, the agent's replies as boxes labelled <b>Agent</b> (a reply's paragraphs stay together in one box), its reasoning in dim italics, tool calls as small chips, and a thin line at the end of each turn. If the agent is waiting for approval, the request sits in an amber box right above the message box.</p>
+<p>There is <b>one</b> place to type: <b>Message to this agent</b> at the bottom. <kbd>Enter</kbd> sends, <kbd>Shift</kbd>+<kbd>Enter</kbd> adds a line, <kbd>↑</kbd> on an empty box recalls your last message. A status on its right says what the agent is doing (working with a timer, waiting for your approval, ready). Each agent keeps its own half-typed draft while you look at others.</p>
+<p>Less common things are in two small menus in the conversation header: <b>Keys ▾</b> presses a single key in the agent (Enter, Esc, Ctrl+C, Tab, arrows), and <b>⋯</b> has Rename, Split right/down, Start an agent here, Make orchestrator and Close pane. <b>Raw</b> shows the plain terminal screen instead.</p>
+<h3 id="progress">Task progress</h3>
+<p>When an OpenCode agent keeps a task list, its real progress is shown instead of a guess: a thin bar (green done, blue in progress, grey still to do) with <b>done/total</b> on its row in the list, and a full line in the conversation header with <b>now: &lt;the task it is on&gt;</b>. Cards and nodes add <i>12/23 tasks</i> to their info line. It comes straight from OpenCode's own saved task list (read-only), so it appears only for agents that use one and only while work remains on the row.</p>
+<h3 id="history">History, Screen and Raw</h3>
+<p>The three buttons in the conversation header choose where the conversation comes from:</p>
+<table>
+<tr><th>Button</th><th>What you see</th></tr>
+<tr><td><b>History</b> (default for OpenCode)</td><td>The <i>whole</i> session from OpenCode's saved data: every message you sent, every reply, reasoning, and a chip for each tool the agent used (<code>→ read /path</code>, <code>✎ edited a.py</code>). It starts at the latest 40 messages; press <b>Load earlier messages</b> at the top for more, and your place is kept. Your browser's Find (<kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>F</kbd>) searches what is loaded.</td></tr>
+<tr><td><b>Screen</b></td><td>Only what is on the agent's terminal right now, tidied into chat form. Used automatically for agents without a saved session.</td></tr>
+<tr><td><b>Raw</b></td><td>The terminal screen exactly as it is.</td></tr>
+</table>
+<div class="note"><b>What History deliberately leaves out.</b> Tool <i>output</i> (file contents, command results) is never sent to the browser, only what the tool was asked to do. Saved sessions can contain credentials that a command printed, so anything that looks like a key or token in the text is also masked (<code>&lt;redacted&gt;</code>). This is a safety net, not a guarantee; History only serves the session of an agent that is open right now.</div>
+<h3 id="markdown">Formatted replies</h3>
+<p>Agent replies are shown as formatted text: headings, bullet and numbered lists, <b>bold</b>, <i>italic</i>, <code>inline code</code>, quotes, tables, links, and fenced code blocks with a <b>Copy</b> button (hover a block). It is a small safe formatter: replies can never inject HTML or scripts, and only <code>http(s)</code> links are clickable. Your own messages are shown exactly as you typed them.</p>
+<h3 id="chat-keys">Keyboard</h3>
+<table>
+<tr><td><kbd>/</kbd></td><td>Jump to the search box</td></tr>
+<tr><td><kbd>j</kbd> / <kbd>k</kbd></td><td>Next / previous agent in the list</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Leave a text box, close a menu</td></tr>
+</table>
+<p>No keyboard shortcut approves anything: approving is always a click on a button you can read.</p>
+<h3 id="chat-phone">On a phone</h3>
+<p>On a narrow screen the list and the conversation are two screens: tap an agent to open it, <b>‹ Agents</b> to go back.</p>
+</section>
+
+<section id="overview">
+<h2>Overview (cards)</h2>
+<p>Press <b>Overview</b> at the top for a bird's-eye view of everything: <b>Cards</b> or the <b>Graph</b>. Clicking a card opens that agent's conversation in a panel on the right (<b>Open in Chat</b> in its header takes you to the full page). Each pane is drawn as a small terminal window.</p>
+<ul>
+<li><b>Title bar:</b> the agent, the pane id, and its state with how long it has been in it (for example <b>blocked · 3m</b>). A <b>subagent</b> tag appears only when the pane is currently showing a subagent's own session.</li>
+<li><b>Task line</b> (starts with <code>$</code>): the agent's current session title.</li>
+<li><b>Info line:</b> the project, model, tokens used and number of subagents, for example <code>tigerSwarm · glm-5.3 · 52K tok · 2 subagents</code>. Hover a card for its folder and tab. The toolbar shows the total across everything on screen (Σ tokens).</li>
+<li><b>Output:</b> about 14 recent lines. Footers and borders are filtered out; the newest line is tinted with the state color.</li>
+<li><b>Dot trail:</b> see below.</li>
+</ul>
+<h3 id="trail">The dot trail</h3>
+<p>The row of dots along the bottom of a card is the pane's recent history: one dot per 5 seconds, the last 3 minutes, oldest on the left, newest on the right with a ring. Colors match the states (amber blocked, blue working, grey idle, green done).</p>
+<p>The server records it, so it survives page refreshes, keeps filling while no page is open, and resumes after a quick server restart (it is saved to <code>history.json</code>; a file older than 10 minutes is ignored because pane ids can be reused). It shows <i>activity over time</i>, not percent complete: herdr doesn't report task progress.</p>
+<h3 id="filters">Finding things and making room</h3>
+<ul>
+<li><b>Search</b> (top left) filters by task title, agent, pane id, folder, workspace or recent output. It works in both views and keeps your cursor while you type.</li>
+<li>Cards are <b>grouped under their workspace</b>. Workspaces with something blocked come first, and each heading shows its pane count and how many are blocked or working. Click a heading to show only that workspace; the chip at the top (for example <b>weatherMaps ✕</b>) clears it.</li>
+<li>On Overview, the <b>☰</b> button at the top left hides the sidebar for more room. <kbd>Esc</kbd> leaves a text field, then closes the open panel.</li>
+<li>Click a workspace in the sidebar to show only its panes; <b>All workspaces</b> shows everything.</li>
+<li>Click a state chip (for example <b>2 blocked</b>) to filter by state; click it again to clear.</li>
+<li>Cards are ordered by state (blocked first); within a state, the one that has waited longest comes first.</li>
+<li><b>S / M / L</b> changes how much output each card shows (S: three lines, the default). The selection checkbox appears when you hover a card.</li>
+</ul>
+</section>
+
+<section id="graph">
+<h2>Graph view</h2>
+<p>Switch <b>Cards / Graph</b> in the toolbar. Each workspace is a box, drawn as a tree: the <b>orchestrator</b> on top, its agents in a row beneath it, and each agent's subagents hung underneath like files in a folder. Everything is fitted to your window when you open the view.</p>
+<h3 id="graph-controls">Controls</h3>
+<table>
+<tr><th>Control</th><th>What it does</th></tr>
+<tr><td><b>View ▾</b></td><td>Holds the less-used graph options so the toolbar stays calm (Fit and zoom stay outside): node size, the subagent window, showing orchestrator links, clearing your own links and resetting positions. The node-size and links choices keep the menu open so you can compare; click elsewhere or press <kbd>Esc</kbd> to close it.</td></tr>
+<tr><td><b>Auto / Mini / Compact / Detailed</b> (inside View)</td><td><b>Detailed</b> nodes are the full terminal cards. <b>Compact</b> nodes show status, task, model and tokens, the last output line and the dot trail. <b>Mini</b> nodes are two lines (status dot, task, pane and time in state) so dozens of agents stay readable; hover one for its details, or click it to open the panel. <b>Auto</b> (the default) uses Compact, and switches to Mini by itself when there are too many agents for Compact to stay readable. The button shows what it chose. Permission buttons appear on Compact and Detailed nodes; a blocked Mini node pulses amber and opens the panel, where the buttons are.</td></tr>
+<tr><td><b>Fit</b></td><td>Re-fits everything to the window. It also happens automatically when you open or close the side panel, change density, hide the sidebar, or when agents come and go, until you zoom by hand (Fit takes control back). Workspace boxes are packed into rows to leave as little empty space as possible, and are reordered only when that clearly saves room.</td></tr>
+<tr><td><b>− / +</b>, Ctrl/⌘ + scroll</td><td>Zoom (25 to 160%). Drag empty background to pan.</td></tr>
+<tr><td>Click a node</td><td>Opens its panel. That node's lines turn bold and every other line fades, so you can see what it is connected to. Hovering does the same.</td></tr>
+<tr><td>Click a workspace title</td><td>Shows only that workspace.</td></tr>
+<tr><td><b>Subagents</b></td><td>How far back subagent nodes reach (30 min, 24 h, all).</td></tr>
+<tr><td>Orchestrator links, <b>Clear my links</b>, <b>Reset node positions</b></td><td>In <b>View ▾</b>; see below.</td></tr>
+</table>
+<p>A node that is <b>blocked</b> pulses amber so it stands out, and its Allow / Reject buttons are right on it. The legend at the right of the toolbar explains the colors and line styles.</p>
+<h3 id="orchestrator">Who is the orchestrator?</h3>
+<p>In the graph the orchestrator is easy to spot at every node size: a tinted node with a glowing accent border, a bold <b>★ Orchestrator</b> label (just a ★ on Mini nodes) and thicker lines running out to its agents.</p>
+<p>herdr itself doesn't record which pane leads. By default the orchestrator is the first pane in the workspace that isn't showing a subagent; open a pane and press <b>Make orchestrator</b> to change it for that workspace.</p>
+<div class="note">The lines between panes mean <i>"same workspace, led by this node"</i>. They are not message flow.</div>
+<h3 id="subagents">Real subagents (OpenCode)</h3>
+<p>For OpenCode agents the tool reads OpenCode's own session database (read-only; it never writes to it) and matches each pane's session to its children. A <b>subagent node</b> hangs under the pane that spawned it, joined by a dotted line, and shows the subagent's task, model, tokens and how long ago it was active (green line and tag while it is working). Click one to open its parent pane.</p>
+<p>The <b>Subagents</b> selector in the toolbar chooses how far back to show them: last 30 minutes, last 24 hours, or all (newest four per pane). Other agents have no session data, so they fall back to the workspace lines only.</p>
+<h3 id="lines">Reading the lines</h3>
+<ul>
+<li>A line takes the color of the agent's state at its end.</li>
+<li>A line to a <b>working</b> agent is animated.</li>
+<li>A <b>dotted</b> line goes to a subagent.</li>
+</ul>
+<h3 id="links">Drawing your own links</h3>
+<p>Each node has a round handle on its right edge. Drag from it onto another node to draw an arrow from the first to the second. Click an arrow to remove it, or use <b>Clear my links</b> in <b>View ▾</b>. Turn <b>Show orchestrator links</b> (in <b>View ▾</b>) off to see only your own arrows and build any topology you like.</p>
+<p>Your arrows are annotations of how you think about the agents. They don't change how herdr or the agents behave. A link is dropped automatically when either pane closes.</p>
+<h3 id="zoom-pan">Moving nodes</h3>
+<p>Drag a node by its title bar to place it yourself. Each workspace box is measured from its nodes' real on-screen size, so its border always wraps the whole perimeter of every node, connector dots and permission banners included, with at least 20 px of margin. It stretches as you drag. Subagents follow their agent unless you drag them too. Positions are remembered; <b>View ▾ → Reset node positions</b> clears them.</p>
+</section>
+
+<section id="controlling">
+<h2>Controlling agents</h2>
+<p>Click an agent in the Chat list (or a card or node in Overview) to open its conversation.</p>
+<table>
+<tr><th>You do</th><th>What happens</th></tr>
+<tr><td>Type in <b>Message to this agent</b>, press <kbd>Enter</kbd></td><td>The text is typed into the pane and submitted. <kbd>Shift</kbd>+<kbd>Enter</kbd> adds a new line.</td></tr>
+<tr><td><b>Keys ▾</b></td><td>Sends a single key: Enter, Esc, Ctrl+C (interrupt), arrows, Tab.</td></tr>
+<tr><td><b>⋯ → Split right / down</b></td><td>Adds a new pane next to this one (a plain shell).</td></tr>
+<tr><td><b>⋯ → Start an agent here</b></td><td>Starts an agent of any supported kind in a pane that is at an idle shell prompt. Give it a unique name (<code>a-z 0-9 _ -</code>).</td></tr>
+<tr><td><b>⋯ → Rename</b></td><td>Sets a label for the pane.</td></tr>
+<tr><td><b>⋯ → Make orchestrator</b></td><td>Graph view only: marks this pane as its workspace's orchestrator.</td></tr>
+<tr><td><b>⋯ → Close pane</b></td><td>Stops whatever is running in it. Asks first.</td></tr>
+</table>
+<h3 id="panel-io">Reading the conversation: you versus the agent</h3>
+<p>The panel is split into two clearly separate areas.</p>
+<ul>
+<li><b>Agent output</b> (top, live): for OpenCode it is drawn as a conversation. Your messages are blue bubbles on the right labelled <b>You</b> with the time; the agent's replies are boxes on the left labelled <b>Agent</b>; its reasoning is dim italic text, tool calls are small amber chips (<code>→ Read …</code>), and a thin line with the model and duration marks the end of each turn. Press <b>Raw</b> to see the terminal screen exactly as it is; your choice is remembered. Other agents are always shown raw.</li>
+<li><b>Message to this agent</b> (bottom): a labelled box with a status on the right: <i>Agent is working…</i> with a timer, <i>Waiting for your approval</i>, or <i>Ready for your next message</i>. After you press <kbd>Enter</kbd> the box clears, keeps focus and says <i>Sent ✓</i>, and your message appears at once as a dashed <b>sending…</b> bubble until the agent's screen shows it. Press <kbd>↑</kbd> in an empty box to recall your last message.</li>
+</ul>
+<p>The conversation is rebuilt from what is on the agent's screen, so it only reaches back as far as the screen does, and a message you typed with line breaks may appear on one line.</p>
+
+<h3 id="motion">Smooth updates</h3>
+<p>The page updates itself in place rather than redrawing: cards and nodes keep their hover, focus and scroll, the draft in your message box is never lost, and things that move (a card re-sorting, graph nodes re-arranging, boxes resizing) glide to their new place with the lines following. New cards, messages and the side panel ease in, and the theme fades between light and dark. If your system is set to <b>reduce motion</b>, all of this animation is switched off.</p>
+
+<h3 id="broadcast">Messaging several agents at once</h3>
+<p>Tick the small checkbox in a card's (or graph node's) title bar, or <kbd>Shift</kbd>+click the card, to select it. A bar appears at the bottom with the message box: type once and press <kbd>Enter</kbd>, and the message goes to every selected agent. The bar also has <b>Esc</b> and <b>Ctrl+C</b> buttons (press that key in every selected pane, handy to stop a group), and quick selectors: <b>idle</b>, <b>working</b>, <b>all shown</b> and <b>clear</b>. It tells you how many received it and which were skipped.</p>
+<div class="warn"><b>Why blocked agents are skipped.</b> Sending text means typing it and pressing Enter. In an agent that is waiting on a permission prompt, that Enter would pick the highlighted option, often <i>Allow once</i>. So messages are never sent to a blocked agent; answer its request first. The same protection applies to the single message box: if the agent is blocked you are asked to confirm before it sends. The Esc and Ctrl+C buttons are deliberate key presses and do reach blocked agents.</div>
+
+<h3 id="orchestrating">Driving an orchestrator</h3>
+<p>To run a team, open the orchestrator's pane and prompt it. It delegates to its own subagents; their cards appear on their own. herdr web shows what they're doing but doesn't dispatch work between agents.</p>
+</section>
+
+<section id="permissions">
+<h2>Approving permission requests</h2>
+<p>When an agent is blocked on a permission prompt (for example reading a file outside its folder), it appears under <b>Needs you</b> in the Chat list with the request and three buttons on its row; the same box sits above its message box, and Overview cards and graph nodes show it too.</p>
+<table>
+<tr><th>Button</th><th>Effect</th></tr>
+<tr><td><b>Allow once</b></td><td>Lets this one request through.</td></tr>
+<tr><td><b>Allow always…</b></td><td>Grants standing access to the pattern shown. Asks you to confirm first.</td></tr>
+<tr><td><b>Reject</b></td><td>Denies it.</td></tr>
+</table>
+<h3 id="permissions-agents">Which agents</h3>
+<p>Approval buttons work for <b>OpenCode</b> and <b>Claude Code</b>. For Claude Code the request is its "Do you want to …?" list: <b>Allow once</b> picks <i>Yes</i>, <b>Allow always…</b> picks the "Yes, and always allow / don't ask again / accept edits" choice (it asks you to confirm first), and <b>Reject</b> picks <i>No</i>. Claude Code's other choice, <i>switch to auto mode</i>, is never offered as a button, because it changes how the agent behaves from then on rather than answering this request. Other agents, and Claude Code's one-off "Do you trust this folder?" screen, show as <b>Blocked</b>: use <b>Keys ▾</b>.</p>
+<h3 id="permissions-safety">How it stays safe</h3>
+<ol>
+<li>Before pressing anything, the server re-reads the pane and checks it is still showing <i>the same prompt you looked at</i>. If it changed, nothing is sent and you're told.</li>
+<li>It reads which option is highlighted, moves the highlight to your choice, then presses <kbd>Enter</kbd>. If the count of options cannot be read with certainty (for example an unusual layout) it refuses rather than guess.</li>
+<li>Buttons ignore clicks for the first 0.7 seconds after a request appears, so a banner popping up under your pointer while you click something else can't approve it.</li>
+<li>Every action the page performs is written to <code>actions.log</code> next to the server (time, what, which agent, from where, never message text), so you can always check what was approved and when.</li>
+</ol>
+<div class="warn"><b>Read before you approve.</b> A request to read <code>.env</code> or a credentials file usually means secrets are about to enter the model's context. When unsure, reject.</div>
+<p>This works for OpenCode-style prompts. Other agents' prompts show as <b>Blocked</b> with no buttons; answer them with the quick keys (<kbd>←</kbd>/<kbd>→</kbd> to choose, <kbd>Enter</kbd> to confirm).</p>
+</section>
+
+<section id="projects">
+<h2>Starting projects and sessions</h2>
+<h3 id="new-project">+ New project</h3>
+<p>Creates a brand-new folder, optionally sets it up, and opens a workspace in it.</p>
+<ol>
+<li>Give it a <b>name</b> (letters, numbers, space, <code>. _ -</code>).</li>
+<li>Choose where to create it: type a path or press <b>Browse</b> and click through your folders. Your last location is remembered.</li>
+<li>Tick what to add: <code>git init</code>, <code>README.md</code>, and <code>AGENTS.md</code> (a short template of instructions that OpenCode reads on startup).</li>
+<li>Choose how many <b>OpenCode agents</b> to start (0 gives a plain terminal workspace) and which model.</li>
+</ol>
+<p>It never overwrites: if the folder already exists you are told to pick another name. It only works inside your home folder.</p>
+<h3 id="opencode">+ OpenCode (existing folder)</h3>
+<p>Creates a workspace in a folder that already exists and starts one to four OpenCode agents, tiled in panes. Same Browse button, same model picker.</p>
+<h3 id="backend">Which model agents start on</h3>
+<p>Without settings, agents start on OpenCode's own default model. To use one provider, put a <code>models.json</code> beside the hub's keys (see <code>models.example.json</code>): agents then start as <code>opencode -m provider/model</code>. The provider's URL and API key come from your own <code>~/.config/opencode/opencode.json</code>; only the model <i>names</i> are read from it, never the key. With a <code>check_url</code>, starting agents first checks that the service answers, and shows your <code>note</code> (for example "Connect to the VPN first.") if it doesn't.</p>
+<h3 id="worktrees">Worktrees (parallel branches)</h3>
+<p>A git worktree is a second checkout of the same repository on its own branch, so several agents can work on different changes at once without overwriting each other's files. Pick an agent in a project whose folder is a git repository and choose <b>＋ New → Worktree of …</b> (or, in Overview, select the workspace and press <b>+ Worktree</b>), and give it a branch name (and optionally a branch or commit to start from, a label, and how many OpenCode agents to start). herdr creates the checkout under <code>~/.herdr/worktrees/&lt;repo&gt;/&lt;branch&gt;/</code> and opens a workspace in it. Worktree workspaces are marked <b>⎇</b> in the sidebar.</p>
+<p><b>Remove worktree</b> (shown when a worktree workspace is selected) asks first, then deletes the checkout folder and closes its panes. herdr refuses if the worktree has uncommitted changes, and the branch itself is always kept. This tool never uses herdr's force or trust options. If herdr declines because it doesn't trust the repository, you'll see its message; verify the repository and run that one command yourself in a terminal.</p>
+
+<h3 id="workspace-tab">+ Workspace and + Tab</h3>
+<p><b>+ Workspace</b> opens an empty terminal workspace in a folder. Select a workspace, then <b>+ Tab</b> adds a tab to it. Both have <b>Rename</b> and <b>Close</b> in the sidebar.</p>
+<h3 id="cli">From the terminal</h3>
+<pre>./herdr-up                          # web UI only
+./herdr-up ~/proj 2 [model]         # UI + 2 agents in ~/proj
+python3 spinup.py --list            # available models
+python3 spinup.py --cwd ~/proj --count 3 --model MODEL --label proj</pre>
+<p>Set <code>HERDR_WEB_PORT</code> to change the port <code>herdr-up</code> uses.</p>
+</section>
+
+<section id="alerts">
+<h2>Alerts and activity</h2>
+<p>You don't have to keep the page in front of you. When anything is blocked:</p>
+<ul>
+<li>the header shows an amber <b>N blocked, needs you</b> badge (blue <b>N working</b> otherwise);</li>
+<li>the browser tab title becomes <b>(N blocked) herdr web</b>;</li>
+<li>the tab icon turns amber (blue when working).</li>
+</ul>
+<h3 id="activity">The activity feed (🔔)</h3>
+<p>The bell in the header opens a feed of every state change, newest first: <i>working → blocked</i>, <i>blocked → done</i> and so on, with the agent, workspace, task and how long ago. Click a row to jump to that agent. The server records the feed itself (about the last 300 changes, saved to <code>activity.json</code>), so it keeps filling while no page is open. A small badge on the bell counts what you haven't seen: blocked and finished events, amber if any is a blocked one. Opening the feed clears it, and rows that were new are tinted for that visit.</p>
+<h3 id="notifications">Notifications and sound</h3>
+<p>Tick these in the feed's settings box; they are remembered in this browser.</p>
+<table>
+<tr><th>Setting</th><th>What happens</th></tr>
+<tr><td><b>Desktop notification when an agent is blocked</b></td><td>Your browser asks for permission once. After that, a system notification appears ("An agent needs you", with the agent, workspace and task) when an agent becomes blocked while this tab is in the background. Click it to open that agent. If the tab is in front, you get an in-page toast instead.</td></tr>
+<tr><td><b>Also when an agent finishes a task</b></td><td>Adds a notification when an agent goes from working (or from a rejected request) to done.</td></tr>
+<tr><td><b>Play a sound when an agent is blocked</b></td><td>Two short beeps. Ticking the box plays one so you know it works.</td></tr>
+</table>
+<p>If the browser has blocked notifications for this site, the box says so; allow them in the browser's site settings and tick it again. Changes that happened before you opened the page never notify.</p>
+</section>
+
+<section id="settings">
+<h2>Settings and what is saved</h2>
+<p><b>Dark mode:</b> the button at the top right. It follows your system setting until you choose.</p>
+<table>
+<tr><th>Saved</th><th>Where</th></tr>
+<tr><td>Action audit trail</td><td><code>actions.log</code> next to the server (capped at about 1 MB)</td></tr>
+<tr><td>Theme, view (cards/graph), terminal size, orchestrator picks, node positions, your links, zoom, Auto links, last project location</td><td>This browser only (local storage). A different browser starts fresh.</td></tr>
+<tr><td>Dot trail</td><td><code>history.json</code> next to the server, so every browser sees the same trail.</td></tr>
+<tr><td>Everything else</td><td>Not stored. It is read live from herdr.</td></tr>
+</table>
+</section>
+
+<section id="remote">
+<h2>Using it from your phone or another computer</h2>
+<p>By default the page is reachable only from this Mac. To open it elsewhere, set a password first, then listen on an address the other device can reach:</p>
+<pre>python3 server.py --set-password          # asks twice, stores a salted hash (never the password)
+python3 server.py --bind 100.64.0.5       # e.g. your Tailscale address</pre>
+<p>The server <b>refuses to start</b> on any address other than this Mac's own if no password is set (<code>--auth</code> also requires one on localhost). The hash is saved with owner-only permissions in <code>~/.config/herdr-web/auth.json</code>.</p>
+<ul>
+<li>Visitors see a sign-in page and nothing else. After signing in, a cookie keeps you in for 12 hours; <b>Sign out</b> (top right) ends it. Five wrong passwords from one address lock it out for a minute.</li>
+<li>Every action still needs the page's own token on top of the login, and the cookie is <code>HttpOnly</code> and <code>SameSite=Strict</code>.</li>
+<li><b>The connection is plain HTTP.</b> The password and everything you do travel unencrypted, so use it only over a network that encrypts for you: Tailscale (recommended), an SSH tunnel (<code>ssh -L 8787:127.0.0.1:8787 your-mac</code>, no password needed since it stays on localhost), or a TLS reverse proxy. Don't expose the port to the open internet.</li>
+<li>Anyone who signs in can type into your agents and approve their requests, exactly as you can.</li>
+</ul>
+</section>
+
+<section id="security">
+<h2>Security</h2>
+<div class="warn"><b>Anyone who can reach this server can type into your agents and approve their requests.</b> Don't expose it with a tunnel or a public bind unless you add authentication first.</div>
+<ul>
+<li>It listens on <code>127.0.0.1</code> only unless you choose otherwise, and then only with a password (see above).</li>
+<li>Every action needs a per-run token that only the page itself receives, and a localhost <code>Host</code> header, so other websites you visit can't drive it (including DNS-rebinding attempts).</li>
+<li>Only a fixed list of herdr operations is allowed. Ids, keys, names and models are validated, and arguments are passed as a list, never through a shell.</li>
+<li>File access is limited to your home folder, never overwrites, and never reads the OpenCode API key.</li>
+</ul>
+</section>
+
+<section id="troubleshooting">
+<h2>Troubleshooting</h2>
+<table>
+<tr><th>Symptom</th><th>Try</th></tr>
+<tr><td>"herdr unreachable" in the header</td><td>No herdr session is running. Type <code>herdr</code> in a terminal once, then reload.</td></tr>
+<tr><td>Page won't load / port in use</td><td>Another server is on 8787. Use <code>python3 server.py --port 9000</code>.</td></tr>
+<tr><td>A card says <b>Blocked</b> but has no buttons</td><td>It isn't an OpenCode permission prompt (or the screen didn't match). Open the panel and use the quick keys.</td></tr>
+<tr><td>Approve says "prompt changed" or "highlighted option"</td><td>Safety check refused to act on a stale or unreadable prompt. Look at the card again, or answer in the pane.</td></tr>
+<tr><td>Agents didn't start after + New project</td><td>Usually the model service is unreachable (for example behind a VPN): connect and retry. The folder is still created.</td></tr>
+<tr><td>The panel shows plain text instead of chat bubbles</td><td>Chat view is for OpenCode screens. For other agents, or a screen with no messages yet, it shows the raw terminal. You can also press <b>Raw</b> / <b>Formatted</b>.</td></tr>
+<tr><td>No subagent nodes in the graph</td><td>Check the <b>Subagents</b> window (default 24 h); older ones need <b>all</b>. Only OpenCode panes have session data.</td></tr>
+<tr><td>A card shows "(no output yet)"</td><td>The pane has printed nothing the filter recognises, or it is a fresh shell. Open the panel to see the raw screen.</td></tr>
+<tr><td>Output shows stray footer text</td><td>The output filter is tuned for OpenCode; other agents may leak a footer line.</td></tr>
+<tr><td>Server says "needs a password" and exits</td><td>You asked it to listen beyond this Mac (<code>--bind</code>) or used <code>--auth</code>. Run <code>python3 server.py --set-password</code> first.</td></tr>
+<tr><td>"Message not sent: skipped … permission prompt"</td><td>That agent is blocked. Allow or reject its request (card buttons), then message it.</td></tr>
+<tr><td>No desktop notifications</td><td>Open the 🔔 feed and check the settings box: the browser may have blocked them for this site, or the tab is in front (you get a toast instead).</td></tr>
+<tr><td>Dot trail is short</td><td>It fills at one dot per 5 s; it takes 3 minutes to fill. A stale <code>history.json</code> (over 10 min) is ignored on start.</td></tr>
+<tr><td>Graph text is too small</td><td>You have many agents, so everything is scaled down to fit. Use <b>Mini</b> (or leave it on Auto), filter to one workspace by clicking its title, or search; or press <b>Detailed</b> and pan.</td></tr>
+<tr><td>Graph looks wrong or cramped</td><td>Open <b>View ▾</b> and choose <b>Reset node positions</b>, then press <b>Fit</b>. Try a different node size there, or hide the sidebar with <b>☰</b>.</td></tr>
+</table>
+</section>
+
+<section id="reference">
+<h2>Reference</h2>
+<h3 id="api">HTTP endpoints</h3>
+<table>
+<tr><th>Endpoint</th><th>Returns</th></tr>
+<tr><td><code>GET /api/state</code></td><td>herdr snapshot (workspaces, tabs, panes, agents) plus the recorded dot-trail <code>history</code></td></tr>
+<tr><td><code>GET /api/last</code></td><td>Recent output lines per pane</td></tr>
+<tr><td><code>GET /api/worktrees?workspace=</code></td><td>Worktrees of a workspace's repository (from <code>herdr worktree list</code>)</td></tr>
+<tr><td><code>GET /api/activity?since=</code></td><td>State-change events with an increasing number; <code>since</code> returns only newer ones</td></tr>
+<tr><td><code>GET /api/sessions</code></td><td>OpenCode sessions for the panes and their subagents (model, tokens, parent), read-only from OpenCode's database</td></tr>
+<tr><td><code>GET /api/history?pane=&amp;before=&amp;limit=</code></td><td>One page of that agent's saved conversation (read-only, no tool output, secrets masked)</td></tr>
+<tr><td><code>GET /api/prompts</code></td><td>Detected permission prompts for blocked panes</td></tr>
+<tr><td><code>GET /api/pane/&lt;id&gt;/read?source=&amp;lines=</code></td><td>Terminal text. <code>source</code> is visible, recent, recent-unwrapped or detection</td></tr>
+<tr><td><code>GET /api/models</code></td><td>model names from your OpenCode config</td></tr>
+<tr><td><code>GET /api/dirs?path=</code></td><td>Sub-folders (home folder only)</td></tr>
+<tr><td><code>POST /api/action</code></td><td>Runs one whitelisted operation (needs the token header)</td></tr>
+</table>
+<h3 id="actions">Actions and the herdr commands behind them</h3>
+<table>
+<tr><th>Action</th><th>herdr command</th></tr>
+<tr><td>send_prompt</td><td><code>herdr pane run &lt;pane&gt; &lt;text&gt;</code></td></tr>
+<tr><td>send_text / send_keys</td><td><code>herdr pane send-text</code> / <code>send-keys</code></td></tr>
+<tr><td>split_pane / close_pane / rename_pane / focus_pane</td><td><code>herdr pane split|close|rename|focus</code></td></tr>
+<tr><td>workspace_create / rename / close</td><td><code>herdr workspace create|rename|close</code></td></tr>
+<tr><td>tab_create / rename / close</td><td><code>herdr tab create|rename|close</code></td></tr>
+<tr><td>agent_start</td><td><code>herdr agent start &lt;name&gt; --kind &lt;kind&gt; --pane &lt;id&gt;</code></td></tr>
+<tr><td>permission</td><td><code>herdr pane send-keys</code> (arrows, then Enter) after re-checking the prompt</td></tr>
+<tr><td>broadcast</td><td><code>herdr pane run</code> or <code>send-keys</code> per selected pane; blocked panes skipped for text</td></tr>
+<tr><td>worktree_create / worktree_remove</td><td><code>herdr worktree create --branch …</code> / <code>remove</code> (never force or trust)</td></tr>
+<tr><td>spinup</td><td>workspace create, pane split, agent start with <code>-m provider/model</code> when a model is chosen</td></tr>
+<tr><td>new_project</td><td>creates the folder, then the same as spinup (or workspace create)</td></tr>
+</table>
+<h3 id="agent-kinds">Agent kinds you can start</h3>
+<p>opencode, claude, codex, gemini, cursor, pi, amp, copilot, cline, kilo, qwen, droid, kimi, kiro, grok, hermes, devin, agy, omp, mastracode, qodercli, letta, maki, muse.</p>
+</section>
+
+<section id="extending">
+<h2>Extending</h2>
+<p>Everything is two files and a helper: <code>server.py</code> (API), <code>index.html</code> (UI) and <code>docs.html</code> (this page, plain HTML). To add a feature, add one entry to the <code>OPS</code> table in <code>server.py</code>, a map from a name to a herdr argument list, then one button in <code>index.html</code>. This page builds its left-hand menu from its own headings, so new <code>&lt;h2 id&gt;</code> and <code>&lt;h3 id&gt;</code> entries appear automatically.</p>
+<h3 id="report-agent">Making your own tool show up</h3>
+<p>herdr detects known agents from their screen. A tool that isn't detected, or that knows its own state, can report it to herdr, and it then appears here automatically:</p>
+<pre>herdr pane report-agent &lt;pane_id&gt; --source ID --agent LABEL \
+  --state idle|working|blocked|unknown [--message TEXT]
+
+herdr pane report-agent-session &lt;pane_id&gt; --source ID --agent LABEL \
+  [--agent-session-id ID] [--agent-session-path PATH]
+
+herdr pane release-agent &lt;pane_id&gt; --source ID --agent LABEL</pre>
+<p>Full command list: <a href="https://herdr.dev/docs/cli-reference/" target="_blank" rel="noopener">herdr CLI reference</a>.</p>
+</section>
+
+<section id="limits">
+<h2>Known limits</h2>
+<ul>
+<li>herdr records no parent/child relationship between agents. For OpenCode the real subagent tree comes from OpenCode's own database; for other agents, orchestrators are a convention you set.</li>
+<li>Token totals count input + output + reasoning. Cost is shown as tokens because not every service reports a cost.</li>
+<li>One local herdr session only. herdr's remote and multi-machine modes aren't wired up.</li>
+<li>Approval buttons understand OpenCode and Claude Code prompts; History needs OpenCode's saved sessions.</li>
+<li>The output filter is tuned for OpenCode screens.</li>
+<li>Login is a single shared password over plain HTTP; use it only on a private, encrypted network (see Using it from your phone).</li>
+</ul>
+</section>

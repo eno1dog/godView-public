@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Reporter on a Mac (this laptop, the Mac Studio). Fill in the four __PLACEHOLDERS__, save as
+     ~/Library/LaunchAgents/com.godview.beacon.plist, then:
+       launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.godview.beacon.plist
+     Remove "--allow-control" to make it strictly read-only. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.godview.beacon</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/python3</string><string>godctl</string><string>beacon</string>
+    <string>--machine</string><string>__MACHINE_NAME__</string>
+    <string>--allow-control</string>
+  </array>
+  <key>WorkingDirectory</key><string>__FOLDER_WITH_GODCTL__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>GODVIEW_URL</key><string>http://__HUB_TAILSCALE_IP__:8787</string>
+    <key>GODVIEW_KEY_FILE</key><string>__PATH_TO__/beacon.key</string>
+    <key>PATH</key><string>/Users/__YOU__/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>15</integer>
+  <key>StandardOutPath</key><string>/tmp/godview-beacon.log</string>
+  <key>StandardErrorPath</key><string>/tmp/godview-beacon.log</string>
+</dict>
+</plist>

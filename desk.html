@@ -1,0 +1,879 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="herdr-token" content="__TOKEN__">
+<title>Desk</title>
+<script src="/godview-themes.js"></script>
+<style>
+/* The desk: a workbench for when the person is at the keyboard. One session at a time in the middle, as a conversation to read and
+   answer; its live terminal beside it; everything else is a queue on the left, ordered by what needs the person. Things that need
+   them come to the middle on their own when they are not busy. Same hub, same actions and guards as the God View. */
+:root{
+  --bg:#000; --panel2:#0a0a0a; --line:#1c1c1c; --line2:#333; --hi:#0b1319;
+  --text:#d6e2ee; --muted:#6a7b8e; --dim:#36424f;
+  --working:#38e8ff; --blocked:#ffb020; --idle:#5b6b7f; --done:#4ade80; --unknown:#3b4656; --bad:#ff5d6c;
+  --mono:ui-monospace,"SF Mono",Menlo,"JetBrains Mono",Consolas,monospace;
+}
+*{box-sizing:border-box;margin:0;border-radius:0!important}
+html,body{background:var(--bg);color:var(--text);font:12px/1.45 var(--mono);height:100%}
+body{overflow:hidden;display:flex;flex-direction:column}
+a{color:var(--working)}
+button{font:inherit;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:inherit;background:transparent;border:1px solid var(--line2);padding:2px 8px;cursor:pointer;white-space:nowrap}
+button:hover{border-color:var(--working);color:var(--working)}
+kbd{font:inherit;font-size:10px;border:1px solid var(--line2);padding:0 4px;color:var(--muted)}
+input,textarea{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line2);padding:6px 8px;width:100%;outline:none}
+input:focus,textarea:focus{border-color:var(--working)}
+.s-working{--c:var(--working)}.s-blocked{--c:var(--blocked)}.s-idle{--c:var(--idle)}.s-done{--c:var(--done)}.s-unknown{--c:var(--unknown)}.s-fin{--c:var(--done)}
+
+/* header */
+#hd{flex:none;display:flex;align-items:center;gap:16px;padding:7px 14px;border-bottom:1px solid var(--line);white-space:nowrap;min-width:0}
+#hd .logo{font-weight:700;letter-spacing:.35em;color:var(--working)}
+#hd .cnt{display:flex;gap:14px;color:var(--muted);flex:1 1 0;min-width:0;overflow:hidden}
+#hd .cnt b{color:var(--text)}#hd .cnt .w,#hd .cnt .w b{color:var(--blocked)}
+#hd .flags{display:flex;gap:10px;color:var(--dim)}#hd .flags .on{color:var(--muted)}
+#hd .hint{color:var(--dim)}
+#hd a{color:var(--muted);text-decoration:none}#hd a:hover{color:var(--text)}
+#mode{font-size:10.5px;letter-spacing:.14em;padding:1px 8px;border:1px solid var(--line2);color:var(--muted)}
+#mode.typing{color:var(--bg);background:var(--working);border-color:var(--working)}#mode.compose{color:var(--working);border-color:var(--working)}
+#conn{width:7px;height:7px;border-radius:50%!important;background:var(--unknown)}#conn.on{background:var(--done)}#conn.off{background:var(--bad)}
+
+#desk{flex:1;min-height:0;display:grid;grid-template-columns:330px minmax(0,1fr) minmax(420px,34%)}
+#desk.wide{grid-template-columns:330px minmax(0,1fr) 380px}
+
+/* the queue */
+#rail{border-right:1px solid var(--line);overflow-y:auto;min-height:0;padding-bottom:20px}
+.rs{position:sticky;top:0;z-index:1;background:var(--bg);display:flex;gap:8px;align-items:baseline;padding:10px 14px 5px;font-size:10px;letter-spacing:.18em;color:var(--dim);border-bottom:1px solid var(--line)}
+.rs b{font-weight:400;color:var(--muted)}.rs.need b{color:var(--blocked)}.rs .x{margin-left:auto;letter-spacing:.04em;color:var(--dim)}
+.ri{position:relative;padding:7px 12px 7px 14px;border-bottom:1px solid #0c0c0c;cursor:pointer;min-width:0}
+.ri::before{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--c,var(--line2));opacity:.55}
+.ri:hover{background:#070707}
+.ri.sel{background:var(--hi)}.ri.sel::before{opacity:1;width:3px}
+.ri .l1{display:flex;gap:7px;align-items:baseline;min-width:0}
+.ri .gl{flex:none;color:var(--c);width:1.1em;text-align:center}
+.ri .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#aab8c6}.ri.sel .nm{color:var(--text);font-weight:600}
+.ri .k{flex:none;color:var(--dim);font-size:10px}
+.ri .l2{color:var(--dim);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:1.7em}
+.ri .l3{color:var(--muted);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:1.7em;margin-top:1px}
+.ri.s-blocked .l3{color:var(--blocked)}.ri.s-fin .l3{color:var(--done)}
+.ri .mg{font-size:9.5px;letter-spacing:.1em;color:var(--bg);background:var(--done);padding:0 4px;margin-left:4px}
+.ri.need .gl{animation:pulse 1.6s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25}}
+.ri.quiet .nm{color:var(--muted)}
+#outside{padding:10px 14px;color:var(--dim);font-size:10.5px;line-height:1.6}
+#outside:empty{display:none}
+.rempty{padding:14px;color:var(--dim)}
+
+/* the bench */
+#bench{display:flex;flex-direction:column;min-width:0;min-height:0}
+#bh{flex:none;padding:10px 18px 8px;border-bottom:1px solid var(--line)}
+#bh .l1{display:flex;gap:12px;align-items:baseline;min-width:0}
+#bh .tg{flex:none;font-size:11px;letter-spacing:.14em;color:var(--c)}
+#bh .nm{font-size:15px;font-weight:700;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#bh .bt{flex:none;display:flex;gap:6px}
+#bh .l2{display:flex;gap:12px;margin-top:4px;color:var(--muted);font-size:10.5px;white-space:nowrap;overflow:hidden;min-width:0}
+#bh .l2 .br{color:color-mix(in srgb,var(--done),var(--blocked) 40%)}#bh .l2 .dirty{color:var(--blocked)}#bh .l2 .p{color:var(--dim);overflow:hidden;text-overflow:ellipsis;min-width:0}
+#came{flex:none;display:none;padding:5px 18px;font-size:11px;color:var(--bg);background:var(--blocked)}
+#came.on{display:block}#came.fin{background:var(--done)}
+#mid{flex:1;min-height:0;position:relative;display:flex;flex-direction:column}
+#log{flex:1;overflow-y:auto;padding:18px max(18px,calc((100% - 940px)/2)) 24px;font:13px/1.58 var(--mono);overflow-anchor:none}
+#mid.term #log{display:none}
+#slot-big{display:none;flex:1;min-height:0}
+#mid.term #slot-big{display:flex}
+.cm{margin:0 0 18px;overflow-wrap:anywhere}.cm .r{display:block;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);margin-bottom:3px}
+.cm.user{border-left:2px solid var(--blocked);padding:2px 0 2px 10px;white-space:pre-wrap}.cm.user .r{color:var(--blocked)}
+.cm.assistant .r{color:var(--done)}.cm.pend{opacity:.55}
+.cm p{margin:0 0 8px}.cm ul,.cm ol{margin:0 0 8px;padding-left:22px}.cm blockquote{margin:0 0 8px;padding-left:10px;border-left:1px solid var(--line2);color:var(--muted)}
+.cm code{background:color-mix(in srgb,var(--line) 60%,transparent);padding:0 3px}.cm pre.mdcode{position:relative;margin:0 0 8px;padding:8px 10px;border:1px solid var(--line);overflow:auto;white-space:pre;font-size:12px}
+.cm pre.mdcode code{background:none;padding:0}.cm pre.mdcode .copy{position:absolute;top:4px;right:4px;font-size:10px}
+.cm table{border-collapse:collapse;margin:0 0 8px;font-size:12px}.cm th,.cm td{border:1px solid var(--line);padding:2px 6px;text-align:left}
+.cm .mdh{color:var(--working);margin:6px 0 4px}.cm hr{border:0;border-top:1px solid var(--line)}
+.ct{color:var(--muted);font-size:12px;margin:2px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ct b{color:var(--idle);font-weight:normal}
+details.ctg{margin:2px 0 6px}details.ctg summary{cursor:pointer;color:var(--muted);font-size:12px;list-style:none}details.ctg summary::-webkit-details-marker{display:none}details.ctg[open] summary{color:var(--text)}
+.cwk{color:var(--working);font-size:12px}.cwk i{font-style:normal;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.nochat{color:var(--muted);padding:30px 0;line-height:1.8}
+#need{flex:none}#need:empty{display:none}
+#need .nb{margin:0 max(18px,calc((100% - 940px)/2)) 8px;padding:8px 12px;border:1px solid var(--line2);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#need .nb.ap{border-color:var(--blocked)}#need .nb.ap .h{color:var(--blocked)}
+#need .nb.fn{border-color:color-mix(in srgb,var(--done) 50%,var(--line2))}#need .nb.fn .h{color:var(--done)}
+#need .nb.mg .h{color:var(--done)}
+#need .h{letter-spacing:.12em;font-size:10.5px;flex:none}#need .q{flex:1;min-width:0;white-space:pre-wrap;color:var(--text)}
+#cmp{flex:none;display:flex;gap:10px;align-items:flex-end;padding:8px max(18px,calc((100% - 940px)/2)) 6px;border-top:1px solid var(--line)}
+#cmp .pr{flex:none;color:var(--working);padding-bottom:9px}
+#in{flex:1;min-width:0;min-height:40px;max-height:40vh;resize:none;background:var(--bg);font:13px/1.45 var(--mono);padding:9px 10px}
+#cmpk{flex:none;padding:0 max(18px,calc((100% - 940px)/2)) 8px;color:var(--dim);font-size:10px;display:flex;gap:12px;white-space:nowrap;overflow:hidden}
+
+/* the side: its terminal, and peeks at the rest */
+#side{border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;min-width:0}
+.sh{flex:none;display:flex;gap:8px;align-items:baseline;padding:8px 12px 5px;font-size:10px;letter-spacing:.18em;color:var(--dim);border-bottom:1px solid var(--line)}
+.sh .x{margin-left:auto;letter-spacing:.04em}
+#slot-side{flex:3;min-height:0;display:flex}
+#desk.wide #slot-side,#desk.wide #sh-term{display:none!important}
+#term{flex:1;margin:0;padding:8px 12px;white-space:pre-wrap;word-break:break-word;overflow-y:auto;font:11.5px/1.38 var(--mono);color:#b9c6d3;cursor:text;min-width:0}
+#slot-big #term{font-size:12.5px;color:var(--text);padding:12px 18px}
+#term.typing{outline:2px solid var(--working);outline-offset:-2px}
+#term a{color:var(--working);text-decoration:underline}
+#term a .lk{color:var(--bg);background:var(--working);font-size:9px;padding:0 3px;margin-right:2px;text-decoration:none;display:inline-block}
+#peeks{flex:2;min-height:0;overflow-y:auto}
+#desk.wide #peeks{flex:1}
+.pk{border-bottom:1px solid var(--line);cursor:pointer;padding:6px 12px}
+.pk:hover{background:#070707}
+.pk .ph{display:flex;gap:8px;align-items:baseline;min-width:0;font-size:11px}
+.pk .ph .gl{color:var(--c)}.pk .ph .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pk .ph .m{color:var(--dim);font-size:10px}
+.pk pre{margin:3px 0 0;white-space:pre-wrap;word-break:break-word;font:10.5px/1.35 var(--mono);color:var(--muted);max-height:5.5em;overflow:hidden}
+.pkempty{padding:12px;color:var(--dim)}
+
+/* palette, help, diff, hand-off */
+.ov{position:fixed;inset:0;display:none;z-index:50;background:rgba(0,0,0,.6);align-items:flex-start;justify-content:center;padding-top:12vh}
+.ov.on{display:flex}
+.ov .box{width:min(760px,92vw);background:var(--bg);border:1px solid var(--line2);max-height:76vh;display:flex;flex-direction:column}
+#pin{border:0;border-bottom:1px solid var(--line2);padding:10px 12px;font-size:13px}
+#plist{overflow-y:auto}
+#plist .it{display:flex;gap:10px;padding:5px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+#plist .it.on{background:#0f1a22;color:var(--text)}
+#plist .it .k{color:var(--dim);flex:none;width:9ch;font-size:10.5px;padding-top:1px}
+#plist .it .d{color:var(--muted);overflow:hidden;text-overflow:ellipsis}
+#pout{padding:6px 12px;border-top:1px solid var(--line);color:var(--muted);white-space:pre-wrap;max-height:30vh;overflow-y:auto}
+#pout:empty{display:none}
+#help .box{padding:14px 18px;overflow-y:auto}
+#help h3{font-size:11px;letter-spacing:.16em;color:var(--working);margin:10px 0 4px;font-weight:400}
+#help .row{display:grid;grid-template-columns:16ch 1fr;gap:2px 12px;color:var(--muted)}#help .row b{color:var(--text);font-weight:400}
+#gd .box{width:min(1100px,94vw)}#gd pre{margin:0;padding:10px 12px;overflow:auto;flex:1;font-size:11.5px;white-space:pre}
+#gd .gh{display:flex;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);align-items:center}#gd .gh b{flex:1}
+#gd .gf{display:flex;gap:8px;padding:8px 12px;border-top:1px solid var(--line)}
+#gd pre .add{color:var(--done)}#gd pre .del{color:var(--bad)}#gd pre .hk{color:var(--working)}
+#toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--bg);border:1px solid var(--line2);padding:6px 14px;z-index:60;display:none;max-width:80vw}
+#toast.on{display:block}#toast.bad{border-color:var(--bad);color:var(--bad)}
+@media(prefers-reduced-motion:reduce){.ri.need .gl,.cwk i{animation:none}}
+@media(max-width:1100px){#desk,#desk.wide{grid-template-columns:260px minmax(0,1fr)}#side{display:none}}
+</style>
+</head>
+<body>
+<header id="hd">
+  <span class="logo">DESK</span><span id="conn" title="connection to the hub"></span>
+  <span id="mode">DESK</span>
+  <span class="cnt" id="cnt"></span>
+  <span class="flags" id="flags"></span>
+  <span class="hint"><kbd>⌘K</kbd> commands · <kbd>?</kbd> keys</span>
+  <a href="/godview" target="godview" id="gvlink" title="the God View (v sends the selected session there)">god view ↗</a>
+</header>
+<div id="desk">
+  <aside id="rail"><div id="rlist"></div><div id="outside"></div></aside>
+  <section id="bench">
+    <div id="bh"></div>
+    <div id="came"></div>
+    <div id="mid"><div id="log"></div><div id="slot-big"></div></div>
+    <div id="need"></div>
+    <div id="cmp"><span class="pr">▸</span><textarea id="in" rows="1" spellcheck="false" placeholder=""></textarea></div>
+    <div id="cmpk"></div>
+  </section>
+  <aside id="side">
+    <div class="sh" id="sh-term">TERMINAL<span class="x" id="tx"><kbd>t</kbd> type into it · <kbd>\</kbd> swap</span></div>
+    <div id="slot-side"><pre id="term" title="click to type into it"></pre></div>
+    <div class="sh">ELSEWHERE<span class="x" id="px"></span></div>
+    <div id="peeks"></div>
+  </aside>
+</div>
+
+<div class="ov" id="pal"><div class="box"><input id="pin" autocomplete="off" spellcheck="false" placeholder="a session, a command, or anything for the One Box (start work, message, stop, …)"><div id="plist"></div><div id="pout"></div></div></div>
+<div class="ov" id="ho"><div class="box"><div style="padding:10px 12px;color:var(--muted)" id="ho-t"></div><input id="ho-in" maxlength="400" autocomplete="off" spellcheck="false" placeholder="what should the manager aim for? (Enter hands it over; empty: just keep it going)"><div style="padding:6px 12px;color:var(--dim);font-size:10.5px">the manager (a local model) answers its questions and sends its next steps toward this; permission prompts still come to you · Esc cancels</div></div></div>
+<div class="ov" id="help"><div class="box" id="helpbox"></div></div>
+<div class="ov" id="gd"><div class="box"><div class="gh"><b id="gd-t"></b><button id="gd-x">close <kbd>esc</kbd></button></div><pre id="gd-s"></pre><div class="gf"><input id="gd-msg" maxlength="500" placeholder="commit message for everything above, Enter commits" spellcheck="false" autocomplete="off"></div></div></div>
+<div id="toast"></div>
+
+<script>
+'use strict';
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let TOKEN=document.querySelector('meta[name="herdr-token"]').content;
+const LS={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const ago=s=>s==null?'':s<60?Math.round(s)+'s':s<3600?Math.round(s/60)+'m':s<86400?Math.round(s/3600)+'h':Math.round(s/86400)+'d';
+function toast(m,bad){const t=$('#toast');t.textContent=m;t.className='on'+(bad?' bad':'');clearTimeout(toast.h);toast.h=setTimeout(()=>t.className='',3400)}
+
+/* ---------- hub ---------- */
+async function refreshToken(){try{const r=await fetch('/godview/desk',{cache:'no-store'});const m=(await r.text()).match(/name="herdr-token" content="([^"]+)"/);if(m&&m[1]!==TOKEN){TOKEN=m[1];return true}}catch{}return false}
+async function j(url){
+  try{let r=await fetch(url,{headers:{'X-Herdr-Web':TOKEN}});if(r.status===403&&await refreshToken())r=await fetch(url,{headers:{'X-Herdr-Web':TOKEN}});
+    if(r.status===401){location.href='/login?next=/godview/desk';return null}
+    $('#conn').className=r.ok?'on':'off';return r.ok?await r.json():null}catch{$('#conn').className='off';return null}
+}
+async function postTo(url,body){
+  const go=()=>fetch(url,{method:'POST',headers:{'content-type':'application/json','X-Herdr-Web':TOKEN},body:JSON.stringify(body||{})});
+  try{let r=await go(),d={};try{d=await r.clone().json()}catch{}
+    if(r.status===403&&d.error==='forbidden'&&await refreshToken()){r=await go();d={};try{d=await r.clone().json()}catch{}}
+    return{ok:r.ok&&d.ok!==false,status:r.status,d}}catch(e){return{ok:false,status:0,d:{error:'the hub did not answer'}}}
+}
+const act=(op,args)=>postTo('/api/action',{op,args});
+
+/* ---------- state ---------- */
+const D={agents:[],prompts:{},git:null,sel:LS.get('desk.sel')||null,typing:null,full:{},prev:{},queue:[],snooze:{},fin:{},drafts:{},center:{},
+  showIdle:LS.get('desk.idle')!=='0',showShells:LS.get('desk.shells')==='1',sound:LS.get('desk.sound')!=='0',machine:LS.get('desk.machine')||'',
+  follow:LS.get('desk.follow')!=='0',wide:LS.get('desk.wide')==='1',lastType:0,lastAct:Date.now(),order:[],handed:{},came:null,selAt:Date.now()};
+const live=a=>!a.readonly;                                      // a terminal herdr runs: it can be typed into (outside-herdr sessions are listed apart)
+const stOf=a=>a.status==='blocked'?'blocked':a.status==='working'?'working':a.status==='done'?'done':a.status==='idle'?'idle':'unknown';
+const machineOf=a=>a.machine||D.local||'hub';
+const shortCwd=c=>String(c||'').replace(/^\/(Users|home)\/[^/]+/,'~');
+const folder=c=>String(c||'').split('/').filter(Boolean).pop()||'~';
+const bare=a=>!a.tool||a.tool==='shell';                       // a plain shell with no agent in it
+const selA=()=>D.agents.find(a=>a.id===D.sel);
+const nm=a=>{const n=String(a.name||''),f=folder(a.cwd);return n.endsWith(' | '+f)?n.slice(0,-(f.length+3)):n};
+function needs(a){return stOf(a)==='blocked'||!!D.fin[a.id]}
+function shown(){
+  return D.agents.filter(a=>(live(a)||stOf(a)==='blocked'||a.id===D.sel)&&(D.showShells||!bare(a)||a.id===D.sel)&&(!D.machine||machineOf(a)===D.machine||a.id===D.sel));
+}
+function groups(){
+  const need=[],work=[],quiet=[],qi=id=>{const i=D.queue.findIndex(q=>q.id===id);return i<0?99:i};
+  for(const a of shown()){const s=stOf(a);if(needs(a))need.push(a);else if(s==='working')work.push(a);else quiet.push(a)}
+  need.sort((a,b)=>(stOf(b)==='blocked')-(stOf(a)==='blocked')||qi(a.id)-qi(b.id));
+  work.sort((a,b)=>(a.since_s??1e9)-(b.since_s??1e9));
+  quiet.sort((a,b)=>(a.since_s??1e9)-(b.since_s??1e9));
+  return{need,work,quiet};
+}
+const plain=t=>String(t==null?'':t).replace(/\x1b\[[0-9;:?]*[\x40-\x7e]|\x1b[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b./g,'');
+const tailText=(a,n)=>(a.screen||a.last_lines||[]).slice(-n).join('\n');
+const JUNK=/^[\s│┃╭╮╰╯─━┌┐└┘├┤║═▌▐█░▒▓•·✻✶✳✢✽⏺⎿>❯$#*+-]+|[\s│┃╮╯┐┘║]+$/g;
+const HINT=/(for shortcuts|to interrupt|bypass permissions|accept edits|auto-accept|shift\+tab|ctrl\+[a-z] to|⏵|tokens? used|context left|^\d+% context)/i;
+function activity(a){                                             // one line: what it is doing or what it wants
+  if(stOf(a)==='blocked'){if(!live(a))return '▲ waiting on you · outside herdr: answer it in its own terminal';const p=D.prompts[a.id];return '▲ '+(p&&p.summary||'waiting on a permission prompt')}
+  if(D.handed[a.id])return 'manager: '+(D.handed[a.id].note||'keeping it going');
+  if(D.fin[a.id])return '✓ finished '+ago((Date.now()-D.fin[a.id])/1000)+' ago · what next?';
+  const ls=(a.screen||a.last_lines||[]).map(l=>String(l).replace(JUNK,'').trim()).filter(l=>l.length>2&&!HINT.test(l));
+  return ls.length?ls[ls.length-1]:'';
+}
+
+/* ---------- polling ---------- */
+async function poll(){
+  const w=await j('/api/wall');if(!w)return;
+  const before=D.prev;D.prev={};
+  const now=Date.now();
+  for(const a of w.agents){
+    const st=stOf(a),was=before[a.id];D.prev[a.id]=st;
+    if(was&&was!==st){
+      if(st==='blocked')arrive(a,'approve');
+      else if(was==='working'&&(st==='idle'||st==='done')&&!D.handed[a.id]&&!(a.id===D.sel&&Date.now()-D.lastAct<20000)){D.fin[a.id]=now;arrive(a,'finished')}
+    }
+    if(st==='working'||st==='blocked')delete D.fin[a.id];
+  }
+  if(!D.boot){D.boot=true;for(const a of w.agents)if(stOf(a)==='blocked')arrive(a,'approve',true)}    // already waiting when the desk opened: queue them quietly
+  D.agents=w.agents;
+  {const h=await j('/api/handoffs');if(h)D.handed=h.handoffs||{}}
+  if(w.agents.some(a=>stOf(a)==='blocked'))D.prompts=(await j('/api/prompts'))||{};else D.prompts={};
+  D.queue=D.queue.filter(q=>{const a=D.agents.find(x=>x.id===q.id);return a&&(q.kind==='approve'?stOf(a)==='blocked':!!D.fin[q.id])});
+  if(!D.sel||!D.agents.some(a=>a.id===D.sel)){const g=groups(),f=[...g.need,...g.work,...g.quiet][0];if(f)setSel(f.id,{force:true});else render()}
+  else{if(CH.id!==D.sel)chatReset();render()}
+  maybeBring();
+}
+async function pollGit(){const g=await j('/api/git');if(g){D.git=g;const l=g.machines.find(m=>m.local);if(l)D.local=l.machine;render()}}
+async function pollFull(){                                         // the whole screen of the session on the bench
+  const id=D.sel;if(!id||!live(selA()||{}))return;
+  const r=await j('/api/term?pane='+encodeURIComponent(id));if(r&&r.ok&&D.sel===id){D.full[id]=r.text;paintTerm()}
+}
+let tWall=0,tFull=0;
+async function loop(){
+  for(;;){
+    const t=Date.now();
+    if(t-tWall>(document.hidden?4000:1500)){tWall=t;await poll()}
+    const fast=D.typing&&Date.now()-D.lastType<3000;
+    if(D.sel&&t-tFull>(document.hidden?5000:fast?350:900)){tFull=t;await pollFull()}
+    await sleep(120);
+  }
+}
+
+/* ---------- git: the repository a session's folder is in ---------- */
+function repoOf(a){
+  if(!D.git||!a||!a.cwd)return null;
+  const m=D.git.machines.find(x=>x.machine===machineOf(a))||(a.machine?null:D.git.machines.find(x=>x.local));if(!m)return null;
+  let best=null;for(const r of m.repos)if((a.cwd+'/').startsWith(r.path.replace(/\/$/,'')+'/')&&(!best||r.path.length>best.path.length))best=r;
+  return best&&{m:m.machine,r:best};
+}
+function gitLine(a){
+  const g=repoOf(a);if(!g)return`<span class="p">${esc(shortCwd(a.cwd))}</span><span>no git</span>`;
+  const r=g.r,age=r.last_t&&D.git?ago(D.git.now-r.last_t):'';
+  return`<span class="br">⎇ ${esc(r.branch||'?')}</span>${r.ahead>0?`<span>↑${r.ahead}</span>`:''}${r.behind>0?`<span>↓${r.behind}</span>`:''}${r.dirty?`<span class="dirty">*${r.dirty} uncommitted</span>`:'<span>clean</span>'}${age?`<span>last commit ${age} ago</span>`:''}<span class="p">${esc(shortCwd(r.path))}</span>`;
+}
+
+/* ---------- screens: text with clickable, numbered links ---------- */
+const URL_RE=/\bhttps?:\/\/[^\s<>"'`)\]}]+[^\s<>"'`)\]}.,;:!?]/g;
+function linksOf(text){const out=[];for(const m of String(text||'').matchAll(URL_RE))if(!out.includes(m[0]))out.push(m[0]);return out.slice(-9)}
+function screenHtml(text,numbered){
+  const links=numbered?linksOf(text):[];
+  return esc(text).replace(/\bhttps?:\/\/[^\s<>"'`)\]}]+[^\s<>"'`)\]}.,;:!?]/g,u=>{
+    const raw=u.replace(/&amp;/g,'&'),i=links.indexOf(raw);
+    return`<a href="${u}" target="_blank" rel="noopener noreferrer">${i>=0?`<span class="lk">${i+1}</span>`:''}${u}</a>`;
+  });
+}
+
+// <md>
+// A small, safe Markdown renderer for agent replies. Everything is HTML-escaped FIRST; only a fixed set of tags is
+// ever produced, links must be http(s), and code is never interpreted. No raw HTML can get through.
+const mdEsc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+function mdInline(raw) {
+  const stash = []; let s = mdEsc(raw);
+  const keep = html => '\u0000' + (stash.push(html) - 1) + '\u0000';
+  s = s.replace(/`([^`\n]+)`/g, (m, c) => keep('<code>' + c + '</code>'));                                    // code spans are opaque to everything below
+  s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)<>"]+)\)/g, (m, t, u) => keep('<a href="' + u + '" target="_blank" rel="noopener noreferrer">' + t + '</a>'));
+  s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/(^|[\s(])\*([^*\s][^*\n]*?[^*\s]|[^*\s])\*(?=[\s).,;:!?]|$)/g, '$1<em>$2</em>');          // *italic*, not 2*3*4 or a * b
+  return s.replace(/\u0000(\d+)\u0000/g, (m, i) => stash[Number(i)]);
+}
+function mdHtml(src) {
+  if (src == null || src === '') return '';
+  const lines = String(src).replace(/\r/g, '').split('\n'), out = [];
+  let i = 0, para = [];
+  const flush = () => { if (para.length) { out.push('<p>' + para.map(mdInline).join('\n') + '</p>'); para = []; } };
+  const cells = l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+  while (i < lines.length) {
+    const l = lines[i];
+    const fence = /^\s*```\s*([A-Za-z0-9_+-]*)/.exec(l);
+    if (fence) {                                                                                          // fenced code
+      flush(); const body = []; i++;
+      while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) body.push(lines[i++]);
+      i++;
+      out.push('<pre class="mdcode"><button class="copy sm" type="button">Copy</button><code>' + mdEsc(body.join('\n')) + '</code></pre>');
+      continue;
+    }
+    if (!l.trim()) { flush(); i++; continue; }
+    let m;
+    if ((m = /^(#{1,4})\s+(.*)$/.exec(l))) { flush(); out.push('<div class="mdh mdh' + m[1].length + '">' + mdInline(m[2]) + '</div>'); i++; continue; }
+    if (/^\s*(---+|\*\*\*+)\s*$/.test(l)) { flush(); out.push('<hr>'); i++; continue; }
+    if (/^\s*>/.test(l)) { flush(); const q = []; while (i < lines.length && /^\s*>/.test(lines[i])) q.push(lines[i++].replace(/^\s*>\s?/, '')); out.push('<blockquote>' + q.map(mdInline).join('\n') + '</blockquote>'); continue; }
+    if (/^\s*[-*•]\s+/.test(l)) { flush(); const it = []; while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) it.push(lines[i++].replace(/^\s*[-*•]\s+/, '')); out.push('<ul>' + it.map(x => '<li>' + mdInline(x) + '</li>').join('') + '</ul>'); continue; }
+    if (/^\s*\d+[.)]\s+/.test(l)) { flush(); const it = []; while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) it.push(lines[i++].replace(/^\s*\d+[.)]\s+/, '')); out.push('<ol>' + it.map(x => '<li>' + mdInline(x) + '</li>').join('') + '</ol>'); continue; }
+    if (l.includes('|') && i + 1 < lines.length && /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(lines[i + 1])) {      // table
+      flush(); const head = cells(l); i += 2; const rows = [];
+      while (i < lines.length && lines[i].includes('|') && lines[i].trim()) rows.push(cells(lines[i++]));
+      out.push('<table><tr>' + head.map(c => '<th>' + mdInline(c) + '</th>').join('') + '</tr>' + rows.map(r => '<tr>' + r.map(c => '<td>' + mdInline(c) + '</td>').join('') + '</tr>').join('') + '</table>');
+      continue;
+    }
+    para.push(l); i++;
+  }
+  flush();
+  return out.join('');
+}
+// </md>
+// <ansi>
+/* The terminal text comes from a program we do not trust: keep only colour and style codes, drop every other escape or control character, and escape what is left.
+   Returns {html, cols, rows}: html is safe to set as innerHTML, cols is the widest line in characters. */
+const ANSI16=['#000000','#cd3131','#0dbc79','#e5e510','#2472c8','#bc3fbc','#11a8cd','#e5e5e5','#666666','#f14c4c','#23d18b','#f5f543','#3b8eea','#d670d6','#29b8db','#ffffff'];
+function ansi256(n){if(n<16)return ANSI16[n];if(n<232){n-=16;const f=v=>v?55+v*40:0;return`rgb(${f(Math.floor(n/36))},${f(Math.floor(n/6)%6)},${f(n%6)})`}const g=8+(n-232)*10;return`rgb(${g},${g},${g})`}
+function ansiHtml(text){
+  const src=String(text==null?'':text).replace(/\r\n?/g,'\n'),re=/\x1b\[([0-9;:]*)([\x40-\x7e])|\x1b[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[^\[]?|[\x00-\x08\x0b-\x1f\x7f]/g;
+  let st={fg:null,bg:null,b:0,d:0,u:0,i:0,r:0},out='',last=0,cur='',cols=0,rows=1;
+  const esc2=t=>t.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const style=()=>{let fg=st.fg,bg=st.bg;if(st.r){[fg,bg]=[bg||'var(--bg)',fg||'var(--text)']}const c=[];if(fg)c.push('color:'+fg);if(bg)c.push('background:'+bg);if(st.b)c.push('font-weight:700');if(st.d)c.push('opacity:.6');if(st.u)c.push('text-decoration:underline');if(st.i)c.push('font-style:italic');return c.join(';')};
+  const flush=t=>{if(!t)return;rows+=(t.match(/\n/g)||[]).length;const sty=style();out+=sty?`<span style="${sty}">${esc2(t)}</span>`:esc2(t)};
+  const sgr=args=>{const a=args.length?args.split(/[;:]/).map(x=>parseInt(x,10)||0):[0];for(let k=0;k<a.length;k++){const n=a[k];
+    if(n===0)st={fg:null,bg:null,b:0,d:0,u:0,i:0,r:0};else if(n===1)st.b=1;else if(n===2)st.d=1;else if(n===3)st.i=1;else if(n===4)st.u=1;else if(n===7)st.r=1;
+    else if(n===22){st.b=0;st.d=0}else if(n===23)st.i=0;else if(n===24)st.u=0;else if(n===27)st.r=0;
+    else if(n>=30&&n<=37)st.fg=ANSI16[n-30];else if(n>=90&&n<=97)st.fg=ANSI16[n-90+8];else if(n===39)st.fg=null;
+    else if(n>=40&&n<=47)st.bg=ANSI16[n-40];else if(n>=100&&n<=107)st.bg=ANSI16[n-100+8];else if(n===49)st.bg=null;
+    else if(n===38||n===48){const key=n===38?'fg':'bg';if(a[k+1]===5){const v=a[k+2];if(v>=0&&v<=255)st[key]=ansi256(v);k+=2}else if(a[k+1]===2){const r=a[k+2],g=a[k+3],b=a[k+4];if([r,g,b].every(v=>v>=0&&v<=255))st[key]=`rgb(${r},${g},${b})`;k+=4}}}};
+  let m;
+  while((m=re.exec(src))){flush(src.slice(last,m.index));cur+=src.slice(last,m.index);last=re.lastIndex;if(m[2]==='m')sgr(m[1]||'')}
+  flush(src.slice(last));cur+=src.slice(last);
+  cur.split('\n').forEach(l=>{cols=Math.max(cols,[...l].length)});
+  return{html:out,cols,rows};
+}
+/* the font size (px) that makes `cols` characters fit `width` px; never below `min`, never above `max` (a monospace character is about 0.6 of its size wide) */
+function termFit(cols,width,min=9,max=14){if(!cols||!width)return max;return Math.max(min,Math.min(max,Math.floor(width/(cols*0.605)*2)/2))}
+// </ansi>
+
+/* ---------- the conversation of the session on the bench, from its transcript ---------- */
+const CH={id:null,next:null,msgs:[],pend:[],err:'',more:false,timer:0,loaded:false,shown:null};
+function chatReset(){
+  clearTimeout(CH.timer);Object.assign(CH,{id:D.sel,next:null,msgs:[],pend:[],err:'',more:false,loaded:false});
+  const l=$('#log');l.innerHTML=D.sel?'<div class="cwk">reading the conversation<i>▌</i></div>':'';l.dataset.h='';
+  if(D.sel)chatPoll();
+}
+async function chatPoll(){
+  clearTimeout(CH.timer);const id=CH.id,a=D.agents.find(x=>x.id===id);if(!id||!a)return;
+  if(bare(a)||!live(a)){CH.loaded=true;chatRender();render();return}
+  let d=null,err='';
+  try{const r=await fetch('/api/chat?pane='+encodeURIComponent(id)+(CH.next!=null?'&since='+CH.next:''),{headers:{'X-Herdr-Web':TOKEN}});d=await r.json().catch(()=>null);if(!r.ok){err=(d&&d.error)||('error '+r.status);d=null}}catch{err='the hub did not answer'}
+  if(CH.id!==id)return;
+  if(d){
+    if(d.replace||CH.next==null){CH.msgs=d.messages||[];CH.more=!!d.more}else CH.msgs=CH.msgs.concat(d.messages||[]);
+    if(!d.replace&&d.next!=null)CH.next=d.next;
+    if(CH.msgs.length>400)CH.msgs=CH.msgs.slice(-300);
+    const said=new Set(CH.msgs.filter(m=>m.role==='user').map(m=>((m.items||[])[0]||{}).text));
+    CH.pend=CH.pend.filter(x=>!said.has(x.text)&&Date.now()-x.t<60000);
+  }
+  const wasLoaded=CH.loaded;CH.err=err;CH.loaded=true;if(!wasLoaded)render();else chatRender();
+  const st=stOf(a),ms=document.hidden?8000:(st==='working'||CH.pend.length)?1200:3500;
+  CH.timer=setTimeout(chatPoll,ms+(err?4000:0));
+}
+function chatItems(items){
+  const out=[];let tools=[];
+  const flushT=()=>{
+    if(!tools.length)return;
+    const line=t=>`<div class="ct" title="${esc(t.name+' '+(t.summary||''))}"><b>[${esc(t.name)}]</b> ${esc(t.summary||'')}</div>`;
+    out.push(tools.length<=3?tools.map(line).join(''):`<details class="ctg"><summary>▸ ${tools.length} tool calls · last: ${esc(tools[tools.length-1].name)} ${esc(String(tools[tools.length-1].summary||'').slice(0,60))}</summary>${tools.map(line).join('')}</details>`);
+    tools=[];
+  };
+  for(const it of items||[]){
+    if(it.t==='tool'){tools.push(it);continue}
+    flushT();
+    if(it.t==='text'&&it.text)out.push(mdHtml(it.text));
+    else if(it.t==='patch')out.push(`<div class="ct"><b>[PATCH]</b> ${esc((it.files||[]).join(', '))}</div>`);
+  }
+  flushT();return out.join('');
+}
+const noChat=a=>!!a&&(bare(a)||!live(a)||(CH.id===a.id&&CH.loaded&&!CH.msgs.length&&!CH.pend.length&&!!CH.err));
+function chatRender(){
+  const log=$('#log'),a=selA();if(!a||CH.id!==a.id)return;
+  const atEnd=log.scrollHeight-log.scrollTop-log.clientHeight<80;
+  let h=CH.more?'<div class="ct" style="text-align:center">· earlier messages are in its terminal history ·</div>':'';
+  h+=CH.msgs.map(m=>{
+    const body=m.role==='user'?esc((m.items||[]).filter(i=>i.t==='text').map(i=>i.text).join('\n')):chatItems(m.items);
+    return body?`<div class="cm ${m.role==='user'?'user':'assistant'}"><span class="r">${m.role==='user'?'you':esc(a.tool||'agent')}${m.time?' · '+esc(new Date(m.time).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})):''}</span>${body}</div>`:'';
+  }).join('');
+  h+=CH.pend.map(x=>`<div class="cm user pend"><span class="r">you · sending</span>${esc(x.text)}</div>`).join('');
+  if(!live(a))h=`<div class="nochat"><b style="color:var(--text)">this ${esc(a.tool||'session')} runs outside herdr on ${esc(machineOf(a))}</b>, in a terminal started before herdr-auto (${esc(shortCwd(a.cwd))}).<br>${stOf(a)==='blocked'?'<span style="color:var(--blocked)">it looks like it is waiting on you: a permission prompt or a question (or a very long command).</span><br>':''}the desk can see it but not reach it: answer it in its own terminal on ${esc(machineOf(a))}.<br>new ${esc(a.tool||'sessions')} started from a terminal now open inside herdr, and work fully here.</div>`;
+  else if(noChat(a))h=`<div class="nochat">${bare(a)?'a plain shell: no conversation to read.':'no conversation to read here'+(CH.err?' ('+esc(CH.err)+')':'')+'.'}<br>its terminal is in the middle instead · <kbd>t</kbd> types into it · what you write below is typed in and sent with Enter</div>`;
+  else if(!CH.msgs.length&&!CH.pend.length)h+=`<div class="nochat">${CH.loaded?'no messages yet: write the first one below':'reading…'}</div>`;
+  if(stOf(a)==='working')h+='<div class="cwk">working<i>▌</i></div>';
+  if(log.dataset.h!==h){log.innerHTML=h;log.dataset.h=h;if(atEnd||CH.shown!==a.id)log.scrollTop=log.scrollHeight;CH.shown=a.id}
+}
+$('#log').addEventListener('click',e=>{const b=e.target.closest('.copy');if(b){const c=b.parentElement.querySelector('code');try{navigator.clipboard.writeText(c?c.textContent:'');toast('copied')}catch{}}});
+
+/* ---------- choosing what is on the bench ---------- */
+function setSel(id,o={}){
+  if(id===D.sel&&!o.force){if(o.came)D.came={from:D.came?D.came.from:null,kind:o.came};render();return}
+  const prev=D.sel;
+  if(prev&&prev!==id){D.drafts[prev]=$('#in').value;if(D.fin[prev]&&Date.now()-D.selAt>1500&&!o.came){delete D.fin[prev];D.queue=D.queue.filter(q=>q.id!==prev)}}
+  if(D.typing&&D.typing!==id)D.typing=null;
+  D.sel=id;D.selAt=Date.now();LS.set('desk.sel',id||'');
+  D.came=o.came?{from:prev,kind:o.came}:null;
+  $('#in').value=D.drafts[id]||'';grow();
+  const t=$('#term');t.dataset.k='';t.dataset.id='';
+  chatReset();tFull=0;render();paintTerm();
+  const el=document.querySelector(`.ri[data-id="${CSS.escape(id||'')}"]`);if(el)el.scrollIntoView({block:'nearest'});
+}
+function centerMode(a){
+  if(!a)return'chat';
+  if(D.typing===a.id)return'term';
+  return D.center[a.id]||(noChat(a)?'term':'chat');
+}
+function swap(){const a=selA();if(!a)return;D.center[a.id]=centerMode(a)==='term'?'chat':'term';if(D.center[a.id]==='chat'&&D.typing)D.typing=null;render()}
+
+/* ---------- render ---------- */
+const GLYPH={blocked:'▲',fin:'✓',working:'●',idle:'○',done:'◇',unknown:'·'};
+function riHtml(a,n){
+  const st=stOf(a),k=D.fin[a.id]&&st!=='blocked'?'fin':st,sel=a.id===D.sel;
+  const since=a.since_s!=null?ago(a.since_s):'';
+  const act=activity(a);
+  return`<div class="ri s-${k}${sel?' sel':''}${needs(a)?' need':''}${k==='idle'||k==='done'||k==='unknown'?' quiet':''}" data-id="${esc(a.id)}" title="${esc(nm(a))}">
+    <div class="l1"><span class="gl">${GLYPH[k]}</span><span class="nm">${esc(nm(a))}</span>${D.handed[a.id]?'<span class="mg">MGR</span>':''}<span class="k">${since}</span></div>
+    <div class="l2">${esc([a.tool,machineOf(a),folder(a.cwd)].filter(Boolean).join(' · '))}</div>
+    ${act&&(k!=='idle'&&k!=='unknown'&&k!=='done'||sel)?`<div class="l3">${esc(act)}</div>`:''}</div>`;
+}
+function render(){
+  const g=groups(),hiddenQuiet=D.showIdle?0:g.quiet.filter(a=>a.id!==D.sel).length;
+  const quiet=D.showIdle?g.quiet:g.quiet.filter(a=>a.id===D.sel);
+  const list=[...g.need,...g.work,...quiet];D.order=list.map(a=>a.id);
+  const c={working:0,blocked:0};D.agents.filter(live).forEach(a=>{const s=stOf(a);if(s in c)c[s]++});
+  const waiting=D.queue.length;
+  $('#cnt').innerHTML=`<span class="w"><b>${waiting}</b> need you</span><span><b>${c.working}</b> working</span><span><b>${D.agents.filter(live).length}</b> sessions</span>`;
+  $('#flags').innerHTML=`<span class="${D.follow?'on':''}" title="a">${D.follow?'brings what needs you':'stays put'}</span><span class="${D.sound?'on':''}" title="s">sound ${D.sound?'on':'off'}</span><span class="${D.machine?'on':''}" title="c">${esc(D.machine||'all computers')}</span>`;
+  document.title=(waiting?`(${waiting}) `:'')+'Desk';
+
+  // the queue
+  let h='';
+  const sec=(cls,label,items,extra)=>{if(!items.length&&!extra)return;h+=`<div class="rs ${cls}"><b>${label}</b>${items.length?' '+items.length:''}${extra?`<span class="x">${extra}</span>`:''}</div>`;items.forEach((a,i)=>h+=riHtml(a,i))};
+  if(!D.boot)h='<div class="rempty">loading every session…</div>';
+  else if(!list.length&&!hiddenQuiet)h=`<div class="rempty">${D.agents.length?'nothing here with these filters (c: computer, e: shells)':'no live sessions yet · ⌘K and say what to start'}</div>`;
+  else{
+    sec('need','NEEDS YOU',g.need,g.need.length?'<kbd>space</kbd>':'');
+    sec('','WORKING',g.work);
+    sec('','QUIET',quiet,hiddenQuiet?`${hiddenQuiet} hidden · <kbd>q</kbd>`:'<kbd>q</kbd> hide');
+  }
+  const rl=$('#rlist');if(rl.dataset.h!==h){rl.innerHTML=h;rl.dataset.h=h}
+  const out=D.agents.filter(a=>!live(a)&&stOf(a)!=='blocked'&&a.id!==D.sel);
+  const oh=out.length?`<div style="letter-spacing:.18em;margin-bottom:4px">OUTSIDE HERDR · read only</div>`+out.map(a=>esc(`${nm(a)} · ${machineOf(a)} · ${a.status}`)).join('<br>'):'';
+  if($('#outside').dataset.h!==oh){$('#outside').innerHTML=oh;$('#outside').dataset.h=oh}
+
+  // the bench
+  const a=selA();
+  $('#desk').classList.toggle('wide',D.wide);
+  const ph2=peeksHtml();if($('#peeks').dataset.h!==ph2){$('#peeks').innerHTML=ph2;$('#peeks').dataset.h=ph2}
+  if(!a){$('#bh').innerHTML='<div class="l1"><span class="nm" style="color:var(--muted)">nothing on the bench</span></div><div class="l2">pick a session on the left (j / k), or ⌘K to start one</div>';$('#bh').dataset.h='';$('#need').innerHTML='';$('#need').dataset.h='';$('#cmpk').innerHTML='';$('#cmpk').dataset.h='';$('#came').className='';return}
+  const st=stOf(a),k=D.fin[a.id]&&st!=='blocked'?'fin':st;
+  const tag=st==='blocked'?'[APPROVE]':k==='fin'?'[FINISHED]':st==='working'?'[WORKING]':st==='idle'?'[IDLE]':st==='done'?'[DONE]':'[SHELL]';
+  const bh=`<div class="l1 s-${k}"><span class="tg">${tag}</span><span class="nm" title="${esc(nm(a))}">${esc(nm(a))}</span><span class="bt">
+      <button data-a="t" title="type straight into its terminal (t)">type <kbd>t</kbd></button><button data-a="x" title="interrupt it: Esc (x)">stop <kbd>x</kbd></button><button data-a="g" title="its uncommitted changes; commit from there (g)">git <kbd>g</kbd></button><button data-a="m" title="(m)">${D.handed[a.id]?'take back':'manager'} <kbd>m</kbd></button><button data-a="v" title="show it in the God View (v)">god view <kbd>v</kbd></button></span></div>
+    <div class="l2"><span>${esc(a.tool||'shell')}${a.model?' · '+esc(a.model):''}</span><span>${esc(machineOf(a))}</span>${gitLine(a)}</div>`;
+  if($('#bh').dataset.h!==bh){$('#bh').innerHTML=bh;$('#bh').dataset.h=bh}
+  const came=$('#came');
+  if(D.came){const fr=D.came.from&&D.agents.find(x=>x.id===D.came.from);came.className='on'+(D.came.kind==='finished'?' fin':'');
+    came.textContent=`${D.came.kind==='finished'?'it finished':'it needs your approval'}, so it came to you · esc puts it back${fr?' and returns to '+nm(fr):''} · a stops bringing things`}
+  else came.className='';
+  const mode=centerMode(a);
+  $('#mid').classList.toggle('term',mode==='term');
+  const tm=$('#term'),slot=mode==='term'?$('#slot-big'):$('#slot-side');if(tm.parentElement!==slot){slot.appendChild(tm);tm.dataset.k=''}
+  tm.classList.toggle('typing',D.typing===a.id);
+  $('#sh-term').style.display=mode==='term'?'none':'';$('#slot-side').style.display=mode==='term'?'none':'';
+  // what it wants
+  let nb='';const pr=D.prompts[a.id];
+  $('#cmp').style.display=live(a)?'':'none';
+  if(!live(a))nb=st==='blocked'?`<div class="nb ap"><span class="h">▲ WAITING · OUTSIDE HERDR</span><span class="q">answer it in its own terminal on ${esc(machineOf(a))}</span></div>`:'';
+  else if(st==='blocked')nb=`<div class="nb ap"><span class="h">▲ NEEDS APPROVAL</span><span class="q">${esc(pr&&pr.summary||'a permission prompt (see its terminal)')}</span><button data-a="y">allow once <kbd>y</kbd></button><button data-a="n">deny <kbd>n</kbd></button><button data-a="t">answer in terminal <kbd>t</kbd></button></div>`;
+  else if(D.handed[a.id])nb=`<div class="nb mg"><span class="h">THE MANAGER HAS THIS ONE</span><span class="q">${esc(D.handed[a.id].note||'keeping it going')}</span><button data-a="m">take back <kbd>m</kbd></button></div>`;
+  else if(k==='fin')nb=`<div class="nb fn"><span class="h">✓ FINISHED</span><span class="q">what next? write it below${D.queue.length>1?` · ${D.queue.length-1} more waiting (space)`:''}</span></div>`;
+  if($('#need').dataset.h!==nb){$('#need').innerHTML=nb;$('#need').dataset.h=nb}
+  const inp=$('#in'),ph=st==='blocked'?'answer the permission prompt first (y / n)':noChat(a)?`type a line for ${nm(a)}: Enter types it in and presses Enter`:`message ${nm(a)}`;
+  if(inp.placeholder!==ph)inp.placeholder=ph;
+  const focused=document.activeElement===inp;
+  const ck=D.typing?'<span>typing straight into the terminal · every key goes to it · <kbd>esc esc</kbd> stops</span>'
+    :focused?'<span><kbd>enter</kbd> send</span><span><kbd>shift enter</kbd> new line</span><span><kbd>alt ↑↓</kbd> other sessions</span><span><kbd>esc</kbd> leave the box</span>'
+    :'<span><kbd>enter</kbd> write</span><span><kbd>j k</kbd> sessions</span><span><kbd>space</kbd> next that needs you</span><span><kbd>t</kbd> type in terminal</span><span><kbd>\\</kbd> swap terminal and chat</span><span><kbd>1-9</kbd> links</span><span><kbd>?</kbd> all keys</span>';
+  if($('#cmpk').dataset.h!==ck){$('#cmpk').innerHTML=ck;$('#cmpk').dataset.h=ck}
+  $('#mode').textContent=D.typing?'TYPING':focused?'WRITING':'DESK';$('#mode').className=D.typing?'typing':focused?'compose':'';
+  chatRender();paintTerm();
+}
+function peeksHtml(){
+  const others=D.agents.filter(a=>live(a)&&a.id!==D.sel&&!bare(a)&&(!D.machine||machineOf(a)===D.machine)&&(stOf(a)==='working'||needs(a)))
+    .sort((a,b)=>needs(b)-needs(a)||(a.since_s??1e9)-(b.since_s??1e9)).slice(0,10);
+  $('#px').textContent=others.length?others.length+' active':'';
+  if(!others.length)return'<div class="pkempty">nothing else is running</div>';
+  return others.map(a=>{const st=stOf(a),k=D.fin[a.id]&&st!=='blocked'?'fin':st;
+    const lines=(a.screen||a.last_lines||[]).map(l=>String(l).replace(/\s+$/,'')).filter(l=>l.replace(JUNK,'').trim().length>1&&!HINT.test(l)).slice(-4).join('\n');
+    return`<div class="pk s-${k}" data-id="${esc(a.id)}"><div class="ph"><span class="gl">${GLYPH[k]}</span><span class="nm">${esc(nm(a))}</span><span class="m">${esc(machineOf(a))} · ${a.since_s!=null?ago(a.since_s):''}</span></div><pre>${esc(st==='blocked'||k==='fin'?activity(a):lines)}</pre></div>`}).join('');
+}
+function paintTerm(){
+  const id=D.sel,el=$('#term'),a=selA();if(!id||!a){el.textContent='';return}
+  const t=(D.full[id]!=null?D.full[id]:tailText(a,40)).replace(/\s+$/,'');
+  if(el.dataset.k===t&&el.dataset.id===id)return;
+  const atEnd=el.dataset.id!==id||el.scrollTop+el.clientHeight>=el.scrollHeight-30;
+  const r=ansiHtml(t),big=el.parentElement&&el.parentElement.id==='slot-big';
+  el.style.fontSize=termFit(r.cols,el.clientWidth-30,big?9:8,big?13.5:12)+'px';
+  el.innerHTML=r.html.replace(/\bhttps?:\/\/[^\s<>"'`)\]}]+[^\s<>"'`)\]}.,;:!?]/g,u=>`<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);el.dataset.k=t;el.dataset.id=id;
+  if(atEnd)el.scrollTop=el.scrollHeight;
+}
+
+/* ---------- attention: things that need the person come to the bench when they are not busy ---------- */
+function arrive(a,kind,quiet){
+  if(D.queue.some(q=>q.id===a.id&&q.kind===kind))return;
+  D.queue.push({id:a.id,kind,t:Date.now()});
+  if(!quiet)chime(kind);
+}
+function chime(kind){
+  if(!D.sound)return;
+  try{const ac=chime.ac||(chime.ac=new (window.AudioContext||window.webkitAudioContext)());
+    const tones=kind==='approve'?[660,880]:[523,659];
+    tones.forEach((f,i)=>{const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=f;o.type='sine';g.gain.setValueAtTime(0.0001,ac.currentTime+i*.16);g.gain.exponentialRampToValueAtTime(.12,ac.currentTime+i*.16+.02);g.gain.exponentialRampToValueAtTime(.0001,ac.currentTime+i*.16+.3);o.connect(g).connect(ac.destination);o.start(ac.currentTime+i*.16);o.stop(ac.currentTime+i*.16+.32)})}catch{}
+}
+function nextUp(skip){const now=Date.now();return D.queue.find(q=>!(D.snooze[q.id]>now)&&q.id!==skip)}
+function anyOverlay(){return['#pal','#help','#gd','#ho'].some(s=>$(s).classList.contains('on'))}
+function maybeBring(){                                             // not while they type, write, read with the mouse, or look at something that itself needs them
+  if(!D.follow||D.typing||anyOverlay()||Date.now()-D.lastAct<8000||$('#in').value.trim()||document.activeElement===$('#in'))return;
+  const cur=selA();if(cur&&needs(cur))return;
+  const q=nextUp(D.sel);if(!q)return;
+  setSel(q.id,{came:q.kind});
+}
+function jumpNeed(){
+  const q=nextUp(D.sel)||D.queue.find(x=>x.id!==D.sel);
+  if(!q)return toast('nothing else needs you right now');
+  if(D.typing)D.typing=null;
+  setSel(q.id,{came:q.kind});
+}
+function putBack(){                                                // esc after something came: back to what they were on; it comes again in 5 minutes
+  if(!D.came)return false;
+  const id=D.sel,from=D.came.from;D.snooze[id]=Date.now()+5*60e3;D.came=null;
+  if(from&&D.agents.some(a=>a.id===from)){setSel(from);toast('put back: it comes again in 5 minutes')}else render();
+  return true;
+}
+function seen(id){delete D.fin[id];D.queue=D.queue.filter(q=>q.id!==id);if(D.came&&D.sel===id)D.came=null;render()}
+
+/* ---------- acting on the session on the bench ---------- */
+function grow(){const i=$('#in');i.style.height='auto';i.style.height=Math.min(i.scrollHeight+2,window.innerHeight*.4)+'px'}
+$('#in').addEventListener('input',()=>{grow();D.lastAct=Date.now()});
+$('#in').addEventListener('focus',()=>render());$('#in').addEventListener('blur',()=>setTimeout(render,0));
+async function send(){
+  const a=selA(),inp=$('#in'),t=inp.value.trim();if(!a||!t||D.sending)return;
+  if(stOf(a)==='blocked')return toast('it is waiting on a permission prompt: y / n first',true);
+  D.sending=true;const r=await act('send_prompt',{pane:a.id,text:t});D.sending=false;
+  if(!r.ok)return toast(r.status===409?'it is waiting on a permission prompt: answer it first':(r.d.error||'could not send'),true);
+  inp.value='';D.drafts[a.id]='';grow();if(!noChat(a))CH.pend.push({text:t,t:Date.now()});seen(a.id);chatRender();
+  clearTimeout(CH.timer);CH.timer=setTimeout(chatPoll,700);tWall=0;tFull=0;
+}
+async function approve(id,yes){
+  const pr=D.prompts[id];
+  if(!pr||!pr.sig){toast('the prompt is not readable yet: press t to answer it in the terminal',true);return}
+  const r=await act('permission',{pane:id,choice:yes?'once':'reject',sig:pr.sig});
+  if(!r.ok)return toast(r.d.error||'could not answer',true);
+  toast(yes?'approved once':'denied');
+  D.queue=D.queue.filter(q=>q.id!==id);delete D.prompts[id];if(D.came&&D.sel===id)D.came=null;render();tWall=0;
+}
+async function interrupt(a){const r=await act('send_keys',{pane:a.id,keys:['esc']});toast(r.ok?'interrupted (Esc)':(r.d.error||'could not interrupt'),!r.ok)}
+async function closeSession(a){
+  if(!confirmTwice('close:'+a.id,`press w again to close ${nm(a)} for good`))return;
+  const r=await act('close_pane',{pane:a.id});toast(r.ok?'closed':(r.d.error||'could not close'),!r.ok);tWall=0;
+}
+const ARM={};function confirmTwice(k,msg){const now=Date.now();if(ARM[k]&&now-ARM[k]<4000){delete ARM[k];return true}ARM[k]=now;toast(msg);return false}
+function openLink(a,n){
+  const l=linksOf(plain(D.full[a.id]||tailText(a,40)));if(!l[n-1])return toast(l.length?`only ${l.length} link${l.length===1?'':'s'} on its screen`:'no links on its screen',true);
+  window.open(l[n-1],'_blank','noopener');
+}
+function benchAct(k){
+  const a=selA();if(!a)return;
+  if(!live(a)&&k!=='v')return toast('it runs outside herdr: answer it in its own terminal on '+machineOf(a),true);
+  ({t:()=>typeOn(a.id),x:()=>interrupt(a),g:()=>gitOpen(a),m:()=>handOff(a.id),v:()=>toGodView(a),y:()=>approve(a.id,true),n:()=>approve(a.id,false)}[k]||(()=>{}))();
+}
+$('#bh').onclick=$('#need').onclick=e=>{const b=e.target.closest('[data-a]');if(b)benchAct(b.dataset.a)};
+$('#rlist').onclick=e=>{const r=e.target.closest('.ri');if(r)setSel(r.dataset.id)};
+$('#rlist').ondblclick=e=>{const r=e.target.closest('.ri');if(r){setSel(r.dataset.id);$('#in').focus()}};
+$('#peeks').onclick=e=>{const r=e.target.closest('.pk');if(r)setSel(r.dataset.id)};
+$('#term').addEventListener('click',e=>{if(e.target.closest('a')||String(getSelection()))return;const a=selA();if(a)typeOn(a.id)});
+
+/* hand to manager: the hub records it with the person's note; the manager keeps that session moving; m again takes it back */
+let HO=null;
+function handOff(id){
+  const a=D.agents.find(x=>x.id===id);if(!a)return;
+  if(D.handed[id])return takeBack(id);
+  HO=id;$('#ho-t').textContent='hand '+nm(a)+' · '+machineOf(a)+' to the manager';$('#ho-in').value=D.sel===id?$('#in').value.trim():'';$('#ho').classList.add('on');setTimeout(()=>$('#ho-in').focus(),20);
+}
+async function handGo(){
+  const id=HO,note=$('#ho-in').value.trim();hoClose();if(!id)return;
+  const r=await postTo('/api/handoff',{pane:id,on:true,note});
+  if(!r.ok)return toast(r.d.error||'could not hand it over',true);
+  D.handed=r.d.handoffs||{};if(D.sel===id){$('#in').value='';D.drafts[id]=''}seen(id);toast('handed to the manager: m takes it back');
+}
+async function takeBack(id){
+  const r=await postTo('/api/handoff',{pane:id,on:false});
+  if(!r.ok)return toast(r.d.error||'could not take it back',true);
+  D.handed=r.d.handoffs||{};toast('taken back from the manager');render();
+}
+function hoClose(){HO=null;$('#ho').classList.remove('on');$('#ho-in').blur()}
+$('#ho-in').addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();hoClose()}else if(e.key==='Enter'){e.preventDefault();e.stopPropagation();handGo()}});
+
+/* ---------- typing straight into the terminal ---------- */
+function typeOn(id){
+  const a=D.agents.find(x=>x.id===id);if(!a)return;
+  if(!live(a))return toast('that session runs outside herdr: it can be read but not typed into',true);
+  if(D.sel!==id)setSel(id);
+  D.typing=id;$('#in').blur();seen(id);tFull=0;paintTerm();
+}
+function typeOff(){D.typing=null;render()}
+/* keystrokes become herdr key names (send_keys) or literal text (send_text), sent in order, one request at a time; runs of letters are joined */
+const KQ=[];let kBusy=false;
+function kq(kind,v){
+  const last=KQ[KQ.length-1];
+  if(last&&last.kind===kind&&kind==='text'&&last.v.length<1500)last.v+=v;
+  else if(last&&last.kind===kind&&kind==='keys'&&last.v.length<12)last.v.push(v);
+  else KQ.push({kind,v:kind==='keys'?[v]:v});
+  D.lastType=Date.now();if(!kBusy)kFlush();
+}
+async function kFlush(){
+  kBusy=true;
+  while(KQ.length&&D.typing){
+    const it=KQ.shift(),pane=D.typing;
+    const r=it.kind==='text'?await act('send_text',{pane,text:it.v}):await act('send_keys',{pane,keys:it.v});
+    if(!r.ok){KQ.length=0;toast(r.status===409?'it is waiting on a permission prompt: answer it first (y / n)':(r.d.error||'the key did not go through'),true);break}
+    tFull=0;
+  }
+  kBusy=false;
+}
+const RAW={Delete:'\x1b[3~',Home:'\x1b[H',End:'\x1b[F',PageUp:'\x1b[5~',PageDown:'\x1b[6~'};      // keys herdr has no name for: their terminal escape codes
+const ARW={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right'};
+let escAt=0,escT=null;
+function typeKey(e){
+  if(e.key==='Escape'){                                             // Esc Esc stops typing; a single Esc reaches the session (after a moment)
+    e.preventDefault();
+    if(Date.now()-escAt<450){clearTimeout(escT);escAt=0;typeOff();return}
+    escAt=Date.now();escT=setTimeout(()=>kq('keys','esc'),460);return;
+  }
+  if(e.key==='Enter'){e.preventDefault();return kq('keys',e.shiftKey?'shift+enter':e.altKey?'alt+enter':'enter')}
+  if(e.key==='Tab'){e.preventDefault();return kq('keys',e.shiftKey?'shift+tab':'tab')}
+  if(e.key==='Backspace'){e.preventDefault();return kq('keys',e.altKey?'alt+backspace':e.ctrlKey?'ctrl+backspace':'backspace')}
+  if(ARW[e.key]){e.preventDefault();const m=e.ctrlKey?'ctrl+':e.altKey?'alt+':e.shiftKey?'shift+':'';return kq('keys',m+ARW[e.key])}
+  if(RAW[e.key]){e.preventDefault();return kq('text',RAW[e.key])}
+  if(e.ctrlKey&&!e.metaKey){
+    const c=e.key.length===1?e.key.toLowerCase():'';
+    if(c===']'){e.preventDefault();D.typing=null;return jumpNeed()}
+    if(c===' '){e.preventDefault();return kq('keys','ctrl+space')}
+    if(/^[a-z_\\]$/.test(c)){e.preventDefault();return kq('keys','ctrl+'+c)}
+    return;
+  }
+  if(e.altKey&&!e.metaKey&&/^Key[A-Z]$/.test(e.code)){e.preventDefault();return kq('keys','alt+'+e.code.slice(3).toLowerCase())}
+  if(!e.metaKey&&e.key.length===1){e.preventDefault();return kq('text',e.key)}
+}
+document.addEventListener('paste',e=>{
+  if(!D.typing||anyOverlay())return;
+  const t=(e.clipboardData||window.clipboardData).getData('text');if(!t)return;
+  e.preventDefault();for(let i=0;i<t.length;i+=1500)kq('text',t.slice(i,i+1500));
+});
+
+/* ---------- moving through the queue ---------- */
+function move(d){
+  const ids=D.order;if(!ids.length)return;let i=ids.indexOf(D.sel);
+  i=i<0?0:Math.min(ids.length-1,Math.max(0,i+d));setSel(ids[i]);
+}
+
+/* ---------- git dialog ---------- */
+const GD={m:null,p:null};
+async function gitOpen(a){
+  const g=repoOf(a);if(!g)return toast('this session is not in a git repository the hub knows',true);
+  GD.m=g.m;GD.p=g.r.path;$('#gd-t').textContent=`${g.r.name} · ${g.r.branch||''} · ${g.m}`;$('#gd-s').textContent='loading…';$('#gd').classList.add('on');$('#gd-msg').value='';
+  const d=await j('/api/git/diff?machine='+encodeURIComponent(g.m)+'&path='+encodeURIComponent(g.r.path));
+  const t=d&&d.ok?d.text:(d&&d.error)||'could not read the changes';
+  $('#gd-s').innerHTML=esc(t||'nothing uncommitted').split('\n').map(l=>/^\+(?!\+\+)/.test(l)?`<span class="add">${l}</span>`:/^-(?!--)/.test(l)?`<span class="del">${l}</span>`:/^@@/.test(l)?`<span class="hk">${l}</span>`:l).join('\n');
+  setTimeout(()=>$('#gd-msg').focus(),30);
+}
+function gitClose(){$('#gd').classList.remove('on');$('#gd-msg').blur()}
+$('#gd-x').onclick=gitClose;
+$('#gd-msg').addEventListener('keydown',async e=>{
+  if(e.key==='Escape'){e.preventDefault();e.stopPropagation();return gitClose()}
+  if(e.key!=='Enter')return;e.preventDefault();
+  const msg=$('#gd-msg').value.trim();if(!msg)return toast('type a commit message first',true);
+  const r=await postTo('/api/git/commit',{machine:GD.m,path:GD.p,message:msg});
+  toast(r.ok?'committed (not pushed)':(r.d.error||'commit failed'),!r.ok);if(r.ok){gitClose();setTimeout(pollGit,1500)}
+});
+
+/* ---------- bridge to the God View: the two pages share a channel (same address) ---------- */
+const BR=('BroadcastChannel' in window)?new BroadcastChannel('godview-bridge'):null;
+function toGodView(a){
+  if(BR)BR.postMessage({type:'select',pane:a.id,from:'desk'});
+  const w=window.open('','godview');
+  if(w&&(!w.location||w.location.href==='about:blank'))w.location.href='/godview#sel='+encodeURIComponent(a.id);
+  try{w&&w.focus()}catch{}
+}
+if(BR)BR.onmessage=e=>{
+  const m=e.data||{};
+  if(m.type==='desk-open'&&m.pane){const a=D.agents.find(x=>x.id===m.pane);window.focus();if(a){setSel(a.id);if(m.type2==='type')typeOn(a.id);toast('from the God View: '+nm(a))}}
+};
+{const h=new URLSearchParams(location.hash.slice(1)).get('sel');if(h)D.sel=h}
+
+/* ---------- command palette (⌘K): sessions, actions, links, and anything else goes to the One Box ---------- */
+const P={items:[],i:0,pend:null};
+function palOpen(pre){$('#pal').classList.add('on');$('#pin').value=pre||'';$('#pout').textContent='';P.i=0;palRender();setTimeout(()=>$('#pin').focus(),20)}
+function palClose(){$('#pal').classList.remove('on');$('#pin').blur();P.pend=null}
+function palItems(q){
+  const a=selA(),it=[],ql=q.toLowerCase().trim();
+  const add=(k,label,d,run)=>it.push({k,label,d,run});
+  if(a){
+    const nm=nm(a).slice(0,40);
+    add('write','write to '+nm,'enter',()=>$('#in').focus());
+    add('type','type straight into '+nm,'t',()=>typeOn(a.id));
+    if(stOf(a)==='blocked'){add('approve','approve '+nm,'y',()=>approve(a.id,true));add('deny','deny '+nm,'n',()=>approve(a.id,false))}
+    add('stop','interrupt '+nm+' (Esc)','x',()=>interrupt(a));
+    add('git','git changes of '+nm+', commit','g',()=>gitOpen(a));
+    add('godview','show '+nm+' in the God View','v',()=>toGodView(a));
+    add('manager',(D.handed[a.id]?'take back from the manager: ':'hand to the manager: ')+nm,'m',()=>handOff(a.id));
+    add('swap','swap its terminal and its conversation','\\',swap);
+    add('close','close '+nm+' for good','w w',()=>closeSession(a));
+    linksOf(plain(D.full[a.id]||tailText(a,40))).forEach((u,i)=>add('link','open '+u,String(i+1),()=>window.open(u,'_blank','noopener')));
+  }
+  add('next','next session that needs you','space',jumpNeed);
+  add('bring',(D.follow?'stop bringing':'bring')+' what needs you to the middle','a',toggleFollow);
+  add('quiet',(D.showIdle?'hide':'show')+' quiet sessions','q',toggleIdle);
+  add('shells',(D.showShells?'hide':'show')+' plain shells (no agent in them)','e',toggleShells);
+  add('wide',(D.wide?'narrow':'widen')+' the middle (the side keeps only the others)','z',toggleWide);
+  add('sound','sound '+(D.sound?'off':'on'),'s',toggleSound);
+  const ms=[...new Set(D.agents.filter(live).map(machineOf))];
+  add('computer','all computers','c',()=>setMachine(''));
+  ms.forEach(m=>add('computer','only '+m,'c',()=>setMachine(m)));
+  add('godview','open the God View','',()=>window.open('/godview','godview'));
+  add('help','all keys','?',helpOpen);
+  D.agents.filter(live).forEach(x=>add('session','→ '+nm(x)+' · '+machineOf(x)+' · '+stOf(x),'',()=>setSel(x.id)));
+  let out=it;
+  if(ql){const words=ql.split(/\s+/);out=it.filter(x=>words.every(w=>(x.k+' '+x.label).toLowerCase().includes(w)))}
+  if(ql)out.push({k:'one box',label:q.trim(),d:'start work, message, stop, approvals… (same as the God View box)',run:()=>boxRun(q.trim()),box:true});
+  return out.slice(0,60);
+}
+function palRender(){
+  P.items=palItems($('#pin').value);P.i=Math.min(P.i,Math.max(0,P.items.length-1));
+  $('#plist').innerHTML=P.items.map((x,i)=>`<div class="it${i===P.i?' on':''}" data-i="${i}"><span class="k">${esc(x.k)}</span><span>${esc(x.label)}</span><span class="d">${esc(x.d||'')}</span></div>`).join('');
+  const on=$('#plist .it.on');if(on)on.scrollIntoView({block:'nearest'});
+}
+$('#plist').onclick=e=>{const r=e.target.closest('.it');if(r){P.i=+r.dataset.i;palRun()}};
+async function palRun(){
+  const x=P.items[P.i];if(!x)return;
+  if(x.box){await boxRun(x.label);return}
+  palClose();x.run();
+}
+async function boxRun(text){
+  const again=P.pend===text;
+  const r=await postTo('/api/box',{text,confirm:again});const d=r.d||{};
+  if(r.ok&&d.confirm){P.pend=text;$('#pout').textContent=(d.say||'press Enter again to confirm');return}
+  P.pend=null;$('#pout').textContent=String(d.say||d.result||d.error||'done');
+  tWall=0;
+}
+$('#pin').addEventListener('input',()=>{P.i=0;P.pend=null;$('#pout').textContent='';palRender()});
+$('#pin').addEventListener('keydown',e=>{
+  if(e.key==='Escape'){e.preventDefault();e.stopPropagation();palClose()}
+  else if(e.key==='ArrowDown'){e.preventDefault();P.i=Math.min(P.items.length-1,P.i+1);palRender()}
+  else if(e.key==='ArrowUp'){e.preventDefault();P.i=Math.max(0,P.i-1);palRender()}
+  else if(e.key==='Enter'){e.preventDefault();e.stopPropagation();palRun()}
+});
+
+/* ---------- toggles ---------- */
+function toggleShells(){D.showShells=!D.showShells;LS.set('desk.shells',D.showShells?'1':'0');toast(D.showShells?'plain shells shown':'plain shells hidden (only agents)');render()}
+function toggleIdle(){D.showIdle=!D.showIdle;LS.set('desk.idle',D.showIdle?'1':'0');render()}
+function toggleSound(){D.sound=!D.sound;LS.set('desk.sound',D.sound?'1':'0');render();if(D.sound)chime('finished')}
+function toggleFollow(){D.follow=!D.follow;LS.set('desk.follow',D.follow?'1':'0');toast(D.follow?'what needs you comes to the middle when you are not busy':'the middle stays on what you chose (space jumps)');render()}
+function toggleWide(){D.wide=!D.wide;LS.set('desk.wide',D.wide?'1':'0');render()}
+function setMachine(m){D.machine=m;LS.set('desk.machine',m);render()}
+function cycleMachine(){const ms=['',...new Set(D.agents.filter(live).map(machineOf))];setMachine(ms[(ms.indexOf(D.machine)+1)%ms.length]);toast(D.machine?'only '+D.machine:'all computers')}
+
+/* ---------- help ---------- */
+function helpOpen(){
+  const g=(t,rows)=>`<h3>${t}</h3><div class="row">${rows.map(([k,d])=>`<b>${k}</b><span>${d}</span>`).join('')}</div>`;
+  $('#helpbox').innerHTML=g('THE DESK',[['left','every session, by what needs you: needs you · working · quiet'],['middle','the one you are on, as a conversation, and a box to write to it'],['right','its live terminal, and live peeks at everything else that is running'],['by itself','when you are not busy (8 s without a key, nothing half-written), what needs you comes to the middle; esc puts it back']])
+    +g('MOVING',[['j k / ↑ ↓','the next or previous session'],['ctrl 1-9','session 1-9 in the list'],['space / ctrl ]','the next one that needs you'],['esc','put back what came to you'],['click','any session or peek']])
+    +g('ON THE ONE IN THE MIDDLE',[['enter','write to it (enter sends, shift enter new line, alt ↑↓ other sessions, esc leaves the box)'],['y / n','approve once / deny its permission prompt'],['t / click its terminal','type straight into the terminal (esc esc stops)'],['\\','swap its terminal and its conversation'],['x','interrupt (Esc)'],['g','its git changes; commit from there'],['m','hand it to the manager (again: take it back)'],['v','show it in the God View'],['1-9','open link 1-9 on its screen'],['w w','close it for good']])
+    +g('THE DESK ITSELF',[['a','bring what needs you to the middle, or not'],['q  e','quiet sessions · plain shells'],['z','widen the middle'],['s  c','sound · which computer'],['⌘K or :','commands, sessions, links, and the One Box'],['?','this list']]);
+  $('#help').classList.add('on');
+}
+$('#help').onclick=()=>$('#help').classList.remove('on');
+
+/* ---------- keys ---------- */
+const touch=()=>{D.lastAct=Date.now()};
+addEventListener('mousedown',touch,true);addEventListener('wheel',touch,{capture:true,passive:true});
+document.addEventListener('keydown',e=>{
+  if(e.isComposing)return;
+  touch();
+  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();$('#pal').classList.contains('on')?palClose():palOpen();return}
+  if($('#pal').classList.contains('on')||$('#gd').classList.contains('on')||$('#ho').classList.contains('on'))return;     // their own inputs handle keys
+  if($('#help').classList.contains('on')){if(e.key==='Escape'||e.key==='?'){e.preventDefault();$('#help').classList.remove('on')}return}
+  if(D.typing){typeKey(e);return}
+  if(document.activeElement===$('#in')){
+    if(e.key==='Escape'){e.preventDefault();$('#in').blur();return}
+    if(e.key==='Enter'&&!e.shiftKey&&!e.altKey){e.preventDefault();send();return}
+    if(e.altKey&&(e.key==='ArrowUp'||e.key==='ArrowDown')){e.preventDefault();move(e.key==='ArrowUp'?-1:1);$('#in').focus();return}
+    if(e.ctrlKey&&e.key===']'){e.preventDefault();jumpNeed();$('#in').focus();return}
+    return;
+  }
+  if(/INPUT|TEXTAREA/.test((document.activeElement||{}).tagName))return;
+  if(e.metaKey)return;
+  if(e.ctrlKey&&/^[1-9]$/.test(e.key)){e.preventDefault();const id=D.order[+e.key-1];if(id)setSel(id);return}
+  if(e.ctrlKey&&e.key===']'){e.preventDefault();jumpNeed();return}
+  if(e.ctrlKey||e.altKey)return;
+  const a=selA(),k=e.key;
+  const map={ArrowUp:()=>move(-1),ArrowDown:()=>move(1),k:()=>move(-1),j:()=>move(1),
+    Enter:()=>a&&$('#in').focus(),r:()=>a&&$('#in').focus(),i:()=>a&&$('#in').focus(),
+    ' ':jumpNeed,Escape:()=>putBack(),':':()=>palOpen(),'?':helpOpen,'\\':swap,
+    a:toggleFollow,q:toggleIdle,e:toggleShells,s:toggleSound,z:toggleWide,c:cycleMachine,
+    t:()=>benchAct('t'),x:()=>benchAct('x'),g:()=>benchAct('g'),m:()=>benchAct('m'),v:()=>benchAct('v'),
+    y:()=>a&&live(a)&&stOf(a)==='blocked'&&approve(a.id,true),n:()=>a&&live(a)&&stOf(a)==='blocked'&&approve(a.id,false),w:()=>a&&closeSession(a)};
+  if(/^[1-9]$/.test(k)&&a){e.preventDefault();openLink(a,+k);return}
+  if(map[k]){e.preventDefault();map[k]()}
+});
+addEventListener('focus',()=>{tWall=0});
+addEventListener('resize',grow);
+
+/* ---------- a newer desk on the hub: reload (once a minute; not while writing, typing, or in a dialog) ---------- */
+const pageSig=t=>{const s=t.replace(/name="herdr-token" content="[^"]*"/,'');let h=0;for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))|0;return h};
+let SIG=null;
+async function checkNewer(){
+  try{const t=await (await fetch('/godview/desk',{cache:'no-store'})).text();const g=pageSig(t);
+    if(SIG==null){SIG=g;return}
+    if(g!==SIG&&!D.typing&&!anyOverlay()&&!$('#in').value.trim()&&document.activeElement!==$('#in')){LS.set('desk.sel',D.sel||'');location.reload()}}catch{}
+}
+checkNewer();setInterval(checkNewer,60000);
+render();pollGit();setInterval(pollGit,30000);loop();
+</script>
+</body>
+</html>

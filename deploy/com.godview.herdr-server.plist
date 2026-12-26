@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- herdr's server in the background: no window needed. Starts at login, restarts if it stops.
+     `herdr` in any terminal attaches to it; closing that window leaves every session running.
+     Replace YOU below with your user name. Run through a login shell so the agents it starts get the same PATH and tools as a normal terminal. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.godview.herdr-server</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/zsh</string>
+		<string>-lc</string>
+		<string>exec herdr server</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>/Users/YOU</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>15</integer>
+	<key>StandardOutPath</key>
+	<string>/Users/YOU/Library/Logs/herdr-server.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Users/YOU/Library/Logs/herdr-server.log</string>
+</dict>
+</plist>

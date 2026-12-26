@@ -1,0 +1,1059 @@
+"""Machine beacon: collects this computer's herdr agents so a God View hub can show them. Standard library only.
+
+Run `godctl beacon` on every other machine. It pushes read-only status (agent, state, folder, title, the
+last few output lines) with a push-only key. Nothing here can control an agent.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+import diskstats
+import gitview
+import hwstats
+import opencode_scan
+import transcripts
+import previews
+import projects
+import servicestatus
+import prompts
+import toolinfo
+
+STATUSES = {"working", "blocked", "idle", "done", "unknown"}
+NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
+ID_RE = re.compile(r"^[A-Za-z0-9:_.-]{1,32}$")
+NOISE = re.compile(r"Jump to latest|Instructions updated|ctrl\+p|^[│┃╹▀█▄\s]+$")
+
+
+def _herdr(*args, timeout=10):
+    try:
+        p = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return p.stdout if p.returncode == 0 else None
+
+
+CLI_WORDS = {"server", "api", "config", "channel", "workspace", "worktree", "tab", "notification", "agent", "pane", "integration", "machine", "completion", "update", "help"}
+
+
+def _is_window(argv):
+    """True if this `herdr ...` command line is a terminal window showing herdr (as opposed to the background server or a one-off CLI command)."""
+    rest = list(argv[1:])
+    while rest and rest[0].startswith("-"):
+        if rest[0] == "--remote":
+            return True
+        if rest[0] == "--machine":
+            return False                                   # `herdr --machine X <command>` runs a command; it is not a window
+        rest = rest[2:] if rest[0] in ("--session", "-s") else rest[1:]
+    if not rest:
+        return True
+    return rest[0] == "session" and len(rest) > 1 and rest[1] == "attach"
+
+
+def herdr_windows(ps_lines=None):
+    """How many terminal windows are attached to herdr on this computer. 0 means its agents are running with nothing on screen."""
+    if ps_lines is None:
+        try:
+            ps_lines = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True, timeout=5).stdout.splitlines()
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+    n = 0
+    for ln in ps_lines:
+        argv = ln.split()
+        if argv and os.path.basename(argv[0]) == "herdr" and _is_window(argv):
+            n += 1
+    return n
+
+
+def snapshot_from_herdr():
+    out = _herdr("api", "snapshot")
+    try:
+        return json.loads(out)["result"]["snapshot"]
+    except (TypeError, ValueError, KeyError):
+        return None
+
+
+def read_pane(pane_id):
+    return _herdr("pane", "read", pane_id, "--source", "recent-unwrapped", "--lines", "40", timeout=8)
+
+
+SCREEN_LINES = 14                                  # what the wall view shows per terminal
+
+
+def tail_lines(text, n=3):
+    return [ln.strip()[:200] for ln in (text or "").splitlines() if ln.strip() and not NOISE.search(ln)][-n:]
+
+
+def _addr(st, now):
+    """This computer's Tailscale address, looked up at most every 10 minutes: the hub uses it to tell a silent reporter from an unreachable computer."""
+    c = st.get("addr")
+    if c and now - c[0] < 600:
+        return c[1]
+    try:
+        a = previews.tailscale_ip() or ""
+    except Exception:
+        a = ""
+    st["addr"] = (now, a)
+    return a
+
+
+_PREVIEWS = {"obj": None, "resumed": False}
+
+
+def _previews():
+    if _PREVIEWS["obj"] is None:
+        _PREVIEWS["obj"] = previews.Previews()
+    return _PREVIEWS["obj"]
+
+
+def _previews_report(st, now):
+    """Status of this computer's previews (empty if none are set up), refreshed at most every 8 s."""
+    c = st.get("previews")
+    if c and now - c[0] < 8:
+        return c[1]
+    try:
+        pv = _previews()
+        pv.resume()                                                   # reopen the tailnet door of any preview that is running but has none (a restarted reporter, or one started from the command line)
+        rows = pv.status()
+    except Exception:                                                 # a preview problem must never stop status reports
+        rows = []
+    st["previews"] = (now, rows)
+    return rows
+
+
+def _scan():
+    import opencode_scan
+    return opencode_scan
+
+
+def _tools(st, now):
+    """Which coding tools this computer has and their models, refreshed every 10 minutes in the background."""
+    import threading
+    c = st.get("tools")
+    if (not c or now - c[0] >= 600) and not st.get("tools_busy"):
+        st["tools_busy"] = True
+
+        def work():
+            try:
+                data = toolinfo.detect()
+            except Exception:
+                data = None
+            st["tools"] = (time.time(), data)
+            st["tools_busy"] = False
+        threading.Thread(target=work, daemon=True).start()
+    return (st.get("tools") or (0, None))[1]
+
+
+def _usage_other(st, now):
+    """Claude Code and Codex token usage on this computer (read from their own session records), recomputed at most once a minute in the background."""
+    import threading
+    c = st.get("usage_other")
+    if (not c or now - c[0] >= 60) and not st.get("usage_other_busy"):
+        st["usage_other_busy"] = True
+
+        def work():
+            try:
+                import toolusage
+                data = toolusage.summarize() or None
+            except Exception:
+                data = None
+            st["usage_other"] = (time.time(), data)
+            st["usage_other_busy"] = False
+        threading.Thread(target=work, daemon=True).start()
+    return (st.get("usage_other") or (0, None))[1]
+
+
+def _hw(st, now):
+    """Hardware stats (CPU, GPU, memory, loaded models), refreshed every 5 s in the background (top samples for a second)."""
+    import threading
+    c = st.get("hw")
+    if (not c or now - c[0] >= 5) and not st.get("hw_busy"):
+        st["hw_busy"] = True
+
+        def work():
+            try:
+                data = hwstats.collect()
+            except Exception:
+                data = None
+            st["hw"] = (time.time(), data)
+            st["hw_busy"] = False
+        threading.Thread(target=work, daemon=True).start()
+    return (st.get("hw") or (0, None))[1]
+
+
+def _disks(st, now):
+    """Drive/pool stats (the storage rack): which pool is working and per-disk read/write, refreshed every 3 s in the
+    background. None on a box with no rack, so the hub never renders an empty one."""
+    import threading
+    c = st.get("disks")
+    if (not c or now - c[0] >= 3) and not st.get("disks_busy"):
+        st["disks_busy"] = True
+
+        def work():
+            try:
+                data = diskstats.collect()
+            except Exception:
+                data = None
+            st["disks"] = (time.time(), data)
+            st["disks_busy"] = False
+        threading.Thread(target=work, daemon=True).start()
+    return (st.get("disks") or (0, None))[1]
+
+
+def _usage(st, now):
+    """OpenCode token usage on this computer, recomputed at most once a minute (it reads the whole message history)."""
+    import threading
+    c = st.get("usage")
+    if (not c or now - c[0] >= 60) and not st.get("usage_busy"):
+        st["usage_busy"] = True
+
+        def work():                                         # in the background: reading the whole history takes a few seconds
+            try:
+                data = _scan().usage_summary()
+            except Exception:
+                data = None
+            st["usage"] = (time.time(), data)
+            st["usage_busy"] = False
+        threading.Thread(target=work, daemon=True).start()
+    return (st.get("usage") or (0, None))[1]
+
+
+def known_dirs():
+    """Folders OpenCode, Claude Code and Codex have been used in: where projects actually are, found without any configured folder."""
+    import agent_scan
+    out = []
+    for fn in (lambda: _scan().known_dirs(), agent_scan.known_dirs):
+        try:
+            out += fn()
+        except Exception:
+            pass
+    return list(dict.fromkeys(out))
+
+
+def _all_past(exclude):
+    """OpenCode, Claude Code and Codex sessions that are not running, newest first."""
+    out = list(_scan().past_sessions(exclude))
+    try:
+        import toolusage
+        out += toolusage.past_sessions(exclude)
+    except Exception:
+        pass
+    return sorted(out, key=lambda x: -x.get("updated", 0))[:40]
+
+
+def _all_terminals(mapped):
+    """OpenCode, Claude Code and Codex terminals outside herdr. One tool failing never hides the others."""
+    import agent_scan
+    found = []
+    for fn in (lambda: _scan().discover(mapped), agent_scan.discover):
+        try:
+            found += fn()
+        except Exception:
+            pass
+    return found
+
+
+def collect(machine, st, snapshot=None, reader=None, now=None, control=False, sessions=None, discovered=None, prompt_reader=None, past=None, create=False, pane_sessions=None):
+    """Build the push payload. `st` is a dict the caller keeps between calls (state times, read cache).
+    `sessions(ids)` -> OpenCode session info, `discovered(mapped_ids)` -> OpenCode TUIs outside herdr (both injectable for tests;
+    by default they read this computer's OpenCode). Returns None if herdr cannot be reached."""
+    now = now if now is not None else time.time()
+    snap = snapshot if snapshot is not None else snapshot_from_herdr()
+    if snap is None:
+        if shutil.which("herdr"):
+            return None                      # herdr is installed but not answering: do not report a false "no agents"
+        snap = {"panes": [], "workspaces": [], "version": ""}     # no herdr here: still report OpenCode terminals and git
+    reader = reader or read_pane
+    snap_panes = snap.get("panes", [])
+    try:
+        mapped = (pane_sessions or (lambda ps: _scan().pane_sessions(ps)))(
+            [p for p in snap_panes if p.get("agent") == "opencode"])
+    except Exception:                       # OpenCode data is a bonus: never let it stop status reporting
+        mapped = {}
+    pane_sid = lambda p: (p.get("agent_session") or {}).get("value") or mapped.get(p.get("pane_id"))   # noqa: E731
+    sess_ids = [pane_sid(p) for p in snap_panes]
+    try:
+        info = (sessions or (lambda ids: _scan().session_info(ids)))(sess_ids)
+        found = (discovered or _all_terminals)([s for s in sess_ids if s])
+    except Exception:                       # OpenCode data is a bonus: never let it stop status reporting
+        info, found = {}, []
+    try:                                                    # sessions that are no longer running anywhere (resume candidates)
+        past_list = (past or _all_past)([s for s in sess_ids if s] + [d.get("session") for d in found if d.get("session")])[:40]
+    except Exception:
+        past_list = []
+    since, cache = st.setdefault("since", {}), st.setdefault("lines", {})
+    panes, seen = [], set()
+    for p in snap.get("panes", []):
+        pid = p.get("pane_id")
+        if not pid or p.get("restore_error"):
+            continue
+        status = p.get("agent_status") if p.get("agent_status") in STATUSES else "unknown"
+        if pid not in since or since[pid][0] != status:
+            since[pid] = (status, now)
+        key = (p.get("revision"), status) if p.get("agent") else (int(now // 5),)          # a plain terminal's revision never moves: re-read it every few seconds
+        if pid not in cache or cache[pid][0] != key:
+            txt = reader(pid)
+            cache[pid] = (key, tail_lines(txt), tail_lines(txt, SCREEN_LINES))
+        seen.add(pid)
+        pane = {"pane_id": pid, "workspace_id": p.get("workspace_id") or "", "agent": p.get("agent") or "shell",
+                "agent_status": status, "cwd": p.get("cwd") or "", "foreground_cwd": p.get("foreground_cwd") or p.get("cwd") or "",
+                "title": (p.get("terminal_title_stripped") or p.get("terminal_title") or "")[:120],
+                "since_s": int(now - since[pid][1]), "last_lines": cache[pid][1], "screen": cache[pid][2]}
+        if p.get("agent") and p.get("cwd"):
+            try:
+                import gitview
+                ch = gitview.changes_cached(p.get("cwd"), now)      # background, cached: never slows a report
+            except Exception:
+                ch = None
+            if ch:
+                pane["changes"] = ch
+        sid = pane_sid(p)
+        if sid:
+            pane["session_id"] = str(sid)[:80]        # survives the trip so the hub can tell a pane from its view-only twin
+        if sid in info:
+            pane["session"] = info[sid]
+        pc = st.setdefault("prompts", {})
+        if status != "blocked":
+            pc.pop(pid, None)                                    # a new wait must never show the last one's question
+        else:                                                    # read the permission prompt here, where the screen is
+            pkey = (key, int(now // PROMPT_REREAD_S))            # herdr's revision does not always move, so re-read a waiting screen every few seconds
+            if pid not in pc or pc[pid][0] != pkey:
+                try:
+                    pc[pid] = (pkey, (prompt_reader or _prompt_of)(pid))
+                except Exception:
+                    pc[pid] = (pkey, None)
+            if pc[pid][1]:
+                pane["prompt"] = pc[pid][1]
+        panes.append(pane)
+    for gone in set(since) - seen:
+        since.pop(gone, None)
+        cache.pop(gone, None)
+        st.get("prompts", {}).pop(gone, None)
+    ws = [{"workspace_id": w["workspace_id"], "label": w.get("label") or w["workspace_id"], "number": w.get("number") or 99}
+          for w in snap.get("workspaces", []) if w.get("workspace_id")]
+    return {"machine": machine, "herdr_version": str(snap.get("version", ""))[:20], "panes": panes, "workspaces": ws,
+            "control": bool(control), "create": bool(create), "discovered": found, "windows": herdr_windows() if snap.get("panes") else None, "past": past_list,
+            "usage": _usage(st, now), "usage_other": _usage_other(st, now), "tools": _tools(st, now), "previews": _previews_report(st, now), "services": servicestatus.collect(), "addr": _addr(st, now), "hw": _hw(st, now), "disks": _disks(st, now)}
+
+
+PROMPT_REREAD_S = 4
+
+
+def _clean_session(s):
+    if not isinstance(s, dict):
+        return None
+    try:
+        return {"title": str(s.get("title") or "")[:120], "model": str(s.get("model") or "")[:60] or None,
+                "tokens": max(0, int(s.get("tokens") or 0)), "updated": int(s.get("updated") or 0),
+                "subagents": max(0, int(s.get("subagents") or 0))}
+    except (TypeError, ValueError):
+        return None
+
+
+def run_steps(runner, pane, steps):
+    """Answer a question: arrow keys, typed text, Enter, in order; stop at the first failure."""
+    import time as _t
+    res = None
+    for kind, val in steps:
+        ok, res = runner("pane", "send-keys", pane, *val) if kind == "keys" else runner("pane", "send-text", pane, val)
+        if not ok:
+            return ok, res
+        _t.sleep(0.15)
+    return True, res
+
+
+def _clean_prompt(x):
+    """A permission prompt reported by a reporter: validated so the hub never relays odd shapes to a person or a manager."""
+    try:
+        if not isinstance(x, dict) or not re.match(r"^[0-9a-f]{12}$", str(x["sig"])):
+            return None
+        sel = x.get("selected")
+        out = {"summary": [str(t)[:600] for t in x["summary"][:12]], "options": [str(t)[:300] for t in x["options"][:9]],
+               "selected": sel if isinstance(sel, int) and 0 <= sel < 9 else None, "sig": str(x["sig"]),
+               "axis": x.get("axis") if x.get("axis") in ("v", "h") else "h", "agent": str(x.get("agent", ""))[:20]}
+        if isinstance(x.get("labels"), list):
+            out["labels"] = [str(t)[:300] for t in x["labels"][:9]]
+        if x.get("kind") == "question":
+            free = x.get("free")
+            out.update(kind="question", descs=[str(t)[:600] for t in (x.get("descs") or [])[:9]],
+                       free=free if isinstance(free, int) and 0 <= free < len(out["options"]) else None)
+        return out
+    except (KeyError, TypeError, AttributeError):
+        return None
+
+
+def _clean_past(items):
+    out = []
+    for x in (items or [])[:40]:
+        try:
+            if not re.match(r"^(?:ses_[A-Za-z0-9]{6,40}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", str(x["id"])):
+                continue
+            out.append({"id": str(x["id"]), "title": str(x.get("title") or "")[:120], "cwd": str(x.get("cwd") or "")[:200],
+                        "updated": max(0, int(x.get("updated") or 0)), "tokens": max(0, int(x.get("tokens") or 0)), "model": (str(x.get("model") or "")[:60] or None),
+                        "tool": x.get("tool") if x.get("tool") in ("claude", "codex") else "opencode"})
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    return out
+
+
+def _clean_usage(u):
+    """Token usage pushed by a reporter, forced into plain bounded numbers."""
+    try:
+        n = lambda v: max(0, min(int(v or 0), 10**13))      # noqa: E731
+        t = u["totals"]
+        return {"skipped": n(u.get("skipped")), "totals": {k: n(t.get(k)) for k in ("sessions", "input", "output", "reasoning", "cache_read", "cache_write")}, "since": max(1, min(int(u.get("since") or 30), 400)),
+                "days": [{"d": str(x["d"])[:10], "in": n(x.get("in")), "out": n(x.get("out")), "reason": n(x.get("reason")), "cache": n(x.get("cache")), "msgs": n(x.get("msgs"))}
+                         for x in (u.get("days") or [])[:400] if re.match(r"^\d{4}-\d{2}-\d{2}$", str(x.get("d", "")))],
+                "models": [{"model": str(x["model"])[:60], "tokens": n(x.get("tokens"))} for x in (u.get("models") or [])[:8]],
+                "projects": [{"cwd": str(x["cwd"])[:200], "tokens": n(x.get("tokens"))} for x in (u.get("projects") or [])[:8]]}
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
+def _clean_usage_other(u):
+    """Claude Code / Codex usage pushed by a reporter: only those two tools, each cleaned like OpenCode usage."""
+    if not isinstance(u, dict):
+        return None
+    out = {k: _clean_usage(u[k]) for k in ("claude", "codex") if k in u}
+    return {k: v for k, v in out.items() if v} or None
+
+
+def fit_json(r, limit=56000):
+    """JSON of a transcript read that fits in one reply: the oldest messages go first, then long texts are shortened. Never cut mid-JSON."""
+    out = json.dumps(r)
+    msgs = list(r.get("messages") or []) if isinstance(r, dict) else []
+    while len(out) > limit and len(msgs) > 1:
+        msgs = msgs[max(1, len(msgs) // 4):]
+        out = json.dumps(dict(r, messages=msgs, more=True))
+    if len(out) > limit and msgs:
+        for m in msgs:
+            for it in m.get("items") or []:
+                if isinstance(it.get("text"), str):
+                    it["text"] = it["text"][:2000]
+        out = json.dumps(dict(r, messages=msgs, more=True))
+    return out if len(out) <= limit else json.dumps({"error": "this transcript is too large to send", "tool": r.get("tool") if isinstance(r, dict) else None})
+
+
+def _clean_changes(c):
+    """A folder's change count pushed by a reporter: small numbers and short ids only."""
+    if not isinstance(c, dict):
+        return None
+    try:
+        n = lambda k: max(0, min(10 ** 9, int(c.get(k) or 0)))
+        sig, head = str(c.get("sig") or "")[:12], str(c.get("head") or "")[:12]
+        if not re.match(r"^[0-9a-f]*$", sig + head):
+            return None
+        return {"files": n("files"), "add": n("add"), "del": n("del"), "commits_today": n("commits_today"), "head": head, "sig": sig,
+                "top": str(c.get("top") or "")[:200]}
+    except (TypeError, ValueError):
+        return None
+
+
+CLEAN_WHY = {"v": ""}          # why the last clean_machine() refused a payload (sent back to the reporter, so mismatches are visible)
+
+
+def clean_machine(d):
+    """Validate a payload pushed by another machine. Returns a cleaned dict or None."""
+    try:
+        if not NAME_RE.match(d["machine"]):
+            return None
+        panes = []
+        for p in d["panes"][:100]:
+            if not ID_RE.match(str(p["pane_id"])):
+                continue
+            panes.append({
+                "pane_id": str(p["pane_id"]), "workspace_id": str(p.get("workspace_id", ""))[:32],
+                "agent": str(p.get("agent", "shell"))[:20],
+                "agent_status": p.get("agent_status") if p.get("agent_status") in STATUSES else "unknown",
+                "cwd": str(p.get("cwd", ""))[:200], "foreground_cwd": str(p.get("foreground_cwd") or p.get("cwd") or "")[:200],
+                "title": str(p.get("title", ""))[:120],
+                "since_s": max(0, int(p.get("since_s", 0))),
+                "last_lines": [str(x)[:200] for x in (p.get("last_lines") or [])[:3]],
+                "screen": [str(x)[:200] for x in (p.get("screen") or [])[:SCREEN_LINES]]})
+            if _clean_session(p.get("session")):
+                panes[-1]["session"] = _clean_session(p["session"])
+            sid = str(p.get("session_id") or "")[:80]
+            if re.match(r"^[A-Za-z0-9_.:-]{1,80}$", sid):
+                panes[-1]["session_id"] = sid
+            if _clean_prompt(p.get("prompt")):
+                panes[-1]["prompt"] = _clean_prompt(p["prompt"])
+            if _clean_changes(p.get("changes")):
+                panes[-1]["changes"] = _clean_changes(p["changes"])
+        ws = [{"workspace_id": str(w["workspace_id"])[:32], "label": str(w.get("label", ""))[:60], "number": int(w.get("number", 99))}
+              for w in (d.get("workspaces") or [])[:30]]
+        disc = []
+        for x in (d.get("discovered") or [])[:30]:
+            s = _clean_session(x) or {}
+            did = str(x.get("id") or "")
+            if not re.match(r"^oc:[A-Za-z0-9_.:-]{1,40}$", did):
+                did = "oc:" + str(int(x["pid"]))
+            sid = str(x.get("session") or "")[:80]
+            disc.append({"id": did, "pid": int(x.get("pid") or 0), "cwd": str(x.get("cwd", ""))[:200],
+                         "tool": x.get("tool") if x.get("tool") in ("opencode", "claude", "codex") else "opencode",
+                         "status": x.get("status") if x.get("status") in ("working", "idle", "blocked") else "idle",
+                         **({"session": sid} if re.match(r"^[A-Za-z0-9_.:-]{1,80}$", sid) else {}), **s})
+        return {"machine": d["machine"], "herdr_version": str(d.get("herdr_version", ""))[:20], "panes": panes, "workspaces": ws,
+                "control": bool(d.get("control")), "create": bool(d.get("create")), "discovered": disc,
+                "windows": d["windows"] if isinstance(d.get("windows"), int) and 0 <= d["windows"] < 100 else None, "past": _clean_past(d.get("past")), "usage": _clean_usage(d.get("usage")), "usage_other": _clean_usage_other(d.get("usage_other")), "tools": toolinfo.clean(d.get("tools")) if d.get("tools") else None, "previews": previews.clean_report(d.get("previews")), "services": servicestatus.clean_report(d.get("services")), "hw": hwstats.clean(d.get("hw")), "disks": diskstats.clean(d.get("disks")),
+                "addr": str(d.get("addr") or "") if re.match(r"^\d{1,3}(\.\d{1,3}){3}$", str(d.get("addr") or "")) else ""}
+    except (KeyError, TypeError, ValueError, AttributeError) as e:
+        import traceback
+        tb = traceback.extract_tb(e.__traceback__)[-1]
+        CLEAN_WHY["v"] = f"{type(e).__name__}: {str(e)[:80]} (at {os.path.basename(tb.filename)}:{tb.lineno} {tb.name})"
+        return None
+
+
+ALLOWED_KEYS = {"esc", "ctrl+c"}
+# What the live terminal may press from the God View: navigation and editing keys and a few control keys, never alt or function keys. Typed text goes through send_text.
+TERM_KEYS = ALLOWED_KEYS | {"enter", "tab", "backspace", "up", "down", "left", "right", "ctrl+d", "ctrl+l", "ctrl+a", "ctrl+e", "ctrl+u", "ctrl+w", "ctrl+r", "ctrl+z", "ctrl+k"}
+# The desk page types into a terminal the way a keyboard would, so it needs the rest of a keyboard: every Ctrl and Alt letter, modified
+# arrows and the editing keys herdr knows (each name checked against herdr 0.9). Still the person's own keystrokes, still blocked-prompt guarded.
+TERM_KEYS = TERM_KEYS | {f"{m}+{c}" for m in ("ctrl", "alt") for c in "abcdefghijklmnopqrstuvwxyz"} \
+    | {f"{m}+{d}" for m in ("ctrl", "alt", "shift") for d in ("up", "down", "left", "right")} \
+    | {"shift+tab", "shift+enter", "alt+enter", "alt+backspace", "ctrl+backspace", "ctrl+space", "ctrl+_", "ctrl+]", "ctrl+\\", "space"}
+TERM_TEXT_MAX = 2000
+
+
+def _prompt_of(pane):
+    plain = _herdr("pane", "read", pane, "--source", "visible", "--lines", "40", timeout=8)
+    ansi = _herdr("pane", "read", pane, "--source", "visible", "--lines", "40", "--ansi", timeout=8)
+    return prompts.parse_prompt(plain, ansi) if isinstance(plain, str) and isinstance(ansi, str) else None
+
+
+def change_signature():
+    """A cheap fingerprint of what matters right now (~7 ms): every agent's pane, state and title, the pane list, workspace names.
+    The reporter checks it every second and reports at once when it changes, instead of waiting for its next round."""
+    out = _herdr("api", "snapshot", timeout=5)
+    try:
+        snap = json.loads(out)["result"]["snapshot"]
+    except (TypeError, ValueError, KeyError):
+        return None
+    return (tuple(sorted((a.get("pane_id"), a.get("agent_status"), a.get("terminal_title")) for a in snap.get("agents") or [])),
+            tuple(sorted(p.get("pane_id") for p in snap.get("panes") or [])),
+            tuple(sorted((w.get("workspace_id"), w.get("label")) for w in snap.get("workspaces") or [])))     # a rename shows at once too
+
+
+def wait_for_change(interval, sig, check=None, sleep=time.sleep, clock=time.time, step=1.0):
+    """Sleep up to `interval` seconds, returning early (True) as soon as the signature differs from `sig`."""
+    check = check or change_signature
+    end = clock() + interval
+    while clock() < end:
+        sleep(min(step, max(0.0, end - clock())))
+        now = check()
+        if now is not None and sig is not None and now != sig:
+            return True
+    return False
+
+
+def _herdr_json(*args):
+    """Run a herdr command and return its parsed JSON; raise with herdr's own message if it fails."""
+    p = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=120)
+    if p.returncode != 0:
+        raise RuntimeError(f"herdr {' '.join(args[:2])} failed: {(p.stderr or p.stdout).strip()[:200]}")
+    try:
+        return json.loads(p.stdout)
+    except ValueError:
+        return p.stdout.strip()
+
+
+def _section(text, want, limit=8):
+    """Lines under the first heading whose words include `want` (e.g. 'now'), up to the next heading of the same or higher level."""
+    out, level = [], None
+    for line in text.splitlines():
+        m = re.match(r"^(#{1,6})\s+(.*)", line)
+        if m:
+            if level is not None and len(m.group(1)) <= level:
+                break
+            if level is None and want in re.findall(r"[a-z]+", m.group(2).lower()):
+                level = len(m.group(1))
+            continue
+        if level is not None and line.strip():
+            out.append(re.sub(r"^\s*[-*+]\s+(\[[ xX]\]\s+)?", "• ", line.rstrip())[:200])
+            if len(out) >= limit:
+                break
+    return out
+
+
+def notes_in(cwd):
+    """What a project says it's doing: BACKLOG.md's Now section and PROGRESS.md's newest entry. Read-only, small files only."""
+    out = {"now": [], "progress": [], "has": False}
+    if not cwd or not os.path.isdir(cwd):
+        return out
+    for name in ("BACKLOG.md", "PROGRESS.md"):
+        try:
+            with open(os.path.join(cwd, name), errors="replace") as f:
+                text = f.read(30000)
+        except OSError:
+            continue
+        out["has"] = True
+        if name == "BACKLOG.md":
+            out["now"] = _section(text, "now")
+        else:
+            heads = [i for i, l in enumerate(text.splitlines()) if re.match(r"^#{2,6}\s", l)]
+            if heads:
+                lines = text.splitlines()
+                end = next((i for i in heads if i > heads[0]), len(lines))
+                out["progress"] = [lines[heads[0]].lstrip("# ").strip()[:120]] + [
+                    re.sub(r"^\s*[-*+]\s+", "• ", l.rstrip())[:200] for l in lines[heads[0] + 1:end] if l.strip()][:5]
+    return out
+
+
+def read_notes(pane, snap=None):
+    """read_notes op: the notes of the folder that pane works in (the folder comes from herdr, never from the request)."""
+    snap = snap if snap is not None else (snapshot_from_herdr() or {})
+    p = next((x for x in snap.get("panes", []) if x.get("pane_id") == pane), None)
+    if not p:
+        return False, "no such pane on this machine"
+    return True, json.dumps(notes_in(p.get("cwd") or ""))
+
+
+def _project_op(op, args, home=None, herdr=None, progress=None):
+    """list_dirs / create_project / add_session on this computer. Returns (ok, message): the message is JSON on success."""
+    home = home or os.path.expanduser("~")
+    try:
+        if op == "list_dirs":
+            return True, json.dumps(projects.list_dirs(str(args.get("path") or ""), home))
+        if not shutil.which("herdr") and herdr is None:
+            return False, "herdr is not installed on this computer"
+        if op == "add_session":
+            return True, json.dumps(projects.add_session(args, herdr=herdr or _herdr_json, progress=progress))
+        return True, json.dumps(projects.create(args, home=home, herdr=herdr or _herdr_json, progress=progress))
+    except projects.ProjectError as e:
+        return False, str(e)
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+        return False, str(e)[:300]
+
+
+OPENER_FILE = os.path.expanduser("~/.local/share/godview/open-herdr.command")
+ITERM_APP = "/Applications/iTerm.app"
+
+
+def _osa(script, run=None, timeout=8):
+    """Run one AppleScript; -> (ok, stdout, stderr). Never raises."""
+    try:
+        p = (run or subprocess.run)(["osascript", "-e", script], capture_output=True, text=True, timeout=timeout)
+        return getattr(p, "returncode", 1) == 0, str(getattr(p, "stdout", "") or ""), str(getattr(p, "stderr", "") or "")
+    except subprocess.TimeoutExpired:
+        return False, "", "timed out"                               # usually macOS waiting on its "wants access to control" dialog
+    except OSError:
+        return False, "", ""
+
+
+def _app_running(name, run=None):
+    try:
+        return (run or subprocess.run)(["pgrep", "-xq", name], capture_output=True, timeout=5).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def _use_iterm(run=None):
+    """iTerm2 when it is running, or installed and Terminal is not running; otherwise Terminal."""
+    if _app_running("iTerm2", run):
+        return True
+    return os.path.isdir(ITERM_APP) and not _app_running("Terminal", run)
+
+
+def herdr_ttys(ps_lines=None):
+    """{"windows": [tty, ...] of full herdr windows, "attached": {terminal_id: tty}} for `herdr terminal attach <id>`
+    tabs (what herdr-auto opens: one tab showing exactly one pane). ttys like "ttys004"."""
+    if ps_lines is None:
+        try:
+            ps_lines = subprocess.run(["ps", "-axo", "tty=,command="], capture_output=True, text=True, timeout=5).stdout.splitlines()
+        except (OSError, subprocess.TimeoutExpired):
+            ps_lines = []
+    out = {"windows": [], "attached": {}}
+    for ln in ps_lines:
+        parts = ln.split()
+        if len(parts) < 2 or parts[0] in ("??", "?") or os.path.basename(parts[1]) != "herdr":
+            continue
+        argv = parts[1:]
+        if len(argv) >= 4 and argv[1] == "terminal" and argv[2] == "attach":
+            tid = [x for x in argv[3:] if not x.startswith("-")]
+            if tid:
+                out["attached"][tid[0]] = parts[0]
+        elif _is_window(argv):
+            out["windows"].append(parts[0])
+    return out
+
+
+def _raise_tty(ttys, run=None):
+    """Bring the iTerm2 or Terminal window/tab whose terminal is one of these ttys to the front. -> (ok, error text)."""
+    if not ttys:
+        return False, ""
+    lst = ", ".join('"/dev/%s"' % t for t in ttys if re.match(r"^[A-Za-z0-9/]+$", t))
+    if not lst:
+        return False, ""
+    errs = ""
+    if _app_running("iTerm2", run):
+        ok, out, err = _osa('tell application "iTerm2"\n repeat with w in windows\n repeat with t in tabs of w\n repeat with s in sessions of t\n'
+                            ' if {tty of s} is in {' + lst + '} then\n select w\n tell t to select\n tell s to select\n activate\n return "ok"\n end if\n'
+                            ' end repeat\n end repeat\n end repeat\n end tell\n return "none"', run)
+        if ok and "ok" in out:
+            return True, ""
+        errs += err
+    if _app_running("Terminal", run):
+        ok, out, err = _osa('tell application "Terminal"\n repeat with w in windows\n repeat with t in tabs of w\n'
+                            ' if {tty of t} is in {' + lst + '} then\n set selected of t to true\n set index of w to 1\n activate\n return "ok"\n end if\n'
+                            ' end repeat\n end repeat\n end tell\n return "none"', run)
+        if ok and "ok" in out:
+            return True, ""
+        errs += err
+    return False, errs
+
+
+def _not_allowed(err):
+    e = str(err).lower()
+    if "not authorized" in e:                                     # AppleScript error -1743: TCC has not been granted (or was denied)
+        return ("macOS will not let this reporter raise the window: allow python to control iTerm (or Terminal) — the one-time dialog "
+                "on that Mac, or System Settings → Privacy & Security → Automation — then jump again")
+    if "timed out" in e:                                          # the first time, macOS holds the script until someone answers its dialog
+        return "macOS is asking on that Mac whether python may control iTerm (or Terminal): click Allow there, then jump again"
+    return ""
+
+
+def _open_herdr_window(run=None, terminal_id=None):
+    """Open a terminal window on this computer (macOS): iTerm2 when it is there, else Terminal. With a terminal_id it shows
+    exactly that one pane (`herdr terminal attach`, the way herdr-auto does), so no other herdr window changes; without one
+    it opens full herdr."""
+    one = bool(terminal_id and re.match(r"^[A-Za-z0-9_-]+$", str(terminal_id)))
+    attach = ("herdr terminal attach %s\n" % terminal_id) if one else "herdr\n"
+    # herdr ends an attach with status 1 when its session simply finishes; only a quick failure is worth keeping on screen
+    done = ("(( code == 0 || SECONDS > 5 )) && { echo; echo 'the session ended'; sleep 1; exit 0; }\n" if one else "(( code == 0 )) && exit 0\n")
+    try:
+        os.makedirs(os.path.dirname(OPENER_FILE), exist_ok=True)
+        with open(OPENER_FILE, "w") as f:
+            f.write("#!/bin/zsh -l\n# Opens herdr in this window. If herdr fails, the window stays open so you can see why.\n"
+                    + attach + "code=$?\n" + done + "echo\necho \"herdr exited with status $code. Press Return to close this window.\"\nread -r _\n")
+        os.chmod(OPENER_FILE, 0o755)
+    except OSError:
+        return False, "could not write the opener file"
+    if _use_iterm(run):
+        ok, _out, err = _osa('tell application "iTerm2"\n create window with default profile command "' + OPENER_FILE + '"\n activate\n end tell', run, timeout=10)
+        if ok:
+            return True, "opened an iTerm window showing it"
+        if _not_allowed(err):
+            return False, _not_allowed(err)
+    try:
+        p = (run or subprocess.run)(["open", "-a", "Terminal", OPENER_FILE], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return False, "could not open a terminal window"
+    return (True, "opened a Terminal window showing it") if p.returncode == 0 else (False, "could not open a terminal window")
+
+
+def _raise_terminal(title, cwd=None, run=None, ttys=None):
+    """Bring the window showing herdr to the front (macOS): first by tty (iTerm2 or Terminal), then — Terminal only —
+    by title, since a Terminal herdr window's title carries the pane's folder. Best effort: a failed raise never fails
+    the jump, but a macOS permission refusal is named so the person can click Allow."""
+    ok, err = _raise_tty(ttys or [], run)
+    if ok:
+        return True, "raised"
+    def esc(s):
+        return str(s or "").replace("\\", "\\\\").replace('"', '\\"')[:80]
+    folder = os.path.basename(str(cwd or "").rstrip("/"))
+    raised = False
+    if _app_running("Terminal", run):
+        for frag in ([f": {folder}"] if folder else []) + ["herdr"]:
+            raised, _o, e = _osa('tell application "Terminal" to set index of (first window whose name contains "' + esc(frag) + '") to 1', run)
+            err += e
+            if raised:
+                _osa('tell application "Terminal" to activate', run)
+                break
+    if raised:
+        return True, "raised"
+    return False, _not_allowed(err) or "no window on that screen shows it"
+
+
+def focus_terminal(pane, snap=None, focus=None, windows=None, raise_win=None, open_win=None, platform=None, ttys=None):
+    """Jump to a pane on this computer, the way a person sitting here would, without ever flipping herdr's shared view
+    (every full herdr window shows the same thing, so moving it would move all of them):
+    1. a tab already showing exactly this pane (`herdr terminal attach`, from herdr-auto or an earlier jump) → raise it;
+    2. otherwise open a window (iTerm2, else Terminal) showing just this pane.
+    On Linux there is no window to raise: the pane's tab is focused in herdr. `windows` is accepted for old callers.
+    Returns (ok, message)."""
+    snap = snapshot_from_herdr() if snap is None else snap
+    p = next((x for x in (snap or {}).get("panes", []) if x.get("pane_id") == pane), None)
+    if not p:
+        return False, "no such pane on this machine"
+    tab = str(p.get("tab_id") or "")
+    if not tab:
+        return False, "that terminal has no herdr tab to focus"
+    title = str(p.get("terminal_title") or p.get("terminal_title_stripped") or pane)
+    if (platform or sys.platform) != "darwin":
+        if focus is None:
+            def focus(tab_id):                                         # noqa: F811
+                return (True, "ok") if _herdr("tab", "focus", tab_id, timeout=8) is not None else (False, "herdr could not focus that tab")
+        ok, msg = focus(tab)
+        return (True, "focused its tab in herdr (raising a window only works on a Mac)") if ok else (False, msg)
+    tt = herdr_ttys() if ttys is None else ttys
+    mine = (tt.get("attached") or {}).get(str(p.get("terminal_id") or ""))
+    if mine:
+        ok_r, msg_r = (raise_win or _raise_terminal)(title, p.get("foreground_cwd") or p.get("cwd"), ttys=[mine])
+        return (True, "brought " + title[:60] + " to the front") if ok_r else (True, "it is open in its own tab, but " + msg_r)
+    ok2, msg2 = (open_win or _open_herdr_window)(terminal_id=p.get("terminal_id"))
+    return (True, msg2) if ok2 else (True, "could not show it: " + msg2)
+
+
+def clean_label(label):
+    """A session name as typed: printable, single line, 1-60 characters after trimming; else ''."""
+    if not isinstance(label, str):
+        return ""
+    label = " ".join(label.split())
+    return label if 0 < len(label) <= 60 and label.isprintable() else ""
+
+
+def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True, allow_create=False, home=None, herdr=None):
+    """Carry out one command from the hub on this computer. Only what a human could do from the God View:
+    send a message, or interrupt with esc / ctrl+c. Returns (ok, message). The caller must only call this when --allow-control is on."""
+    runner = runner or (lambda *a: (lambda out: (True, out.strip() or "ok") if out is not None else (False, "herdr failed"))(_herdr(*a, timeout=15)))
+    try:
+        op, args = cmd["op"], cmd["args"]
+        if op == "read_notes":                                                          # read-only: a project's BACKLOG Now / newest PROGRESS
+            pane = str((args or {}).get("pane") or "")
+            return read_notes(pane) if ID_RE.match(pane) else (False, "bad pane id")
+        if op == "read_past":                                                           # read-only: a past session's chat (for handing it to another agent)
+            if not allow_control:
+                return False, "reading chats is not enabled on that computer (start its reporter with --allow-control)"
+            a = args if isinstance(args, dict) else {}
+            tool, sid, cwd = str(a.get("tool") or ""), str(a.get("session") or ""), str(a.get("cwd") or "")
+            home_ = os.path.realpath(os.path.expanduser("~"))
+            if tool not in ("claude", "codex", "opencode") or not transcripts.SAFE_ID.match(sid):
+                return False, "bad session"
+            if cwd and not (os.path.realpath(cwd) == home_ or os.path.realpath(cwd).startswith(home_ + os.sep)):
+                return False, "not a folder under the home folder"
+            if tool == "opencode":
+                conv = opencode_scan.conversation(sid, limit=60)
+                return (True, fit_json(conv)) if conv and conv.get("messages") else (False, "transcript not found yet")
+            return True, fit_json(transcripts.read(tool, sid, cwd))
+        if op in ("list_dirs", "create_project", "add_session"):                        # making projects is its own permission, separate from controlling agents
+            if not allow_create:
+                return False, "creating projects is not enabled on that computer (start its reporter with --allow-create)"
+            return _project_op(op, args if isinstance(args, dict) else {}, home, herdr)
+        if op == "git_worktree":                                                        # an idea build's own checkout under ~/idea-builds (creating folders: --allow-create)
+            if not allow_create:
+                return False, "creating projects is not enabled on that computer (start its reporter with --allow-create)"
+            top = gitview.toplevel(args.get("path") or "")
+            home_ = os.path.realpath(os.path.expanduser("~"))
+            if not top or not os.path.realpath(top).startswith(home_ + os.sep):
+                return False, "not a repository under the home folder"
+            if args.get("kind") == "session":                                           # an isolated session (gv N): gv/<tool>-<time> under ~/gv-worktrees
+                return gitview.session_worktree(top, str(args.get("tool") or ""))
+            return gitview.add_worktree(top, str(args.get("branch") or ""), str(args.get("name") or ""))
+        pane = str(args["pane"])
+    except (KeyError, TypeError):
+        return False, "bad command"
+    if not allow_control:
+        return False, "controlling agents is not enabled on that computer (start its reporter with --allow-control)"
+    if not ID_RE.match(pane):
+        return False, "bad pane id"
+    if op == "send_prompt":
+        text = args.get("text")
+        if not isinstance(text, str) or not text or len(text) > 20000:
+            return False, "bad text"
+        status = (status_of or _pane_status)(pane)
+        if status == "blocked":
+            return False, "agent is waiting on a permission prompt: answer it first"
+        if status is None:
+            return False, "no such pane on this machine"
+        return runner("pane", "run", pane, text)
+    if op == "close_pane":                                      # remove an agent: closes its terminal, which ends the process (its conversation stays in OpenCode's history)
+        if (status_of or _pane_status)(pane) is None:
+            return False, "no such pane on this machine"
+        return runner("pane", "close", pane)
+    if op == "rename_session":                                  # give a session a real name: renames its workspace (what every list shows)
+        label = clean_label(args.get("label"))
+        if not label:
+            return False, "a name is 1-60 printable characters"
+        if (status_of or _pane_status)(pane) is None:
+            return False, "no such pane on this machine"
+        return runner("workspace", "rename", pane.split(":")[0], label)
+    if op == "focus_terminal":                                  # jump to a terminal: bring its tab and its window to the front; nothing is typed, nothing is closed
+        return focus_terminal(pane)
+    if op == "permission":                                      # answered only if the prompt on screen is still the one the person saw
+        choice, sig = args.get("choice"), args.get("sig")
+        if choice not in ("once", "reject", "option", "text") or not isinstance(sig, str):
+            return False, "only once, reject, or (for a question) an option or a typed answer"
+        pr = (prompt_of or _prompt_of)(pane)
+        if not pr:
+            return False, "No permission prompt is showing in that pane any more."
+        if pr["sig"] != sig:
+            return False, "The prompt changed since you looked. Review it and try again."
+        if choice in ("option", "text"):
+            steps, why = prompts.keys_for_answer(pr, choice, args.get("index"), args.get("text"))
+            if not steps:
+                return False, why
+            return run_steps(runner, pane, steps)
+        keys, why = prompts.keys_for_choice(pr, choice)
+        return runner("pane", "send-keys", pane, *keys) if keys else (False, why)
+    if op == "send_keys":
+        keys = args.get("keys")
+        if not isinstance(keys, list) or not keys or len(keys) > 12 or not set(keys) <= TERM_KEYS:
+            return False, "that key is not allowed from the God View"
+        if not set(keys) <= ALLOWED_KEYS and args.get("ack") is not True and (status_of or _pane_status)(pane) == "blocked":
+            return False, "agent is waiting on a permission prompt: Enter or arrows could approve it, so answer it from its card"
+        return runner("pane", "send-keys", pane, *keys)
+    if op == "send_text":                                            # typed characters for the live terminal: no Enter added
+        text = args.get("text")
+        if not isinstance(text, str) or not text or len(text) > TERM_TEXT_MAX:
+            return False, "bad text"
+        if args.get("ack") is not True and (status_of or _pane_status)(pane) == "blocked":
+            return False, "agent is waiting on a permission prompt: answer it first"
+        return runner("pane", "send-text", pane, text)
+    if op in ("preview_start", "preview_stop", "preview_restart", "preview_reset"):   # a project's app on this computer, by name only: the command comes from this computer's own config
+        name = str(args.get("name") or "")
+        if not previews.NAME_RE.match(name):
+            return False, "bad preview name"
+        pv = _previews()
+        ok, msg = {"preview_start": pv.start, "preview_stop": pv.stop, "preview_restart": pv.restart, "preview_reset": pv.reset}[op](name)
+        st = {}
+        _PREVIEWS["resumed"] = True
+        return ok, msg
+    if op in ("git_commit", "git_pull", "git_push"):                 # the same three actions as on the hub's own computer; never forced, never outside the home folder
+        top = gitview.toplevel(args.get("path") or "")
+        home = os.path.realpath(os.path.expanduser("~"))
+        if not top or not os.path.realpath(top).startswith(home + os.sep):
+            return False, "not a repository under the home folder"
+        return {"git_commit": lambda: gitview.commit_all(top, args.get("message")), "git_pull": lambda: gitview.pull_ff(top), "git_push": lambda: gitview.push_current(top)}[op]()
+    if op in ("git_branch_diff", "git_merge", "git_set_aside"):      # an agent branch: review it, merge it into main (no push), or set it aside (renamed, kept)
+        top = gitview.toplevel(args.get("path") or "")
+        home = os.path.realpath(os.path.expanduser("~"))
+        if not top or not os.path.realpath(top).startswith(home + os.sep):
+            return False, "not a repository under the home folder"
+        br = str(args.get("branch") or "")
+        if op == "git_branch_diff":
+            txt = gitview.branch_diff(top, br)
+            return (True, txt) if txt is not None else (False, "no such agent branch")
+        return (gitview.merge_branch if op == "git_merge" else gitview.set_aside)(top, br)
+    if op == "subagents":                                            # what the subagents of an OpenCode agent are doing (read-only)
+        snap = snapshot_from_herdr() or {}
+        panes = snap.get("panes", [])
+        sid = next(((p.get("agent_session") or {}).get("value") for p in panes if p.get("pane_id") == pane), None)
+        if not sid:
+            try:
+                sid = _scan().pane_sessions([p for p in panes if p.get("agent") == "opencode"]).get(pane)
+            except Exception:
+                sid = None
+        return (True, json.dumps(opencode_scan.subagents(sid)))
+    if op in ("git_show", "git_diff"):                               # read-only views of a repository under the home folder
+        top = gitview.toplevel(args.get("path") or "")
+        home = os.path.realpath(os.path.expanduser("~"))
+        if not top or not os.path.realpath(top).startswith(home + os.sep):
+            return False, "not a repository under the home folder"
+        txt = gitview.show_commit(top, args.get("rev")) if op == "git_show" else gitview.worktree_diff(top)
+        return (True, txt) if txt is not None else (False, "no such commit")
+    if op == "notify_text":                                          # one short text to the person, through Hermes on this computer, to the ONE recipient
+        return send_text(args.get("text"))                           # saved here in ~/.config/godview/notify.json: the hub cannot choose who gets it
+    if op == "project_brief":                                        # README start, file list, recent commits: for brainstorming ideas (read-only)
+        top = gitview.toplevel(args.get("path") or "")
+        home = os.path.realpath(os.path.expanduser("~"))
+        if not top or not os.path.realpath(top).startswith(home + os.sep):
+            return False, "not a repository under the home folder"
+        return True, gitview.project_brief(top)
+    if op == "read_chat":                                            # the pane's Claude / Codex / OpenCode transcript as chat messages (read-only, no tool output)
+        snap = snapshot_from_herdr() or {}
+        panes = snap.get("panes", [])
+        p = next((x for x in panes if x.get("pane_id") == pane), None)
+        if not p:
+            return False, "no such pane on this machine"
+        if (p.get("agent") or "") == "opencode":
+            sid = (p.get("agent_session") or {}).get("value")
+            if not sid:
+                try:
+                    sid = _scan().pane_sessions([x for x in panes if x.get("agent") == "opencode"]).get(pane)
+                except Exception:
+                    sid = None
+            conv = opencode_scan.conversation(sid, limit=40) if sid else {}
+            if not sid or not conv:
+                return True, fit_json({"error": "no OpenCode session found for that pane" if not sid else "transcript not found yet", "tool": "opencode"})
+            return True, fit_json(dict(conv, tool="opencode", replace=True))
+        since = args.get("since")
+        r = transcripts.read(p.get("agent") or "", (p.get("agent_session") or {}).get("value"), p.get("cwd") or "",
+                             since=int(since) if isinstance(since, int) and since >= 0 else None)
+        return True, fit_json(r)
+    if op == "read_screen":                                          # what the terminal shows right now
+        out = _herdr("pane", "read", pane, "--source", "visible", "--lines", "60", "--ansi", timeout=8)      # with colours; the page keeps only colour codes
+        if not isinstance(out, str):
+            out = _herdr("pane", "read", pane, "--source", "visible", "--lines", "60", timeout=8)
+        return (True, out[-40000:]) if isinstance(out, str) else (False, "no such pane on this machine")
+    return False, f"op '{op}' is not allowed"
+
+
+NOTIFY_FILE = os.path.expanduser("~/.config/godview/notify.json")
+HERMES_ENV = os.path.expanduser("~/.hermes/.env")
+
+
+SEND_FILTER_DEFAULT = "~/.config/godview/send-filter.py"
+
+
+def send_filter_path():
+    """An optional program that may hold back a routine text: GODVIEW_SEND_FILTER, else
+    ~/.config/godview/send-filter.py if this computer has it. None = send everything."""
+    p = os.path.expanduser(os.environ.get("GODVIEW_SEND_FILTER") or SEND_FILTER_DEFAULT)
+    return p if os.path.isfile(p) else None
+
+
+def send_filtered(address, msg, helper=None, run=subprocess.run):
+    """True when the filter says this one should not go out ("paused"). Any trouble with the filter: send as usual."""
+    helper = helper or send_filter_path()
+    if not helper:
+        return False
+    try:
+        r = run(["/usr/bin/python3", "-I", "-B", helper, "filter", address], input=msg, text=True, capture_output=True, timeout=3)
+        return r.stdout.strip() == "paused"
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _bluebubbles_post(address, msg, env_file=None, opener=None):
+    """Send through the BlueBubbles server Hermes uses (its URL and password are read from ~/.hermes/.env here, never sent anywhere else)."""
+    import urllib.parse
+    import urllib.request
+    try:
+        env = dict(re.findall(r"^(BLUEBUBBLES_[A-Z_]+)=(.*)$", open(env_file or HERMES_ENV).read(), re.M))
+    except OSError:
+        return False, "no Hermes settings on this computer"
+    url = env.get("BLUEBUBBLES_SERVER_URL", "").strip().strip("\"'")
+    pw = env.get("BLUEBUBBLES_PASSWORD", "").strip().strip("\"'")
+    host = urllib.parse.urlparse(url).hostname
+    if not url or not pw or host not in ("127.0.0.1", "localhost", "::1"):
+        return False, "BlueBubbles is not set up on this computer's loopback"
+    if env_file is None and opener is None and send_filtered(address, msg):
+        return True, "routine notice suppressed"
+    body = json.dumps({"chatGuid": "any;-;" + address, "tempGuid": f"temp-{time.time()}", "message": msg}).encode()
+    req = urllib.request.Request(url.rstrip("/") + "/api/v1/message/text?password=" + urllib.parse.quote(pw, safe=""), data=body, method="POST",
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with (opener or urllib.request.urlopen)(req, timeout=40) as r:
+            d = json.loads(r.read(4000) or b"{}")
+    except Exception as e:                                           # noqa: BLE001
+        return False, "BlueBubbles send failed: " + str(e)[:120]
+    return (True, "sent") if d.get("status") == 200 else (False, "BlueBubbles answered: " + str(d.get("message") or d.get("error"))[:120])
+
+
+def send_text(text, run=subprocess.run, cfg_file=None, post=None):
+    """A text to the recipient saved on this computer (notify.json). Returns (ok, message)."""
+    try:
+        target = json.load(open(cfg_file or NOTIFY_FILE)).get("target")
+    except (OSError, ValueError):
+        return False, "texting is not set up on this computer (~/.config/godview/notify.json)"
+    if not isinstance(target, str) or not re.match(r"^[a-z]+:[A-Za-z0-9;+_.@#:-]{3,80}$", target):
+        return False, "bad recipient in notify.json"
+    msg = " ".join(str(text or "").split())[:300]
+    if not msg:
+        return False, "empty text"
+    platform, address = target.split(":", 1)
+    if platform == "bluebubbles":                                    # hermes send would open a second BlueBubbles listener next to the running gateway
+        return (post or _bluebubbles_post)(address, msg)
+    exe = shutil.which("hermes") or os.path.expanduser("~/.local/bin/hermes")
+    try:
+        p = run([exe, "send", "-t", target, "-q", msg], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, "hermes send failed: " + str(e)[:120]
+    return (True, "sent") if p.returncode == 0 else (False, "hermes send failed: " + (p.stderr or p.stdout).strip()[:160])
+
+
+def _pane_status(pane):
+    snap = snapshot_from_herdr() or {}
+    return next((p.get("agent_status") for p in snap.get("panes", []) if p.get("pane_id") == pane), None)

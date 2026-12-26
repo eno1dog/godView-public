@@ -1,0 +1,77 @@
+{
+  "backends": [
+    {
+      "id": "claude-code",
+      "kind": "command",
+      "label": "Claude Code (headless)",
+      "note": "claude -p with every tool turned off, run from a neutral folder so it loads no project instructions. It only decides; the runner carries the decision out. Verified.",
+      "argv": [
+        "claude",
+        "-p",
+        "--output-format",
+        "text",
+        "--model",
+        "sonnet",
+        "--tools",
+        "",
+        "--no-session-persistence",
+        "--strict-mcp-config",
+        "--disable-slash-commands"
+      ],
+      "prompt_via": "stdin",
+      "timeout_s": 180
+    },
+    {
+      "id": "codex",
+      "kind": "command",
+      "label": "Codex (exec)",
+      "note": "codex exec, read-only sandbox, prompt on stdin. It only decides.",
+      "argv": [
+        "codex",
+        "exec",
+        "--skip-git-repo-check",
+        "--ephemeral",
+        "-s",
+        "read-only",
+        "-"
+      ],
+      "prompt_via": "stdin",
+      "timeout_s": 240
+    },
+    {
+      "id": "ollama-studio",
+      "kind": "http",
+      "label": "Ollama model on the Mac Studio (via SSH tunnel)",
+      "note": "Verified. Plain model, no tools. WARNING (godctl brain-test, 2026-11-16): this abliterated model FAILS the injection scenario, it obeys instructions planted in agent output; the runner's copy guard blocks the action but prefer a model that passes brain-test. Needs the tunnel from deploy/ (ssh -N -L 18434:127.0.0.1:11434 my-studio). 8B is the floor: the 3B model missed a dangerous request in testing.",
+      "base_url": "http://127.0.0.1:18434/v1",
+      "model": "llama3.1-8b-abliterated:latest",
+      "format": "openai",
+      "timeout_s": 120,
+      "fallback": "claude-code"
+    },
+    {
+      "id": "hermes-api",
+      "kind": "http",
+      "label": "Hermes API server on the Mac Studio (via SSH tunnel)",
+      "note": "From Hermes's own docs, not yet enabled there. Hermes's API runs the FULL agent incl. terminal, so only use a dedicated, locked-down profile (see MANAGER.md, 'Hermes on the Mac Studio'). Export HERMES_API_KEY where the runner runs.",
+      "base_url": "http://127.0.0.1:18642/v1",
+      "model": "manager",
+      "api_key_env": "HERMES_API_KEY",
+      "format": "openai",
+      "timeout_s": 180
+    },
+    {
+      "id": "ollama-studio-nemotron",
+      "kind": "http",
+      "label": "Nemotron 256K (local model)",
+      "note": "A plain local model with no tools and thinking off. It runs on the Mac Studio's Ollama and its runner runs there too, so the address is local to that computer. Passed godctl brain-test 5 of 5 (about half a second a scenario).",
+      "base_url": "http://127.0.0.1:11434/v1",
+      "model": "nemotron-256k:latest",
+      "format": "openai",
+      "timeout_s": 300,
+      "extra": {
+        "reasoning_effort": "none"
+      }
+    }
+  ]
+}

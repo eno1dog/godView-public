@@ -1,0 +1,4 @@
+{
+  "_note": "Copy to assistants.json on the hub. Extra powers the user grants to a NAMED assistant (its GODVIEW_NAME), on top of read / message / interrupt. Only approve (answer permission prompts once or reject, never always), close (end an agent) and commit (commit all in a repo; never pull or push). Manager brains (ctl-...) can never get these.",
+  "hermes-text": ["approve", "close", "commit"]
+}

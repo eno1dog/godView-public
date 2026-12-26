@@ -1,0 +1,232 @@
+"""Read Claude Code and Codex session transcripts as chat messages, for the God View chat view. Standard library only.
+
+Runs on the hub for its own panes and on a reporter for that machine's panes (the `read_chat` command), so a transcript
+never leaves its computer unless someone opens the chat. Read-only: files are opened for reading and nothing else.
+
+Returns the same message shape as server.load_conversation (OpenCode): {id, role, time, items: [{t: text|tool, ...}]}.
+Tool OUTPUT is never returned, only a one-line label of each call; text passes through `redact` as a second net.
+Reads are incremental: `next` is a byte offset to pass back as `since`, so a poll only parses what was appended.
+"""
+import json
+import os
+import re
+from datetime import datetime
+from pathlib import Path
+
+TAIL_BYTES = 600_000          # first open: parse only the end of a long transcript
+MAX_READ = 2_000_000          # one poll never parses more than this
+TEXT_MAX = 20_000
+KEEP = 60                     # messages returned on first open
+
+SECRET_RES = [
+    re.compile(r"(?i)\b((?:[a-z0-9_]*(?:api[_-]?key|token|secret|passw(?:or)?d|credential)[a-z0-9_]*)\s*[=:]\s*)(\S+)"),
+    re.compile(r"(?i)\b(bearer\s+)([A-Za-z0-9._~+/=-]{12,})"),
+    re.compile(r"\b(sk-|ghp_|gho_|xox[bap]-|AKIA)([A-Za-z0-9_-]{10,})"),
+    re.compile(r"""(?i)(["'][a-z0-9_-]*(?:api[_-]?key|token|secret|passw(?:or)?d|credential)[a-z0-9_-]*["']\s*:\s*["'])([^"'\n]+)"""),
+]
+HEXKEY_RE = re.compile(r"\b[0-9a-fA-F]{32,}\b")
+SAFE_ID = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
+
+
+def redact(text):
+    if not text:
+        return text
+    for r in SECRET_RES:
+        text = r.sub(lambda m: m.group(1) + "<redacted>", text)
+    return HEXKEY_RE.sub("<redacted>", text)
+
+
+def encode_cwd(cwd):
+    return re.sub(r"[^A-Za-z0-9]", "-", cwd)        # Claude Code names a project's folder after its path, every symbol as "-"
+
+
+def _ms(ts):
+    try:
+        return int(datetime.fromisoformat(str(ts).replace("Z", "+00:00")).timestamp() * 1000)
+    except (ValueError, TypeError):
+        return None
+
+
+def _label(inp):
+    """A short label for a tool call: its main input, never its output."""
+    if isinstance(inp, str):
+        try:
+            inp = json.loads(inp)
+        except ValueError:
+            return redact(inp.replace("\n", " "))[:160]
+    if not isinstance(inp, dict):
+        return ""
+    for k in ("file_path", "filePath", "path", "command", "cmd", "pattern", "url", "query", "description", "prompt", "skill"):
+        v = inp.get(k)
+        if isinstance(v, list):
+            v = " ".join(str(x) for x in v)
+        if isinstance(v, str) and v.strip():
+            return redact(v.strip().replace("\n", " "))[:160]
+    return ""
+
+
+def _skip_user_text(t):
+    s = t.lstrip()
+    return not s or s.startswith(("<command-", "<local-command", "<system-reminder", "<environment_context", "<user_instructions",
+                                  "<task-notification", "Caveat:", "<bash-", "[Request interrupted"))
+
+
+# ---------- files ----------
+
+def claude_file(session_id, cwd, home=None):
+    if not session_id or not SAFE_ID.match(session_id):
+        return None
+    home = Path(home) if home else Path.home()
+    f = home / ".claude" / "projects" / encode_cwd(cwd or "") / f"{session_id}.jsonl"
+    if f.is_file():
+        return f
+    try:                                                 # cwd moved or unknown: look for the id in any project folder
+        return next((home / ".claude" / "projects").glob(f"*/{session_id}.jsonl"), None)
+    except OSError:
+        return None
+
+
+def codex_file(session_id, cwd, home=None, limit=80):
+    home = Path(home) if home else Path.home()
+    root = home / ".codex" / "sessions"
+    try:
+        files = sorted(root.glob("*/*/*/rollout-*.jsonl"), key=lambda f: f.stat().st_mtime, reverse=True)[:limit]
+    except OSError:
+        return None
+    if session_id and SAFE_ID.match(session_id):
+        hit = next((f for f in files if session_id in f.name), None)
+        if hit:
+            return hit
+    for f in files:                                      # newest rollout started in this folder
+        try:
+            with open(f, "r", errors="ignore") as fh:
+                meta = json.loads(fh.readline())
+            p = meta.get("payload") or meta
+            if session_id and session_id in (p.get("id"), p.get("session_id")):
+                return f
+            if cwd and p.get("cwd") == cwd:
+                return f
+        except (OSError, ValueError, AttributeError):
+            continue
+    return None
+
+
+# ---------- parsers: one JSON record -> list of (msg_key, role, time, item) ----------
+
+def _claude_items(r):
+    t = r.get("type")
+    if t not in ("user", "assistant") or r.get("isSidechain") or r.get("isMeta"):
+        return []
+    m = r.get("message") or {}
+    if not isinstance(m, dict):
+        return []
+    tm, out = _ms(r.get("timestamp")), []
+    c = m.get("content")
+    if t == "user":
+        texts = [c] if isinstance(c, str) else [x.get("text", "") for x in (c or []) if isinstance(x, dict) and x.get("type") == "text"]
+        for s in texts:
+            if isinstance(s, str) and not _skip_user_text(s):
+                out.append((r.get("uuid") or id(r), "user", tm, {"t": "text", "text": redact(s.strip())[:TEXT_MAX]}))
+        return out
+    key = m.get("id") or r.get("uuid")
+    for x in c or []:
+        if not isinstance(x, dict):
+            continue
+        if x.get("type") == "text" and (x.get("text") or "").strip():
+            out.append((key, "assistant", tm, {"t": "text", "text": redact(x["text"].strip())[:TEXT_MAX]}))
+        elif x.get("type") == "tool_use":
+            out.append((key, "assistant", tm, {"t": "tool", "name": str(x.get("name", "tool"))[:40], "summary": _label(x.get("input"))}))
+    return out
+
+
+def _codex_items(r):
+    if r.get("type") != "response_item":
+        return []
+    p = r.get("payload") or {}
+    tm, pt = _ms(r.get("timestamp")), p.get("type")
+    if pt == "message" and p.get("role") in ("user", "assistant"):
+        out = []
+        for x in p.get("content") or []:
+            s = x.get("text") if isinstance(x, dict) else None
+            if isinstance(s, str) and s.strip() and not (p["role"] == "user" and _skip_user_text(s)):
+                out.append((p.get("id") or id(r), p["role"], tm, {"t": "text", "text": redact(s.strip())[:TEXT_MAX]}))
+        return out
+    if pt in ("function_call", "custom_tool_call", "local_shell_call"):
+        inp = p.get("arguments") if pt == "function_call" else p.get("input") if pt == "custom_tool_call" else p.get("action")
+        return [("turn", "assistant", tm, {"t": "tool", "name": str(p.get("name") or "shell")[:40], "summary": _label(inp)})]
+    return []
+
+
+PARSERS = {"claude": _claude_items, "codex": _codex_items}
+
+
+def _group(rows):
+    """Consecutive items of one role become one message (a Claude reply is spread over many records)."""
+    msgs = []
+    for key, role, tm, item in rows:
+        last = msgs[-1] if msgs else None
+        if last and last["role"] == role and (role == "assistant" or last["_k"] == key):
+            last["items"].append(item)
+            continue
+        msgs.append({"_k": key, "id": f"{role}-{tm}-{len(msgs)}", "role": role, "time": tm, "items": [item]})
+    for m in msgs:
+        m.pop("_k", None)
+    return msgs
+
+
+def _parse(body, parse, drop_first=False):
+    if drop_first:                                       # tail read: the first line is cut in half
+        nl = body.find(b"\n")
+        body = body[nl + 1:] if nl >= 0 else b""
+    rows = []
+    for ln in body.decode("utf-8", "ignore").splitlines():
+        if not ln.strip():
+            continue
+        try:
+            rec = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(rec, dict):
+            rows.extend(parse(rec))
+    return rows
+
+
+def read(tool, session_id, cwd, since=None, home=None):
+    """{tool, session, messages, next, more} for a Claude or Codex pane; {"error"} if there is nothing to read.
+
+    since=None: the last KEEP messages. since=<offset>: only messages appended after that byte offset.
+    """
+    parse = PARSERS.get(tool)
+    if not parse:
+        return {"error": f"no transcript reader for {tool or 'this terminal'}", "tool": tool}
+    f = claude_file(session_id, cwd, home) if tool == "claude" else codex_file(session_id, cwd, home)
+    if not f:
+        return {"error": "transcript not found yet", "tool": tool}
+    try:
+        size = f.stat().st_size
+    except OSError:
+        return {"error": "transcript unreadable", "tool": tool}
+    window = TAIL_BYTES
+    while True:                                          # first open: widen the tail until there are enough messages
+        try:
+            start = max(0, size - window) if since is None else max(0, min(int(since), size))
+        except ValueError:
+            return {"error": "bad offset", "tool": tool}
+        if size - start > MAX_READ * (4 if since is None else 1):
+            start = size - MAX_READ * (4 if since is None else 1)
+        try:
+            with open(f, "rb") as fh:
+                fh.seek(start)
+                data = fh.read(size - start)
+        except OSError:
+            return {"error": "transcript unreadable", "tool": tool}
+        end = data.rfind(b"\n") + 1                      # keep a half-written last line for the next poll
+        msgs = _group(_parse(data[:end], parse, drop_first=bool(start and since is None)))
+        if since is not None or start == 0 or len(msgs) >= KEEP or window >= MAX_READ * 4:
+            break
+        window *= 3
+    more = since is None and (start > 0 or len(msgs) > KEEP)
+    if since is None:
+        msgs = msgs[-KEEP:]
+    return {"tool": tool, "session": session_id or f.stem, "messages": msgs, "next": start + end, "more": more,
+            "updated": int(os.path.getmtime(f) * 1000)}

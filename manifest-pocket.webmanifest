@@ -1,0 +1,61 @@
+{
+  "name": "God View Pocket",
+  "short_name": "GV Pocket",
+  "description": "The phone-first God View: waiting, ready, working and idle agents, approvals, chat and terminal in one thumb.",
+  "id": "/godview/pocket",
+  "start_url": "/godview/pocket",
+  "orientation": "any",
+  "scope": "/godview/pocket",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icons/god.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Waiting on you",
+      "short_name": "Waiting",
+      "description": "Jump to agents waiting for an answer",
+      "url": "/godview/pocket#waiting",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "New task",
+      "short_name": "New task",
+      "description": "Start or continue work from Quick Start",
+      "url": "/godview/pocket#new",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Standing rules",
+      "short_name": "Rules",
+      "description": "Review and add standing approvals",
+      "url": "/godview/pocket#rules",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

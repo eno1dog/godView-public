@@ -1,0 +1,7 @@
+{
+  "_note": "Copy to router.json on the hub. The model that routes plain requests (\"fix the login bug in weatherMaps\") to a project. OpenAI-compatible. Without router.json, routing uses plain name matching only.",
+  "base_url": "http://100.64.0.20:11434/v1",
+  "model": "nemotron-256k:latest",
+  "extra": {"reasoning_effort": "none"},
+  "timeout_s": 12
+}

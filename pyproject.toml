@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "godview"
+version = "0.1.0"
+description = "One screen for every coding agent on every machine"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+dependencies = []
+
+[project.optional-dependencies]
+push = ["cryptography"]
+
+[project.scripts]
+gv = "godview_app.launch:gv"
+godctl = "godview_app.launch:godctl"
+godview-hub = "godview_app.launch:hub"
+
+# The files stay together in one folder, as in a checkout: the hub reads its pages from beside server.py.
+[tool.setuptools]
+packages = ["godview_app"]
+package-dir = { godview_app = "." }
+include-package-data = false
+
+[tool.setuptools.package-data]
+godview_app = ["*.html", "*.js", "*.webmanifest", "*.example.json", "gv", "godctl", "herdr-up", "godview-tunnel", "MANAGER.md", "DEPLOY.md", "icons/*", "deploy/*"]

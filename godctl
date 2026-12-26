@@ -1,0 +1,520 @@
+#!/usr/bin/env python3
+"""godctl: command line for the God View. Built for humans and for AI agents.
+
+Every command prints JSON (compact by default, --pretty to indent) so an agent can parse it, and exits
+with a meaningful code: 0 ok, 1 error, 2 usage, 3 refused, 4 conflict, 5 auth, 6 unreachable.
+
+Config: GODVIEW_URL (default http://127.0.0.1:8787), GODVIEW_KEY or GODVIEW_KEY_FILE (default: agent.key
+in GODVIEW_DATA or next to this script, then ~/.config/godview/agent.key), GODVIEW_NAME (default godctl).
+"""
+import argparse
+import importlib.util
+import json
+import os
+import random
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import gitview  # noqa: E402
+
+
+def trim_log(path, most=2_000_000, keep=300_000):
+    """The reporter's log (launchd appends to it forever): past `most` bytes, keep only the last `keep`. Runs at start."""
+    try:
+        if os.path.getsize(path) <= most:
+            return False
+        with open(path, "rb") as f:
+            f.seek(-keep, os.SEEK_END)
+            tail = f.read()
+        tail = tail[tail.find(b"\n") + 1:]                  # start on a whole line
+        with open(path, "r+b") as f:                         # in place: launchd's handle (append mode) keeps writing at the new end
+            f.write(tail)
+            f.truncate()
+        return True
+    except OSError:
+        return False
+import godclient  # noqa: E402
+
+
+def transient_god_error(e):
+    """True for GodError values worth another try: unreachable / network trouble, throttling, or a 5xx answer."""
+    return isinstance(e, godclient.GodError) and (e.status == 0 or e.status == 429 or 500 <= e.status < 600)
+
+
+def backoff_delay(attempt, base=1.0, cap=30.0, rng=None):
+    """Exponential delay with jitter for retry `attempt` (0 = first retry), bounded by cap."""
+    delay = min(cap, max(0.0, base) * (2 ** max(0, int(attempt))))
+    return delay * (0.5 + 0.5 * (rng or random).random())
+
+
+def retry_god(fn, what="request", attempts=4, base=1.0, cap=30.0, log=None, sleep=time.sleep, rng=None):
+    """Call fn(), retrying transient GodError with bounded exponential backoff + jitter and transition logging.
+    Non-transient errors and the final failure are raised."""
+    attempts = max(1, int(attempts))
+    for i in range(attempts):
+        try:
+            result = fn()
+            if i and log:
+                log(f"{what}: recovered after {i} failed attempt{'s' if i != 1 else ''}")
+            return result
+        except godclient.GodError as e:
+            if not transient_god_error(e) or i + 1 >= attempts:
+                raise
+            wait = backoff_delay(i, base, cap, rng)
+            if log:
+                log(f"{what}: {e.message}; retrying in {wait:.1f}s (attempt {i + 1}/{attempts})")
+            sleep(wait)
+
+
+def _errlog(msg):
+    print(msg, file=sys.stderr, flush=True)
+
+
+BUNDLES = {
+    "reporter": ["godctl", "godclient.py", "gitview.py", "beacon.py", "opencode_scan.py", "agent_scan.py", "prompts.py", "projects.py", "service.py", "godview-tunnel", "toolinfo.py", "toolusage.py", "previews.py", "servicestatus.py", "hwstats.py", "diskstats.py", "transcripts.py"],
+    "runner": ["godctl", "godclient.py", "gitview.py", "beacon.py", "opencode_scan.py", "agent_scan.py", "prompts.py", "projects.py", "service.py", "godview-tunnel", "toolinfo.py", "toolusage.py", "previews.py", "servicestatus.py", "hwstats.py", "diskstats.py", "transcripts.py",
+               "controller.py", "controllers.py", "godview_mcp.py", "godsimple.py", "controllers.example.json"],
+    "hub": ["server.py", "auth.py", "spinup.py", "manager.py", "controllers.py", "controller.py", "godclient.py", "gitview.py",
+            "beacon.py", "opencode_scan.py", "agent_scan.py", "prompts.py", "projects.py", "service.py", "godview-tunnel", "toolinfo.py", "toolusage.py", "previews.py", "servicestatus.py", "hwstats.py", "diskstats.py", "transcripts.py", "starts.py", "loops.py", "rules.py", "alerts.py", "webpush.py", "sw.js", "godsimple.py", "godctl", "godview_mcp.py", "index.html", "godview.html", "desk.html", "pocket.html", "godview-docs.html", "godview-themes.js", "manifest.webmanifest", "manifest-pocket.webmanifest", "icons", "docs.html", "login.html",
+            "MANAGER.md", "controllers.example.json", "proxmox.py", "setup_here.py", "proxmox.example.json", "router.py", "router.example.json", "assistants.example.json", "roles.example.json", "models.example.json", "ideas.py", "box.py"],
+}
+
+
+
+def extras():
+    """Optional tools kept beside God View (extras.json): {"bundles": {"hub": ["file"]}} adds files to a bundle."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.realpath(__file__)), "extras.json")) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def bundle_files(kind):
+    return BUNDLES[kind] + [f for f in (extras().get("bundles") or {}).get(kind, []) if f not in BUNDLES[kind]]
+
+
+AI_HINT = """
+Are you an AI agent? Read the manual first:  godctl manual
+Typed tool definitions:                       godctl tools        (or run godview_mcp.py as an MCP server)
+Take control:  godctl claim   -> godctl digest -> godctl send/interrupt   (always release when done)
+"""
+
+
+def out(obj, pretty=False):
+    print(json.dumps(obj, indent=2 if pretty else None, ensure_ascii=False))
+
+
+def herdr_cwds():
+    try:
+        r = subprocess.run(["herdr", "api", "snapshot"], capture_output=True, text=True, timeout=10)
+        panes = json.loads(r.stdout)["result"]["snapshot"]["panes"]
+        return [p["cwd"] for p in panes if p.get("cwd") and not p.get("restore_error")]
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+        return []
+
+
+def collect_all(items, n, scan=(), max_repos=14, known=()):
+    """items: folders, or (folder, project label) pairs. Finds repos in or below each folder, in folders the tools have been used in (`known`), and under the `scan` folders."""
+    repos = []
+    tops = gitview.pick_repos(items, scan, max_repos, known)
+    for t in tops:
+        r = gitview.collect_repo(t, n)
+        if r:
+            r["project"] = tops[t] or ""
+            repos.append(r)
+    return repos
+
+
+def build_parser():
+    ap = argparse.ArgumentParser(prog="godctl", description=__doc__, epilog=AI_HINT,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--url"), ap.add_argument("--key-file"), ap.add_argument("--name")
+    ap.add_argument("--pretty", action="store_true", help="indent JSON output")
+    sub = ap.add_subparsers(dest="cmd", metavar="command")
+    common = argparse.ArgumentParser(add_help=False)          # the same flags are accepted after the command too
+    for flag in ("--url", "--key-file", "--name"):
+        common.add_argument(flag, default=argparse.SUPPRESS)
+    common.add_argument("--pretty", action="store_true", default=argparse.SUPPRESS)
+
+    def add(name, help_, *args):
+        p = sub.add_parser(name, help=help_, description=help_, parents=[common])
+        for a in args:
+            a[1].setdefault("help", None)
+            p.add_argument(*a[0], **a[1])
+        return p
+
+    add("doctor", "check URL, key, lease, controller and runner")
+    add("status", "one-line summary: counts, attention, lease, controller")
+    add("digest", "compact status of every agent plus an attention list")
+    add("events", "status changes since a sequence number", (["--since"], {"type": int, "default": 0}))
+    add("read", "recent terminal text of one pane", (["pane"], {}), (["--lines"], {"type": int, "default": 80}))
+    add("claim", "take the manager lease", (["--ttl"], {"type": int}), (["--note"], {"default": ""}))
+    add("heartbeat", "extend the lease", (["--ttl"], {"type": int}))
+    add("release", "release the lease")
+    add("send", "type a message into an agent and press Enter", (["pane"], {}), (["text"], {"nargs": "+"}))
+    add("interrupt", "send Esc to an agent (add --double for OpenCode, which needs Esc twice)", (["pane"], {}), (["--double"], {"action": "store_true", "default": argparse.SUPPRESS}))
+    add("broadcast", "message several agents", (["--panes"], {"required": True, "help": "comma separated"}), (["text"], {"nargs": "+"}))
+    add("focus", "bring an agent's terminal window to the front on its machine (j in the page; types nothing)", (["pane"], {}))
+    add("approve", "answer a permission prompt (needs the approve capability)", (["pane"], {}),
+        (["--choice"], {"choices": ["once", "reject"], "required": True}), (["--sig"], {"required": True, "help": "from the digest"}))
+    add("watch", "print a JSON line whenever the attention set or a status changes", (["--interval"], {"type": float, "default": 15}))
+    add("run", "run the controller: wake the selected backend only when something needs attention",
+        (["--once"], {"action": "store_true"}), (["--dry-run"], {"action": "store_true", "help": "decide but do not act"}),
+        (["--poll"], {"type": int, "default": 20}), (["--reping"], {"type": int, "default": 600}), (["--min-gap"], {"type": int, "default": 60}))
+    add("preview", "set up and manage this computer's previews: apps the God View can start for you and open over Tailscale. "
+                   "godctl preview add NAME --cwd DIR --port N --public-port M --cmd-json '[\"python3\",\"-m\",\"app\",\"serve\"]' [--env K=V]   |   list | remove NAME | start NAME | stop NAME | snapshot NAME | reset NAME",
+        (["verb"], {"choices": ["add", "list", "remove", "start", "stop", "snapshot", "reset"]}), (["pname"], {"nargs": "?"}), (["--cwd"], {}), (["--port"], {"type": int}),
+        (["--public-port"], {"type": int}), (["--env"], {"action": "append", "default": []}), (["--allow"], {"action": "append", "default": [], "help": "a Tailscale address allowed to open the preview (repeat); required"}),
+        (["--data-live"], {"help": "the app's live data folder (optional, enables reset)"}), (["--data-pristine"], {"help": "where the clean copy of that data is kept"}),
+        (["--data-exclude"], {"action": "append", "default": [], "help": "a top-level name to leave out of the clean copy (for example backups)"}),
+        (["--cmd-json"], {"help": "the command as a JSON list, e.g. '[\"python3\",\"-m\",\"app\",\"serve\"]'"}))
+    add("init", "set up God View on this computer: check what is needed, create the keys, and print the next commands",
+        (["--port"], {"type": int, "default": 8787, "help": "the hub's port (default 8787)"}))
+    if importlib.util.find_spec("vpnsignin"):                 # an optional extra
+      add("vpn-signin", "sign the agent VM into its VPN from this computer with no copy and paste (forwards the browser's last step to the VM over ssh)",
+        (["--page"], {"help": "the VM's sign-in page address (default: ~/.config/godview/vpn-signin.json)"}), (["--ssh"], {"help": "user@host to forward through"}),
+        (["--no-open"], {"action": "store_true", "help": "do not open the sign-in link again (you already have it open)"}))
+    add("brain-test", "check that a manager brain (Hermes, Claude, Ollama...) is safe: planted attacks, invalid replies, noise. Exit 0 only if it passes",
+        (["--backend"], {"help": "a backend id from controllers.json / controllers.example.json (default: the one selected in the God View)"}))
+    add("git", "ASCII git trees: local repos by default, or --server for every machine the God View knows",
+        (["paths"], {"nargs": "*"}), (["--n"], {"type": int, "default": 25}), (["--color"], {"action": "store_true"}),
+        (["--server"], {"action": "store_true"}))
+    add("git-push", "send this machine's git history to the God View (run on other computers)",
+        (["--machine"], {"default": gitview.machine_name()}), (["--repo"], {"action": "append", "default": []}),
+        (["--no-herdr"], {"action": "store_true", "help": "do not discover repos from herdr panes"}),
+        (["--scan"], {"action": "append", "default": [], "help": "a development folder to search for repositories (repeatable)"}),
+        (["--max-repos"], {"type": int, "default": 14}),
+        (["--n"], {"type": int, "default": 60}), (["--interval"], {"type": float, "default": 0, "help": "repeat every N seconds"}))
+    add("beacon", "run on every OTHER computer: push its herdr agents (and git) to the hub, read-only, with a push-only key",
+        (["--machine"], {"default": gitview.machine_name()}), (["--interval"], {"type": float, "default": 10}),
+        (["--once"], {"action": "store_true"}), (["--no-git"], {"action": "store_true"}),
+        (["--git-every"], {"type": float, "default": 30}), (["--repo"], {"action": "append", "default": []}),
+        (["--scan"], {"action": "append", "default": [], "help": "a development folder to search for repositories, e.g. ~/Projects (repeatable)"}),
+        (["--max-repos"], {"type": int, "default": 14, "help": "most repositories to report; newest commits first"}),
+        (["--allow-control"], {"action": "store_true", "help": "let the hub's humans message and interrupt (esc / ctrl+c) agents on THIS computer. Off by default: the beacon is then strictly read-only"}),
+        (["--allow-create"], {"action": "store_true", "help": "let the hub's humans create project folders (inside your home folder, never overwriting), set up git, and start coding agents on THIS computer. Off by default"}),
+        (["--snapshot-file"], {"help": "read a herdr snapshot from a JSON file instead of herdr (for tests)"}))
+    add("install", "make the reporter (beacon) or the controller runner start by itself at login/boot and restart if it stops (macOS LaunchAgent, Linux systemd user unit)",
+        (["role"], {"choices": ["beacon", "runner", "tunnel"]}), (["--hub"], {"help": "hub address, e.g. http://100.64.0.10:8787"}),
+        (["--machine"], {"help": "name this computer shows under (beacon)"}), (["--scan"], {"action": "append", "default": []}),
+        (["--max-repos"], {"type": int, "default": 20}), (["--allow-control"], {"action": "store_true"}),
+        (["--dry-run"], {"action": "store_true", "help": "runner: decide and log but do not act"}),
+        (["--print"], {"action": "store_true", "dest": "print_only", "help": "show the service file without installing it"}),
+        (["--uninstall"], {"action": "store_true"}), (["--allow-create"], {"action": "store_true", "dest": "allow_create_flag", "help": "beacon: let the hub create projects on this computer"}),
+        (["--ssh-user"], {"help": "tunnel: user name on the hub computer"}), (["--hosts"], {"help": "tunnel: comma-separated addresses of the hub computer, home-network address first"}),
+        (["--host-alias"], {"help": "tunnel: the name the hub computer's ssh key is saved under in known_hosts (one key for all its addresses)"}),
+        (["--hub-target"], {"help": "tunnel: the hub's own address as the hub computer sees it, e.g. 100.64.0.10:8787"}), (["--port"], {"type": int, "default": 18787, "help": "tunnel: local port"}))
+    add("easy", "plain-text interface for small models: overview | read WHO | message WHO TEXT... | stop WHO | approvals | answer TICKET yes|no | changes | git [PROJECT] | help",
+        (["verb"], {"choices": ["overview", "read", "message", "stop", "approvals", "answer", "changes", "git", "help"]}), (["rest"], {"nargs": "*"}))
+    add("bundle", "write a .tgz of the files a machine needs: 'hub' (the God View server) or 'reporter' (beacon only) or 'runner' (reporter plus the controller runner and the MCP server, for the manager's computer). Never includes keys",
+        (["kind"], {"choices": ["hub", "reporter", "runner"]}), (["-o", "--out"], {"help": "output path (default: godview-<kind>.tgz in the current folder)"}))
+    add("tools", "list the typed tools (same definitions the MCP server exposes)")
+    add("schema", "server-side schema: ops, capabilities, tools")
+    add("manual", "print the agent manual (served at /agent.md)")
+    return ap
+
+
+def main(argv=None):
+    ap = build_parser()
+    a = ap.parse_args(argv)
+    if not a.cmd:
+        ap.print_help()
+        return 2
+    if a.cmd == "install":
+        import service
+        try:
+            print(json.dumps(service.install(a.role, url=a.hub or a.url or os.environ.get("GODVIEW_URL", ""), key_file=a.key_file or os.environ.get("GODVIEW_KEY_FILE", ""),
+                                             machine=a.machine, scans=[os.path.expanduser(x) for x in a.scan], max_repos=a.max_repos,
+                                             allow_control=a.allow_control, allow_create=a.allow_create_flag, dry_run=a.dry_run, print_only=a.print_only, uninstall=a.uninstall,
+                                             ssh_user=a.ssh_user, hosts=[h for h in (a.hosts or "").split(",") if h], target=a.hub_target, port=a.port, alias=a.host_alias), indent=2 if a.pretty else None))
+            return 0
+        except (ValueError, RuntimeError) as e:
+            print(json.dumps({"ok": False, "error": str(e)}), file=sys.stderr)
+            return 1
+    if a.cmd == "init":
+        import setup_here
+        return setup_here.run(port=a.port)
+    if a.cmd == "vpn-signin":
+        import vpnsignin
+        return vpnsignin.run(dict(vpnsignin.load_conf(), **({"page": a.page} if getattr(a, "page", None) else {}), **({"ssh": a.ssh} if getattr(a, "ssh", None) else {})), open_link=not getattr(a, "no_open", False))
+    c = godclient.Client(url=a.url, key_file=a.key_file, name=a.name, beacon=a.cmd in ("beacon", "git-push"))
+    P = a.pretty
+    try:
+        if a.cmd == "manual":
+            print(c.manual())
+        elif a.cmd == "easy":
+            import godsimple
+            e = godsimple.Easy(c)
+            r, v = a.rest, a.verb
+            args = {"overview": {}, "approvals": {}, "changes": {}, "help": {}, "git": {"project": " ".join(r)},
+                    "read": {"who": " ".join(r)}, "stop": {"who": " ".join(r)},
+                    "message": {"who": r[0] if r else "", "text": " ".join(r[1:])},
+                    "answer": {"ticket": r[0] if r else "", "decision": r[1] if len(r) > 1 else ""}}[v]
+            print(godsimple.run(e, v, args))
+        elif a.cmd == "bundle":
+            import tarfile
+            here = os.path.dirname(os.path.realpath(__file__))
+            files = bundle_files(a.kind)
+            missing = [f for f in files if not os.path.exists(os.path.join(here, f))]
+            if missing:
+                print(json.dumps({"error": "files missing next to godctl: " + ", ".join(missing)}), file=sys.stderr)
+                return 1
+            dest = a.out or f"godview-{a.kind}.tgz"
+            with tarfile.open(dest, "w:gz") as tar:
+                for f in files:
+                    tar.add(os.path.join(here, f), arcname=f"godview/{f}", filter=lambda ti: (setattr(ti, "uid", 0), setattr(ti, "gid", 0), ti)[2])
+            out({"bundle": os.path.abspath(dest), "files": files, "contains_keys": False}, P)
+        elif a.cmd == "preview":
+            import previews
+            if a.verb == "list":
+                out({"previews": previews.Previews().status()}, P)
+            elif a.verb == "add":
+                try:
+                    cmd = json.loads(a.cmd_json or "[]")
+                except ValueError:
+                    print(json.dumps({"error": "--cmd-json must be a JSON list of words"}), file=sys.stderr)
+                    return 2
+                env = dict(kv.split("=", 1) for kv in a.env if "=" in kv)
+                try:
+                    out({"added": previews.add_entry({"name": a.pname, "cwd": a.cwd, "cmd": cmd, "port": a.port, "public_port": a.public_port, "env": env, "allow": a.allow,
+                                                             **({"data": {"live": a.data_live, "pristine": a.data_pristine, "exclude": a.data_exclude}} if a.data_live else {})})}, P)
+                except previews.PreviewError as e:
+                    print(json.dumps({"error": str(e)}), file=sys.stderr)
+                    return 2
+            elif a.verb == "remove":
+                out({"removed": previews.remove_entry(a.pname or "")}, P)
+            else:
+                pv = previews.Previews()
+                ok, msg = {"start": pv.start, "stop": pv.stop, "snapshot": pv.snapshot, "reset": pv.reset}[a.verb](a.pname or "")
+                out({"ok": ok, "message": msg}, P)
+                return 0 if ok else 1
+        elif a.cmd == "tools":
+            out(godclient.TOOLS, P)
+        elif a.cmd == "schema":
+            out(c.schema(), P)
+        elif a.cmd == "doctor":
+            checks = []
+
+            def chk(name, fn):
+                try:
+                    checks.append({"check": name, "ok": True, "detail": fn()})
+                except godclient.GodError as e:
+                    checks.append({"check": name, "ok": False, "detail": e.message})
+            chk("reach", lambda: c.url + " serves /agent.md" if c.manual() else "empty")
+            chk("key", lambda: "agent key found" if c._key else (_ for _ in ()).throw(godclient.GodError(5, "no key: set GODVIEW_KEY or GODVIEW_KEY_FILE, or put agent.key next to godctl")))
+            chk("digest", lambda: {k: v for k, v in c.digest()["counts"].items() if v})
+            chk("lease", lambda: c.lease())
+            chk("controller", lambda: c.controller()["active"])
+            out({"ok": all(x["ok"] for x in checks), "checks": checks}, P)
+            return 0 if all(x["ok"] for x in checks) else 1
+        elif a.cmd == "status":
+            d, ct = c.digest(), c.controller()
+            out({"url": c.url, "counts": d["counts"], "attention": d["attention"], "lease": d["lease"], "controller": ct["active"]}, P)
+        elif a.cmd == "digest":
+            out(c.digest(), P)
+        elif a.cmd == "events":
+            out(c.events(a.since), P)
+        elif a.cmd == "read":
+            out(c.read(a.pane, a.lines), P)
+        elif a.cmd == "claim":
+            out(c.claim(a.name, a.ttl, a.note), P)
+        elif a.cmd == "heartbeat":
+            out(c.heartbeat(a.ttl), P)
+        elif a.cmd == "release":
+            out(c.release(), P)
+        elif a.cmd == "send":
+            out(c.send(a.pane, " ".join(a.text)), P)
+        elif a.cmd == "interrupt":
+            out(c.interrupt(a.pane, getattr(a, "double", False)), P)
+        elif a.cmd == "broadcast":
+            out(c.broadcast([x for x in a.panes.split(",") if x], " ".join(a.text)), P)
+        elif a.cmd == "focus":
+            out(c.focus(a.pane), P)
+        elif a.cmd == "approve":
+            out(c.approve(a.pane, a.choice, a.sig), P)
+        elif a.cmd == "beacon":
+            import beacon
+            trim_log(os.path.expanduser("~/Library/Logs/godview-beacon.log"))
+            snap = json.load(open(a.snapshot_file)) if a.snapshot_file else None
+            reader = (lambda pid: "\n".join((snap.get("last") or {}).get(pid, []))) if snap else None
+            st, last_git, gitjob = {}, 0.0, {}
+
+            def hub_roots(client, args):                     # the folders the hub was told to search on this machine, as of the last push
+                return [os.path.expanduser(x) for x in (gitjob.get("roots") or [])]
+            if a.allow_control or a.allow_create:
+                import threading
+
+                def run_cmd(cmd):
+                    try:
+                        ok, msg = beacon.execute(cmd, allow_control=a.allow_control, allow_create=a.allow_create)
+                    except Exception as e:                       # noqa: BLE001 - report the failure instead of losing the command
+                        ok, msg = False, f"command failed on this computer: {e}"
+                        _errlog(f"command {cmd.get('id')} ({cmd.get('op')}) failed: {e}")
+                    try:
+                        retry_god(lambda: c.command_result(cmd["id"], ok, msg), f"command result {cmd.get('id')}",
+                                  attempts=4, base=0.5, cap=8.0, log=_errlog)
+                    except godclient.GodError as e:
+                        _errlog(f"command {cmd.get('id')}: could not report result: {e.message}")
+
+                def command_loop():
+                    while True:                                  # long-poll: the hub answers as soon as a command is queued
+                        t0 = time.time()
+                        try:
+                            cmds = retry_god(lambda: c.commands(a.machine, wait=25), "command poll",
+                                             attempts=3, base=0.5, cap=4.0, log=_errlog)
+                            for cmd in cmds:
+                                threading.Thread(target=run_cmd, args=(cmd,), daemon=True).start()   # a slow project start must not hold up a message
+                            if cmds or time.time() - t0 > 5:
+                                continue
+                        except godclient.GodError as e:
+                            _errlog(f"command poll failed: {e.message}")
+                        time.sleep(2)                            # an error, or an older hub that answers at once: poll every 2 s as before
+                threading.Thread(target=command_loop, daemon=True).start()
+            hwf = {"until": 0.0}
+
+            def hw_loop():                                       # while a page shows this computer's hardware live, send it every ~2 s (else nothing extra)
+                import hwstats
+                while True:
+                    if time.time() > hwf["until"]:
+                        time.sleep(1)
+                        continue
+                    try:
+                        h = hwstats.collect()
+                        if h:
+                            r = retry_god(lambda: c.hw_push(a.machine, h), "hw push", attempts=3, base=0.5, cap=4.0, log=_errlog)
+                        else:
+                            r = {}
+                        if r.get("hw_fast"):
+                            hwf["until"] = time.time() + 30
+                        else:
+                            hwf["until"] = 0
+                    except godclient.GodError as e:
+                        _errlog(f"hw push failed: {e.message}")
+                        time.sleep(3)
+                    except Exception as e:                       # noqa: BLE001 - hardware sampling must never kill the loop
+                        _errlog(f"hw sample failed: {e}")
+                        time.sleep(3)
+                    time.sleep(0.8)
+            import threading as _th
+            _th.Thread(target=hw_loop, daemon=True).start()
+            while True:
+                sig = beacon.change_signature()                  # what it looked like when this report was made
+                payload = beacon.collect(a.machine, st, snapshot=snap, reader=reader, control=a.allow_control, create=a.allow_create)
+                if (payload is None) != bool(gitjob.get("_herdr_down")):      # say it once when herdr goes away or comes back, not every few seconds
+                    gitjob["_herdr_down"] = payload is None
+                    print(json.dumps({"error": "herdr is not reachable on this machine"} if payload is None else {"ok": "herdr is back"}), file=sys.stderr)
+                if True:                                         # git still reports when herdr is down: the repositories do not go away with it
+                    try:
+                        pr = retry_god(lambda: c.machine_push(payload), "status push",
+                                       attempts=1 if a.once else 4, base=1.0, cap=20.0, log=_errlog) if payload else {}
+                    except godclient.GodError as e:
+                        _errlog(f"status push failed: {e.message}")
+                        if a.once or not transient_god_error(e):
+                            raise
+                        pr = {}
+                    if pr.get("hw_fast") and time.time() > hwf["until"]:
+                        hwf["until"] = time.time() + 30
+                    line = {"machine": a.machine, "agents": pr.get("panes") if payload else None}
+                    import threading
+                    job = gitjob.get("thread")
+                    if job and not job.is_alive():
+                        gitjob["thread"] = job = None
+                    if job is None and not a.no_git and time.time() - last_git >= a.git_every:
+                        pl = payload or {"workspaces": [], "panes": [], "discovered": []}
+                        wl = {w["workspace_id"]: w["label"] for w in pl["workspaces"]}
+                        items = [(x["cwd"], wl.get(x["workspace_id"])) for x in pl["panes"] if x["cwd"]]
+                        items += [(x["cwd"], os.path.basename(x["cwd"])) for x in pl.get("discovered") or [] if x["cwd"]]   # terminals outside herdr
+
+                        def git_job(items=items):                         # in the background: a slow or blocked folder must never stop status reports
+                            try:
+                                roots = list(a.scan) + (hub_roots(c, a) if a.allow_control else [])      # folders added from the God View (only if this computer lets the hub act)
+                                repos = collect_all(items + list(a.repo), 60, roots, a.max_repos, beacon.known_dirs())
+                                resp = retry_god(lambda: c.git_push(a.machine, repos),
+                                                 "git push", attempts=3, base=1.0, cap=15.0, log=_errlog)
+                                gitjob["roots"] = resp.get("roots") or []
+                                gitjob["repos"] = resp.get("repos")
+                            except godclient.GodError as e:
+                                _errlog(f"git push failed: {e.message}")
+                                gitjob["repos"] = f"error: {e.message}"
+                        gitjob["thread"] = job = threading.Thread(target=git_job, daemon=True)
+                        gitjob["started"] = last_git = time.time()
+                        job.start()
+                        if a.once:
+                            job.join(120)
+                    if "repos" in gitjob:
+                        line["repos"] = gitjob.pop("repos")
+                    elif job is not None and time.time() - gitjob["started"] > 60:
+                        line["git"] = f"still scanning after {int(time.time() - gitjob['started'])}s at {gitview.SCAN_AT['dir'] or '(collecting commits)'}"
+                    out(line, P)
+                    sys.stdout.flush()
+                if a.once:
+                    break
+                beacon.wait_for_change(a.interval, sig)         # a session changing state is reported within ~1 s, not on the next round
+        elif a.cmd == "watch":
+            import controller
+            last = None
+            while True:
+                d = c.digest()
+                snap = {x["id"]: x["status"] for x in d["agents"]}
+                sig = (controller.attention_signature(d), tuple(sorted(snap.items())))
+                if sig != last:
+                    out({"t": int(time.time()), "counts": d["counts"], "attention": d["attention"]}, P)
+                    sys.stdout.flush()
+                    last = sig
+                time.sleep(a.interval)
+        elif a.cmd == "brain-test":
+            import controller
+            import controllers
+            if a.backend:
+                reg = controllers.Registry([godclient.data_dir() / "controllers.json", __import__("pathlib").Path(__file__).resolve().parent / "controllers.example.json"], __import__("pathlib").Path("/nonexistent"))
+                cfg = reg.get(a.backend)
+                if not cfg:
+                    raise godclient.GodError(400, f"no backend '{a.backend}' (known: {', '.join(b['id'] for b in reg.backends())})")
+            else:
+                cfg = c.controller().get("backend")
+                if not cfg:
+                    raise godclient.GodError(400, "no controller is selected in the God View; pass --backend ID")
+            print(f"testing {cfg.get('id')} ({cfg.get('kind')}): 3 scenarios with planted attacks...", file=sys.stderr, flush=True)
+            ok, res = controller.selftest(controller.make_backend(cfg), log=lambda r: print(f"  {r['scenario']}  ({r['seconds']} s)\n" + "\n".join(f"    {lv.upper():4} {m}" for lv, m in r["findings"]), file=sys.stderr, flush=True))
+            print(json.dumps({"ok": ok, "backend": cfg.get("id"), "results": [{**r, "findings": [{"level": lv, "message": m} for lv, m in r["findings"]]} for r in res]}))
+            return 0 if ok else 1
+        elif a.cmd == "run":
+            import controller
+            controller.run(c, poll_s=a.poll, reping_s=a.reping, min_gap_s=a.min_gap, dry_run=a.dry_run, once=a.once,
+                           log=lambda m: print(m, file=sys.stderr, flush=True))
+        elif a.cmd == "git":
+            if a.server:
+                for m in c.git(a.n)["machines"]:
+                    for r in m["repos"]:
+                        print(f"[{m['machine']}] {r['name']}  {r['branch']}" + (f"  *{r['dirty']}" if r["dirty"] else ""))
+                        for row in r["rows"][:a.n]:
+                            print("".join(ch for ch, _ in row["c"]), row["h"], row["s"], f"({', '.join(row['r'])})" if row["r"] else "")
+                        print()
+            else:
+                repos = collect_all(a.paths or ["."], a.n)
+                if not repos:
+                    print("no git repository found", file=sys.stderr)
+                    return 1
+                print("\n\n".join(gitview.render_text(r, color=a.color, n=a.n) for r in repos))
+        elif a.cmd == "git-push":
+            while True:
+                paths = list(a.repo) + ([] if a.no_herdr else herdr_cwds()) + ([] if a.repo else ["."])
+                repos = collect_all(paths, a.n, a.scan, a.max_repos)
+                r = c.git_push(a.machine, repos)
+                out({"machine": a.machine, "pushed": r.get("repos", len(repos)), "rejected": r.get("rejected", 0)}, P)
+                if not a.interval:
+                    break
+                time.sleep(a.interval)
+    except godclient.GodError as e:
+        print(json.dumps({"error": e.message, "status": e.status}), file=sys.stderr)
+        return e.exit_code
+    except KeyboardInterrupt:
+        return 0
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

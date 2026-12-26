@@ -1,0 +1,16 @@
+#!/bin/sh
+# Keep an SSH tunnel to the God View hub alive, so a computer that cannot use Tailscale (for example while a full-tunnel VPN is on) can still reach it.
+# usage: godview-tunnel USER LOCAL_PORT HUB_ADDRESS:PORT HOST [HOST...]
+# Each HOST is tried in turn (put the home-network address first, the Tailscale address second); when the connection drops it starts again.
+# All of them are the same computer: set GODVIEW_TUNNEL_ALIAS to the name its host key is saved under in known_hosts, so one key covers every address.
+# Then point the reporter and runner at http://127.0.0.1:LOCAL_PORT. Nothing is exposed: the forward listens on this computer only.
+user=$1; lport=$2; target=$3; shift 3
+[ -n "$user" ] && [ -n "$lport" ] && [ -n "$target" ] && [ $# -gt 0 ] || { echo "usage: godview-tunnel USER LOCAL_PORT HUB_ADDRESS:PORT HOST [HOST...]" >&2; exit 2; }
+while :; do
+  for h in "$@"; do
+    case "$h" in 10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) ct=3 ;; *) ct=8 ;; esac     # a home-network address answers in milliseconds; give up on it quickly
+    ssh -N -o BatchMode=yes -o StrictHostKeyChecking=yes ${GODVIEW_TUNNEL_ALIAS:+-o HostKeyAlias=$GODVIEW_TUNNEL_ALIAS} -o ExitOnForwardFailure=yes \
+        -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ConnectTimeout=$ct -L "127.0.0.1:$lport:$target" "$user@$h"
+  done
+  sleep 10
+done

@@ -1,0 +1,12 @@
+{
+  "label": "Horizon LLM box",
+  "host": "192.168.1.75",
+  "port": 8006,
+  "node": "pve",
+  "vmid": 100,
+  "kind": "qemu",
+  "token_id": "godview@pve!restart",
+  "token_env": "GODVIEW_PVE_TOKEN",
+  "watch": {"enabled": false, "machine": "horizon-llm", "offline_min": 20, "step_min": 15},
+  "fingerprint": "sha256 of the Proxmox certificate, e.g. from: openssl s_client -connect 192.168.1.75:8006 </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256"
+}

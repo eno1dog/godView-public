@@ -1,0 +1,10 @@
+{
+  "provider": "my-lab",
+  "default_model": "glm-5.3",
+  "label": "My lab",
+  "note": "Connect to the lab VPN first.",
+  "check_url": "https://llm.example.edu/v1/models",
+  "fallback_models": [
+    "glm-5.3"
+  ]
+}

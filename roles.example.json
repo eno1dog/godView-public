@@ -1,0 +1,10 @@
+{
+  "relay_machines": [
+    "gpu-box"
+  ],
+  "protected_names": [
+    "my-dashboard"
+  ],
+  "person": "you",
+  "branch_prefix": "assistant"
+}

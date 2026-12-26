@@ -1,0 +1,19 @@
+# Hub on a Linux server (for example homeserver). Install as a user service:
+#   mkdir -p ~/.config/systemd/user && cp godview-hub.service ~/.config/systemd/user/
+#   edit TAILSCALE_IP below, then:  systemctl --user daemon-reload && systemctl --user enable --now godview-hub
+#   loginctl enable-linger $USER     # keep it running when you are logged out
+# Run `python3 server.py --set-password` once in the godview folder first: a network bind refuses to start without it.
+# To keep keys, settings and history apart from the code, stop the hub, copy *.key *.json *.strict actions.log to the new
+# folder, and add under [Service]:  Environment=GODVIEW_DATA=%h/.local/share/godview-hub
+[Unit]
+Description=God View hub
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/godview
+ExecStart=/usr/bin/python3 server.py --port 8787 --bind TAILSCALE_IP
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
