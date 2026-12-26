@@ -969,7 +969,10 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
                 return True, fit_json({"error": "no OpenCode session found for that pane" if not sid else "transcript not found yet", "tool": "opencode"})
             return True, fit_json(dict(conv, tool="opencode", replace=True))
         since = args.get("since")
-        r = transcripts.read(p.get("agent") or "", (p.get("agent_session") or {}).get("value"), p.get("cwd") or "",
+        sid = (p.get("agent_session") or {}).get("value")
+        if p.get("agent") == "claude" and not sid:
+            sid = transcripts.claude_pane_session(pane, home)
+        r = transcripts.read(p.get("agent") or "", sid, p.get("cwd") or "",
                              since=int(since) if isinstance(since, int) and since >= 0 else None)
         return True, fit_json(r)
     if op == "read_screen":                                          # what the terminal shows right now

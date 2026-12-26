@@ -10,6 +10,7 @@ Reads are incremental: `next` is a byte offset to pass back as `since`, so a pol
 import json
 import os
 import re
+import subprocess
 from datetime import datetime
 from pathlib import Path
 
@@ -84,6 +85,37 @@ def claude_file(session_id, cwd, home=None):
         return next((home / ".claude" / "projects").glob(f"*/{session_id}.jsonl"), None)
     except OSError:
         return None
+
+
+def _pane_of(pid):
+    """The herdr pane a process was started in, or None. Only that one value is taken from its environment."""
+    try:
+        f = Path(f"/proc/{int(pid)}/environ")
+        if f.parent.parent.is_dir() and f.parent.parent.joinpath("self").exists():
+            words = f.read_bytes().decode("utf-8", "ignore").split("\0")
+        else:
+            words = subprocess.run(["ps", "-E", "-ww", "-o", "command=", "-p", str(int(pid))], capture_output=True, text=True, timeout=5).stdout.split()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return next((w[len("HERDR_PANE_ID="):] for w in reversed(words) if w.startswith("HERDR_PANE_ID=")), None)
+
+
+def claude_pane_session(pane, home=None, pane_of=_pane_of):
+    """The session a pane's Claude Code is in, when herdr can't say (its hook was not installed when that Claude started).
+
+    Claude Code keeps ~/.claude/sessions/<pid>.json for each running session. Never guesses: the process itself has to
+    name this pane.
+    """
+    home, found = Path(home) if home else Path.home(), []
+    for f in (home / ".claude" / "sessions").glob("*.json"):
+        try:
+            d = json.loads(f.read_text())
+            pid, sid = int(d["pid"]), str(d["sessionId"])
+            if pane and SAFE_ID.match(sid) and pane_of(pid) == pane:
+                found.append((d.get("startedAt") or 0, sid))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return max(found)[1] if found else None
 
 
 def codex_file(session_id, cwd, home=None, limit=80):

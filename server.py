@@ -2830,6 +2830,8 @@ def chat_view(q):
             return 404, {"error": "no OpenCode session found for that pane", "tool": tool}
         r = load_conversation(sid, None, 40) or {}
         return 200, {"tool": tool, "session": sid, "messages": r.get("messages", []), "more": r.get("more", False), "replace": True}
+    if tool == "claude" and not sid:
+        sid = transcripts.claude_pane_session(pane)
     r = transcripts.read(tool, sid, p.get("cwd") or "", since=since)
     return (404 if r.get("error") else 200), r
 

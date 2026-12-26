@@ -5,6 +5,7 @@
 - Sign-in for apps: each phone gets its own token, which can be listed and revoked (`/api/app/login`, `/api/app/devices`, `/api/app/revoke`).
 - Notifications for the iPhone app, sent straight from the hub to Apple with your own developer key (`apns.json`, see DEPLOY.md). Each phone chooses its own events; the limits and quiet hours are shared with the web push.
 - Chat shows messages sent to Claude Code while it was working.
+- Chat finds a Claude Code session that was started before herdr's hook was installed.
 - A request can be answered from its notification: the app fetches it from the hub, so its text still never goes to Apple.
 - `GET /api/app/home`: the pet, plan limits and counts, for the iPhone and iPad app and its widget.
 
