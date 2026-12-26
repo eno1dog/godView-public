@@ -7,6 +7,7 @@
 - Chat shows messages sent to Claude Code while it was working.
 - Chat finds a Claude Code session that was started before herdr's hook was installed.
 - A request can be answered from its notification: the app fetches it from the hub, so its text still never goes to Apple.
+- `GET /api/app/sync` waits for a change, so every phone and tablet shows it at once. Devices share what you have read, what you hid and half-written messages. Answers to the app are compressed.
 - `GET /api/app/home`: the pet, plan limits and counts, for the iPhone and iPad app and its widget.
 
 ## 0.1.0

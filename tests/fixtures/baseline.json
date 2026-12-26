@@ -5,6 +5,7 @@
    "agent_scan.py",
    "alerts.py",
    "apns.py",
+   "appsync.py",
    "assistants.example.json",
    "auth.py",
    "beacon.py",

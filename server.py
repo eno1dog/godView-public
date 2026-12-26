@@ -9,6 +9,7 @@ reports. Nothing is cached or stored on disk.
 """
 import argparse
 import errno
+import gzip
 import hashlib
 import tempfile
 import shutil
@@ -35,6 +36,7 @@ import beacon  # noqa: E402
 import agent_scan
 import alerts
 import apns
+import appsync
 import webpush
 import proxmox
 import loops
@@ -103,6 +105,7 @@ PENDING = {}                       # command id -> {"event": Event, "ok": bool|N
 CMD_LOCK = threading.Lock()
 CMD_READY = {}                     # machine -> Event set when a command is queued (wakes the reporter's long-poll)
 CMD_LONGPOLL_MAX = 30
+APP_WAIT_MAX = 25                  # how long the app's request for changes is held
 CMD_WAIT_S = 10                    # how long a human click waits for the remote machine to report back
 CMD_QUEUE_MAX = 32                 # queued commands kept per machine; the oldest are dropped (and their waiters told) beyond this
 CMD_ARGS_MAX = 200_000             # serialized args size cap for one remote command
@@ -114,6 +117,7 @@ LOCAL_TRUSTED = False              # a loopback listener runs beside a network b
 AUTH_RECORD = None
 SESSIONS = auth.Sessions()
 DEVICES = auth.Devices()           # phones and tablets signed in with the app
+SHARED = appsync.Shared()          # what those devices keep the same: read, hidden, half-written messages
 LIMITER = auth.LoginLimiter()
 from urllib.parse import parse_qs as _pq  # noqa: E402
 AUDIT_FILE = DATA / "actions.log"
@@ -887,6 +891,18 @@ def remote_prompts():
     return out
 
 
+def live_signature():
+    """Every agent's state right now, for telling the app about a change. None when this computer's herdr didn't answer."""
+    ok, d = herdr("api", "snapshot", timeout=5)
+    if not ok and not herdr_missing(d):
+        return None
+    now = time.time()
+    here = appsync.signature(d["result"]["snapshot"].get("panes")) if ok else ()
+    return here, tuple((name, now - rec["t"] <= STALE_S, appsync.signature(rec["data"].get("panes"))) for name, rec in sorted(MACHINES.items())), \
+        appsync.signature([], remote_prompts())
+
+
+LIVE = appsync.Live(live_signature, SHARED)
 ALERTS = alerts.Alerts(DATA / "alerts.json")
 ALERTS.relay = lambda machine, title, text: remote_op(machine, "notify_text", {"text": f"{title}: {text}"}, wait=70)
 PUSH = webpush.WebPush(DATA / "push.json")
@@ -3232,6 +3248,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, code, body, ctype="application/json"):
         raw = body if isinstance(body, bytes) else json.dumps(body).encode()
+        # Only for the app: a page someone else can make a browser load must not have its size give away what is in it.
+        if len(raw) > 2000 and "gzip" in (self.headers.get("Accept-Encoding") or "") and self._device() is not None:
+            raw = gzip.compress(raw, 5)
+            self._extra = [*getattr(self, "_extra", []), ("Content-Encoding", "gzip")]
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(raw)))
@@ -3285,6 +3305,23 @@ class Handler(BaseHTTPRequestHandler):
             if d is None:
                 return self._send(502, {"error": "herdr snapshot failed"})
             return self._send(200, {"pet": pet_digest(d), "limits": plan_limits_digest(), "counts": d.get("counts") or {}})
+        if u.path == "/api/app/sync":                     # held open until an agent or something shared changes, so every device hears at once
+            q = parse_qs(u.query)
+            try:
+                wait = max(0.0, min(float(q.get("wait", ["0"])[0]), APP_WAIT_MAX))
+            except ValueError:
+                wait = 0.0
+            if not wait >= 0:                             # "nan"
+                wait = 0.0
+            agents, rev = LIVE.wait(q.get("agents", [""])[0], q.get("rev", [""])[0], wait)
+            if not self._authed():                        # signed out while it waited
+                return self._send(401, {"error": "sign in required"})
+            out = {"agents": agents, "rev": rev, "device": (self._device() or {}).get("id")}
+            try:
+                return self._send(200, out if rev == q.get("rev", [""])[0] else {**out, "shared": SHARED.view()})
+            except (BrokenPipeError, ConnectionResetError):      # the app was put away while it waited
+                self.close_connection = True
+                return
         if u.path == "/api/app/push":                     # can this hub notify the app, and does this device want it
             me = (self._device() or {}).get("id")
             why = APNS.problem()
@@ -3605,6 +3642,19 @@ class Handler(BaseHTTPRequestHandler):
         audit("push_config", {"choice": "app_on" if target else "app_off"}, self)
         return self._send(200, {"ok": True, "on": bool(target)})
 
+    def _app_sync(self):
+        """Take in what changed on one device: read, hidden, half-written messages. Never logged."""
+        b, me = self._read_json(), self._device()
+        if b is None or me is None:
+            return self._send(400, {"ok": False, "error": "only a device signed in with the app can do this"})
+        try:
+            SHARED.merge(b, me["id"], time.time())
+        except appsync.SyncError as e:
+            return self._send(400, {"ok": False, "error": str(e)})
+        except OSError:
+            return self._send(500, {"ok": False, "error": "the hub could not save that"})
+        return self._send(200, {"ok": True})
+
     def _app_revoke(self):
         """Sign out the device with this id, or the one asking when no id is given."""
         b = self._read_json()
@@ -3637,6 +3687,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, {"error": "forbidden"})
         if self.path == "/api/app/push":
             return self._app_push()
+        if self.path == "/api/app/sync":
+            return self._app_sync()
         if self.path == "/api/app/revoke":
             return self._app_revoke()
         if self.path == "/api/route":
@@ -3887,7 +3939,10 @@ class Handler(BaseHTTPRequestHandler):
         body = self._read_json()
         if body is None:
             return self._send(400, {"ok": False, "error": "invalid request: bad JSON"})
-        return self._action(body)
+        try:
+            return self._action(body)
+        finally:
+            LIVE.acted()
 
     def _read_json(self):
         limit = 4_000_000 if self.path == "/api/agent/git" else 100_000        # a full git history is much larger than a status update
@@ -4569,12 +4624,13 @@ def main():
     ap.add_argument("--auth", action="store_true", help="require the password even on loopback")
     ap.add_argument("--set-password", action="store_true", help="set the login password and exit")
     args = ap.parse_args()
-    global AUTH_ON, AUTH_RECORD, LOCAL_TRUSTED, SESSIONS, DEVICES
+    global AUTH_ON, AUTH_RECORD, LOCAL_TRUSTED, SESSIONS, DEVICES, SHARED
     if args.set_password:
         sys.exit(auth.set_password_interactive())
     SESSIONS = auth.Sessions(path=auth.sessions_path())     # kept on disk: a remembered phone stays signed in across restarts
     AUTH_RECORD = auth.load_record()
     DEVICES = auth.Devices(path=auth.devices_path(), record=AUTH_RECORD)
+    SHARED = LIVE.shared = appsync.Shared(DATA / "app_shared.json")
     problem = auth.check_bind(args.bind, args.auth, AUTH_RECORD is not None)
     if problem:
         print("error: " + problem, file=sys.stderr)

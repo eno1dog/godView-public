@@ -1,0 +1,161 @@
+"""What the phone and tablet app keeps the same on every device, and how a device hears at once that something changed.
+
+Shared: which agents you have looked at and when, which you hid, and messages you have half written. What you read and hid
+is kept in one owner-only file. Half-written messages stay in memory: they are gone after a hub restart, and never logged.
+"""
+import json
+import os
+import re
+import secrets
+import threading
+import time
+from pathlib import Path
+
+MAX_ITEMS = 500
+MAX_DRAFTS = 50
+DRAFT_MAX = 20_000
+DRAFT_TTL = 86400
+OPENED_TTL = 7 * 86400
+
+
+class SyncError(ValueError):
+    pass
+
+
+def _pane(x):
+    if not isinstance(x, str) or not 0 < len(x) <= 200 or not x.isprintable():
+        raise SyncError("bad agent id")
+    return x
+
+
+def _when(x, now):
+    """A time from a device, never later than now: one wrong clock must not mark future work as read."""
+    if isinstance(x, bool) or not isinstance(x, (int, float)) or not x >= 0:
+        raise SyncError("bad time")
+    return min(float(x), now)
+
+
+def _group(changes, key, limit):
+    d = {} if changes.get(key) is None else changes[key]
+    if not isinstance(d, dict) or len(d) > limit:
+        raise SyncError(f"bad {key}")
+    return d
+
+
+def _newest(d, limit, by):
+    return dict(sorted(d.items(), key=by)[-limit:])
+
+
+class Shared:
+    def __init__(self, path=None):
+        self.path, self._lock = Path(path) if path else None, threading.Lock()
+        self.rev = 0
+        self._cleared, self._opened, self._hidden, self._drafts = 0.0, {}, {}, {}
+        if self.path:
+            self._load()
+
+    def _load(self):
+        try:
+            d = json.loads(self.path.read_text())
+            self._cleared = float(d["cleared"])
+            self._opened = {str(k): float(v) for k, v in d["opened"].items()}
+            self._hidden = {str(k): str(v) for k, v in d["hidden"].items()}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            self._cleared, self._opened, self._hidden = 0.0, {}, {}
+
+    def _save_locked(self):
+        if not self.path:
+            return
+        tmp = self.path.with_name(self.path.name + "." + secrets.token_hex(4) + ".tmp")
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w") as f:
+                json.dump({"cleared": self._cleared, "opened": self._opened, "hidden": self._hidden}, f)
+            os.replace(tmp, self.path)
+        except OSError:
+            tmp.unlink(missing_ok=True)
+            raise
+
+    def merge(self, changes, device, now):
+        """Take in one device's changes. Read marks only move forward; for the rest the last change wins. Nothing is
+        taken if any part of it is wrong."""
+        if not isinstance(changes, dict):
+            raise SyncError("bad changes")
+        opened = {_pane(k): _when(v, now) for k, v in _group(changes, "opened", MAX_ITEMS).items()}
+        cleared = _when(changes.get("cleared") or 0, now)
+        hidden = {_pane(k): v for k, v in _group(changes, "hidden", MAX_ITEMS).items()}
+        if not all(v is None or isinstance(v, str) and len(v) <= 1000 for v in hidden.values()):
+            raise SyncError("bad hidden")
+        drafts = {_pane(k): v for k, v in _group(changes, "drafts", MAX_DRAFTS).items()}
+        if not all(isinstance(v, str) and len(v) <= DRAFT_MAX for v in drafts.values()):
+            raise SyncError("bad drafts")
+        with self._lock:
+            old = self._cleared, self._opened, self._hidden
+            self._cleared = max(self._cleared, cleared)
+            self._opened = {k: v for k, v in {**self._opened, **{k: max(v, self._opened.get(k, 0)) for k, v in opened.items()}}.items() if now - v < OPENED_TTL}
+            self._opened = _newest(self._opened, MAX_ITEMS, lambda kv: kv[1])
+            rest = {k: v for k, v in self._hidden.items() if k not in hidden}
+            self._hidden = dict(list({**rest, **{k: v for k, v in hidden.items() if v is not None}}.items())[-MAX_ITEMS:])
+            kept = old != (self._cleared, self._opened, self._hidden)
+            if kept:
+                try:
+                    self._save_locked()
+                except OSError:
+                    self._cleared, self._opened, self._hidden = old
+                    raise
+            new = {k: v for k, v in drafts.items() if v != (self._drafts.get(k) or {}).get("text", "")}
+            if kept or new:
+                self.rev += 1
+            for k, v in new.items():
+                self._drafts[k] = {"text": v, "by": device, "rev": self.rev, "t": now}      # an emptied one is kept too, so it empties elsewhere
+            self._drafts = _newest({k: v for k, v in self._drafts.items() if now - v["t"] < DRAFT_TTL}, MAX_DRAFTS, lambda kv: kv[1]["rev"])
+            return self.rev
+
+    def view(self):
+        with self._lock:
+            return {"rev": self.rev, "cleared": self._cleared, "opened": dict(self._opened), "hidden": dict(self._hidden),
+                    "drafts": {k: {x: v[x] for x in ("text", "by", "rev")} for k, v in self._drafts.items()}}
+
+
+def signature(panes, prompts=None):
+    """What a list of agents shows that is worth telling a device about at once. Many agents put a moving spinner in
+    front of their title, so only its words count."""
+    out = []
+    for p in panes or []:
+        if isinstance(p, dict) and p.get("agent_status"):
+            out.append((str(p.get("pane_id")), str(p.get("agent_status")), re.sub(r"^\W+", "", str(p.get("terminal_title") or p.get("title") or "")),
+                        p.get("revision") if p.get("agent_status") == "blocked" else None))
+    return tuple(sorted(out, key=repr)), tuple(sorted((k, str(v.get("sig"))) for k, v in (prompts or {}).items()))
+
+
+class Live:
+    """A tag that changes when any agent does. However many devices wait, the computers are looked at once per `every`
+    seconds, and never while nobody waits."""
+
+    def __init__(self, look, shared, every=0.4, clock=time.monotonic, sleep=time.sleep):
+        self.look, self.shared, self.every, self.clock, self.sleep = look, shared, every, clock, sleep
+        self._boot, self._lock = secrets.token_hex(4), threading.Lock()
+        self._at, self._sig, self._n, self._acts = None, None, 0, 0
+
+    def acted(self):
+        """Someone just did something from a device or a page: the others should look now."""
+        with self._lock:
+            self._acts += 1
+
+    def agents(self):
+        with self._lock:
+            if self._at is None or self.clock() - self._at >= self.every:
+                sig = self.look()
+                self._at = self.clock()
+                if sig is not None and sig != self._sig:          # None: this look failed, which is not news
+                    self._sig, self._n = sig, self._n + 1
+            return f"{self._boot}.{self._n}.{self._acts}"
+
+    def wait(self, agents, rev, seconds):
+        """The current (agents, rev), as soon as either differs from what the device has, or after `seconds`."""
+        end = self.clock() + seconds
+        while True:
+            now = self.agents(), f"{self._boot}.{self.shared.rev}"
+            if now != (agents, rev) or self.clock() >= end:
+                return now
+            self.sleep(max(0.01, min(self.every, end - self.clock())))
