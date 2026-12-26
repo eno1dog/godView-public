@@ -27,6 +27,8 @@ MIN_PASSWORD = 10
 SESSION_TTL = 12 * 3600          # seconds a login stays valid
 REMEMBER_TTL = 180 * 24 * 3600   # "keep me signed in": half a year, renewed while used, saved across hub restarts
 MAX_FAILS, WINDOW_S, LOCK_S = 5, 600, 60
+MAX_DEVICES = 20                 # phones and tablets signed in with the app
+DEVICE_PREFIX = "gvd_"           # an app token is recognizable, and never mistaken for an agent key
 COOKIE = "hw_session"
 
 
@@ -37,6 +39,10 @@ def config_path():
 
 def sessions_path():
     return config_path().with_name("sessions.json")
+
+
+def devices_path():
+    return config_path().with_name("devices.json")
 
 
 def hash_password(password, salt=None):
@@ -166,6 +172,105 @@ class Sessions:
                 self._save_locked()
 
 
+class DevicesFull(Exception):
+    pass
+
+
+class Devices:
+    """Phones and tablets signed in with the app. Each has its own named token, sent as `Authorization: Bearer`,
+    that can be revoked without touching the others.
+
+    Only the SHA-256 of a token is kept (owner-only file). A device lasts REMEMBER_TTL and is renewed while it is used.
+    The file remembers which password the devices signed in with: after a password change and a restart they all have
+    to sign in again, which is also the way to shut out a lost phone from the hub itself.
+    """
+
+    def __init__(self, path=None, record=None, ttl=REMEMBER_TTL):
+        self.path, self.ttl = Path(path) if path else None, ttl
+        self._pw = _token_key((record or {}).get("hash"))
+        self._devices, self._lock = {}, threading.Lock()      # hashed token -> {id, name, created, seen}
+        if self.path:
+            self._load()
+
+    def _load(self):
+        try:
+            d = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            return
+        if not isinstance(d, dict) or d.get("password") != self._pw or not isinstance(d.get("devices"), dict):
+            return
+        for k, r in d["devices"].items():
+            if (len(k) == 64 and isinstance(r, dict) and all(isinstance(r.get(x), str) for x in ("id", "name"))
+                    and all(isinstance(r.get(x), (int, float)) for x in ("created", "seen"))):
+                self._devices[k] = {x: r[x] for x in ("id", "name", "created", "seen")}
+
+    def _save_locked(self):
+        """Write atomically, owner-only. Raises OSError: a device that can't be saved or removed must not look like it was."""
+        if not self.path:
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_name(self.path.name + "." + secrets.token_hex(4) + ".tmp")
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w") as f:
+                json.dump({"password": self._pw, "devices": self._devices}, f)
+            os.replace(tmp, self.path)
+        except OSError:
+            tmp.unlink(missing_ok=True)
+            raise
+
+    def _live(self, rec, now):
+        return rec["seen"] + self.ttl > now
+
+    def create(self, name, now):
+        """Sign a device in: (token, its public record). The token is shown this once and never stored."""
+        name = "".join(c for c in str(name or "") if c.isprintable()).strip()[:60] or "unnamed device"
+        token = DEVICE_PREFIX + secrets.token_urlsafe(32)
+        key = _token_key(token)
+        rec = {"id": secrets.token_hex(8), "name": name, "created": now, "seen": now}
+        with self._lock:
+            self._devices = {k: r for k, r in self._devices.items() if self._live(r, now)}
+            if len(self._devices) >= MAX_DEVICES:
+                raise DevicesFull
+            self._devices[key] = rec
+            try:
+                self._save_locked()
+            except OSError:
+                del self._devices[key]
+                raise
+        return token, dict(rec)
+
+    def check(self, token, now):
+        """The device this token belongs to, or None."""
+        if not isinstance(token, str) or not token.startswith(DEVICE_PREFIX):
+            return None
+        with self._lock:
+            rec = self._devices.get(_token_key(token))
+            if rec is None or not self._live(rec, now):
+                return None
+            if now - rec["seen"] > 86400:                      # used again: renew it, writing at most once a day
+                rec["seen"] = now
+                try:
+                    self._save_locked()
+                except OSError:
+                    pass
+            return dict(rec)
+
+    def list(self, now):
+        with self._lock:
+            return sorted((dict(r) for r in self._devices.values() if self._live(r, now)), key=lambda r: r["created"])
+
+    def revoke(self, device_id):
+        """Sign a device out by its id. It is refused from now on even if the file can't be written (that raises OSError)."""
+        with self._lock:
+            key = next((k for k, r in self._devices.items() if r["id"] == device_id), None)
+            if key is None:
+                return False
+            del self._devices[key]
+            self._save_locked()
+            return True
+
+
 class LoginLimiter:
     """After MAX_FAILS wrong passwords within WINDOW_S from one address, refuse that address for LOCK_S."""
 
@@ -208,6 +313,12 @@ def check_bind(bind, auth_flag, has_password):
         return (f"{why} needs a password. Run `python3 server.py --set-password` first. "
                 "Anyone who can reach this server could otherwise type into your agents.")
     return None
+
+
+def bearer(header):
+    """The token in an `Authorization: Bearer ...` header, or None."""
+    kind, _, token = (header or "").strip().partition(" ")
+    return token.strip() or None if kind.lower() == "bearer" else None
 
 
 def session_from_cookie(header):

@@ -112,6 +112,7 @@ AUTH_ON = False                    # password login; off for plain loopback use
 LOCAL_TRUSTED = False              # a loopback listener runs beside a network bind and skips the password (this computer only)
 AUTH_RECORD = None
 SESSIONS = auth.Sessions()
+DEVICES = auth.Devices()           # phones and tablets signed in with the app
 LIMITER = auth.LoginLimiter()
 from urllib.parse import parse_qs as _pq  # noqa: E402
 AUDIT_FILE = DATA / "actions.log"
@@ -728,6 +729,9 @@ def audit(op, args, handler):
                "ua": (handler.headers.get("User-Agent") or "")[:60], "ref": (handler.headers.get("Referer") or "")[:60]}
         if getattr(handler, "_actor", None):
             rec["actor"] = handler._actor
+        dev = handler._device() if isinstance(handler, Handler) else None
+        if dev:
+            rec["device"] = dev["name"]                      # which phone it came from
         for k in ("pane", "workspace", "choice", "sig", "name", "kind", "branch", "model", "project", "rule"):
             if k in a and isinstance(a[k], (str, int)):
                 rec[k] = str(a[k])[:60]
@@ -3128,8 +3132,14 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):  # quiet
         pass
 
+    def _device(self):
+        """The app's device this request is signed in as, or None. Looked up every time, so a revoked one stops at once."""
+        return DEVICES.check(auth.bearer(self.headers.get("Authorization")), time.time()) if AUTH_ON else None
+
     def _token_ok(self):
-        return hmac.compare_digest((self.headers.get("X-Herdr-Web") or "").encode(), TOKEN.encode())
+        """The page token shows a POST came from our own page, not another site using the browser's cookie. The app sends
+        no cookie: another site can't add its Authorization header, so its token is enough."""
+        return self._device() is not None or hmac.compare_digest((self.headers.get("X-Herdr-Web") or "").encode(), TOKEN.encode())
 
     def _proxied(self):
         """A request that came through Tailscale Serve or another reverse proxy (never treated as the local door)."""
@@ -3177,7 +3187,8 @@ class Handler(BaseHTTPRequestHandler):
         return loopback_host
 
     def _authed(self):
-        return self._local() or not AUTH_ON or SESSIONS.valid(auth.session_from_cookie(self.headers.get("Cookie")), time.time())
+        return (self._local() or not AUTH_ON or self._device() is not None
+                or SESSIONS.valid(auth.session_from_cookie(self.headers.get("Cookie")), time.time()))
 
     @staticmethod
     def _next_of(query_or_path):
@@ -3237,6 +3248,9 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/":
             html = (ROOT / "index.html").read_text().replace("__TOKEN__", TOKEN).replace("__AUTH__", "1" if AUTH_ON else "0")
             return self._send(200, html.encode(), "text/html; charset=utf-8")
+        if u.path == "/api/app/devices":                  # phones and tablets signed in with the app (never their tokens)
+            me = (self._device() or {}).get("id")
+            return self._send(200, {"devices": [{**d, "this": d["id"] == me} for d in DEVICES.list(time.time())]})
         if u.path == "/api/state":
             ok, d = herdr("api", "snapshot")
             if not ok and herdr_missing(d):
@@ -3464,24 +3478,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, {"ok": False, "error": "no such pane"})
         return self._send(200, {"ok": True, "text": txt[-40000:], "status": (pane_statuses() or {}).get(pane)})
 
-    def _login(self):
+    def _check_password(self, read):
+        """Check the password `read()` returns, one at a time and rate limited: None if it is right, else (code, message)."""
         key = self.client_address[0]
         now = time.time()
         if not LOGIN_SLOTS.acquire(blocking=False):           # one password check at a time (each takes ~16 MB of scrypt): no parallel guessing
-            return self._login_page(429, "Another sign-in is being checked. Try again in a moment.", self._next_of(self.path))
-        good = False
-        remember = False
+            return 429, "Another sign-in is being checked. Try again in a moment."
         try:
             ok, wait = LIMITER.check(key, now)
             if not ok:
-                return self._login_page(429, f"Too many attempts. Try again in {wait} seconds.", self._next_of(self.path))
-            try:
-                raw = self.rfile.read(min(max(int(self.headers.get("Content-Length", 0)), 0), 4096)).decode("utf-8", "replace")
-                form = _pq(raw)
-                pw = form.get("password", [""])[0][:256]
-                remember = form.get("remember", [""])[0].lower() in ("1", "on", "true", "yes")
-            except (ValueError, UnicodeError):
-                pw = ""
+                return 429, f"Too many attempts. Try again in {wait} seconds."
+            pw = read()
             good = bool(pw) and auth.verify_password(pw, AUTH_RECORD)
             if not good:
                 LIMITER.fail(key, now)
@@ -3490,12 +3497,64 @@ class Handler(BaseHTTPRequestHandler):
                 LIMITER.success(key)
         finally:
             LOGIN_SLOTS.release()
-        if good:
-            tok = SESSIONS.create(now, remember=remember)
-            self._extra = [("Set-Cookie", self._cookie(tok, auth.REMEMBER_TTL if remember else auth.SESSION_TTL)),
-                           ("Location", self._next_of(self.path) or "/")]
-            return self._send(303, b"", "text/plain")
-        return self._login_page(401, "Incorrect password.", self._next_of(self.path))
+        return None if good else (401, "Incorrect password.")
+
+    def _login(self):
+        form = {}
+
+        def read():
+            try:
+                raw = self.rfile.read(min(max(int(self.headers.get("Content-Length", 0)), 0), 4096)).decode("utf-8", "replace")
+                form.update(_pq(raw))
+            except (ValueError, UnicodeError):
+                return ""
+            return form.get("password", [""])[0][:256]
+        refused = self._check_password(read)
+        if refused:
+            return self._login_page(*refused, self._next_of(self.path))
+        remember = form.get("remember", [""])[0].lower() in ("1", "on", "true", "yes")
+        tok = SESSIONS.create(time.time(), remember=remember)
+        self._extra = [("Set-Cookie", self._cookie(tok, auth.REMEMBER_TTL if remember else auth.SESSION_TTL)),
+                       ("Location", self._next_of(self.path) or "/")]
+        return self._send(303, b"", "text/plain")
+
+    def _app_login(self):
+        """The app signs in with the hub's password once and gets a token of its own, which it keeps in the Keychain."""
+        if not AUTH_ON:
+            return self._send(409, {"ok": False, "error": "this hub has no password: set one and start it with --auth to use the app"})
+        body = {}
+
+        def read():
+            body.update(self._read_json() or {})
+            pw = body.get("password")
+            return pw[:256] if isinstance(pw, str) else ""
+        refused = self._check_password(read)
+        if refused:
+            return self._send(refused[0], {"ok": False, "error": refused[1]})
+        try:
+            token, dev = DEVICES.create(body.get("device"), time.time())
+        except auth.DevicesFull:
+            return self._send(409, {"ok": False, "error": f"{auth.MAX_DEVICES} devices are signed in already: sign one out first"})
+        except OSError:
+            return self._send(500, {"ok": False, "error": "the hub could not save this device"})
+        audit("device_signed_in", {"name": dev["name"]}, self)
+        return self._send(200, {"ok": True, "token": token, "device": dev})
+
+    def _app_revoke(self):
+        """Sign out the device with this id, or the one asking when no id is given."""
+        b = self._read_json()
+        if b is None:
+            return self._send(400, {"ok": False, "error": "invalid request: bad JSON"})
+        me = self._device() or {}
+        did = b["id"] if "id" in b else me.get("id")
+        name = next((d["name"] for d in DEVICES.list(time.time()) if d["id"] == did), "")
+        audit("device_signed_out", {"name": name}, self)
+        try:
+            if not DEVICES.revoke(did):
+                return self._send(404, {"ok": False, "error": "no such device"})
+        except OSError:
+            return self._send(500, {"ok": False, "error": "signed out, but the hub could not save that: it may come back after a restart"})
+        return self._send(200, {"ok": True})
 
     def do_POST(self):
         self._actor = None
@@ -3505,10 +3564,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._agent_post()
         if urlparse(self.path).path == "/login" and AUTH_ON:
             return self._login()
+        if self.path == "/api/app/login":
+            return self._app_login()
         if not self._authed():
             return self._send(401, {"error": "sign in required"})
         if not self._token_ok():
             return self._send(403, {"error": "forbidden"})
+        if self.path == "/api/app/revoke":
+            return self._app_revoke()
         if self.path == "/api/route":
             b = self._read_json() or {}
             return self._send(200, route_request(b))
@@ -4439,11 +4502,12 @@ def main():
     ap.add_argument("--auth", action="store_true", help="require the password even on loopback")
     ap.add_argument("--set-password", action="store_true", help="set the login password and exit")
     args = ap.parse_args()
-    global AUTH_ON, AUTH_RECORD, LOCAL_TRUSTED, SESSIONS
+    global AUTH_ON, AUTH_RECORD, LOCAL_TRUSTED, SESSIONS, DEVICES
     if args.set_password:
         sys.exit(auth.set_password_interactive())
     SESSIONS = auth.Sessions(path=auth.sessions_path())     # kept on disk: a remembered phone stays signed in across restarts
     AUTH_RECORD = auth.load_record()
+    DEVICES = auth.Devices(path=auth.devices_path(), record=AUTH_RECORD)
     problem = auth.check_bind(args.bind, args.auth, AUTH_RECORD is not None)
     if problem:
         print("error: " + problem, file=sys.stderr)

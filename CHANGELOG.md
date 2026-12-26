@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Sign-in for apps: each phone gets its own token, which can be listed and revoked (`/api/app/login`, `/api/app/devices`, `/api/app/revoke`).
+
 ## 0.1.0
 
 First public version.
