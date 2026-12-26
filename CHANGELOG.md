@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Sign-in for apps: each phone gets its own token, which can be listed and revoked (`/api/app/login`, `/api/app/devices`, `/api/app/revoke`).
-- Notifications for the iPhone app, sent straight from the hub to Apple with your own developer key (`apns.json`, see DEPLOY.md). They share the web push's events, limits and quiet hours.
+- Notifications for the iPhone app, sent straight from the hub to Apple with your own developer key (`apns.json`, see DEPLOY.md). Each phone chooses its own events; the limits and quiet hours are shared with the web push.
 
 ## 0.1.0
 

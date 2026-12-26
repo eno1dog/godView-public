@@ -114,7 +114,7 @@ def phones(hub, tmp_path, key, monkeypatch):  # noqa: F811
 def test_a_phone_turns_notifications_on_gets_one_and_turns_them_off(phones):
     port, apple = phones
     t, _ = sign_in(port)
-    assert get(port, "/api/app/push", t)[1] == {"available": True, "why": None, "on": False}
+    assert get(port, "/api/app/push", t)[1] == {"available": True, "why": None, "on": False, "events": ["blocked"], "event_options": list(webpush.EVENTS)}
     assert not server.PUSH.notify_blocked("w1:p1", now=1000)                                  # nobody wants any yet
     assert post(port, "/api/app/push", {"token": TOK.upper(), "env": "sandbox"}, t)[0] == 200
     assert get(port, "/api/app/push", t)[1]["on"] and TOK not in json.dumps(get(port, "/api/app/devices", t)[1])
@@ -156,6 +156,31 @@ def test_browsers_and_apps_both_get_an_alert(phones, monkeypatch):
     pub = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(s.Encoding.X962, s.PublicFormat.UncompressedPoint)
     server.PUSH.subscribe({"endpoint": "https://web.push.apple.com/x", "keys": {"p256dh": webpush._b64u_encode(pub), "auth": webpush._b64u_encode(b"a" * 16)}})
     assert server.PUSH.notify_blocked("w1:p1", now=1000) and len(web) == len(apple.calls) == 1
+
+
+def test_a_phone_chooses_its_own_events_apart_from_the_browsers(phones, monkeypatch):
+    port, apple = phones
+    from cryptography.hazmat.primitives import serialization as s
+    web = []
+    monkeypatch.setattr(server.PUSH, "_transport", lambda *a: web.append(a) or 201)
+    pub = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(s.Encoding.X962, s.PublicFormat.UncompressedPoint)
+    server.PUSH.subscribe({"endpoint": "https://web.push.apple.com/x", "keys": {"p256dh": webpush._b64u_encode(pub), "auth": webpush._b64u_encode(b"a" * 16)}})
+    server.PUSH.set_events(["service"])
+    t, _ = sign_in(port)
+    assert post(port, "/api/app/push", {"events": ["loop"]}, t)[0] == 409                     # not on yet
+    post(port, "/api/app/push", {"token": TOK, "env": "sandbox"}, t)
+    counts = lambda: (len(web), len(apple.calls))  # noqa: E731
+    assert server.PUSH.notify_blocked("w1:p1", now=1000) and counts() == (0, 1)               # off for browsers, on for the phone
+    assert server.PUSH.notify_event("service", "vpn:bad", now=1000) and counts() == (1, 1)
+    assert not server.PUSH.notify_event("computer", "silent:x", now=1000)                     # nobody asked for these
+    assert post(port, "/api/app/push", {"events": ["computer", "nonsense"]}, t)[0] == 200
+    assert not server.PUSH.notify_blocked("w2:p1", now=1000)
+    assert server.PUSH.notify_event("computer", "silent:x", now=1000) and counts() == (1, 2)
+    post(port, "/api/app/push", {"token": TOK2, "env": "sandbox"}, t)                          # a new address keeps the choices
+    assert get(port, "/api/app/push", t)[1]["events"] == ["computer"]
+    assert post(port, "/api/app/push", {"events": "all"}, t)[0] == 400
+    assert post(port, "/api/push/test", {}, t)[0] == 200 and counts() == (2, 3)               # a test reaches everyone
+    assert server.PUSH.public()["events"] == ["service"]                                      # and the browsers' choices never moved
 
 
 def test_only_an_app_device_can_register_and_only_when_the_hub_has_a_key(phones, monkeypatch, tmp_path):

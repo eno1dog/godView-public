@@ -896,8 +896,14 @@ APNS = apns.Apns(DATA / "apns.json")
 class AppPhones:
     """The phones signed in with the app, for webpush.py to send to beside the browsers."""
 
-    def targets(self):
-        return DEVICES.push_targets(time.time()) if AUTH_ON else []
+    def targets(self, event=None):
+        """Phones that want this event, or every phone with notifications on."""
+        return [t for t in DEVICES.push_targets(time.time()) if event is None or event in self.events(t[1])] if AUTH_ON else []
+
+    @staticmethod
+    def events(target):
+        got = target.get("events")
+        return webpush.validate_events(got if isinstance(got, list) else webpush.APP_DEFAULT_EVENTS)
 
     def send(self, phone, payload, ttl, urgency):
         return APNS.send(phone[1], payload, ttl, urgency)
@@ -3275,7 +3281,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/app/push":                     # can this hub notify the app, and does this device want it
             me = (self._device() or {}).get("id")
             why = APNS.problem()
-            return self._send(200, {"available": why is None, "why": why, "on": any(i == me for i, _ in DEVICES.push_targets(time.time()))})
+            mine = next((t for i, t in DEVICES.push_targets(time.time()) if i == me), None)
+            return self._send(200, {"available": why is None, "why": why, "on": mine is not None, "events": AppPhones.events(mine or {}), "event_options": list(webpush.EVENTS)})
         if u.path == "/api/state":
             ok, d = herdr("api", "snapshot")
             if not ok and herdr_missing(d):
@@ -3566,17 +3573,25 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, {"ok": True, "token": token, "device": dev})
 
     def _app_push(self):
-        """Turn this device's notifications on (with the address Apple gave it) or off (no token)."""
+        """Turn this device's notifications on (with the address Apple gave it), choose what it hears about (events, kept
+        when not given), or turn them off (neither)."""
         b, me = self._read_json(), self._device()
         if b is None or me is None:
             return self._send(400, {"ok": False, "error": "only a device signed in with the app can do this"})
         try:
+            old = next((t for i, t in DEVICES.push_targets(time.time()) if i == me["id"]), None)
             target = apns.clean_target(b["token"], b.get("env")) if b.get("token") else None
+            if target is None and "events" in b:
+                if old is None:
+                    return self._send(409, {"ok": False, "error": "turn notifications on first"})
+                target = {"token": old["token"], "env": old["env"]}
+            if target:
+                target["events"] = webpush.validate_events(b["events"]) if "events" in b else AppPhones.events(old or {})
             if target and APNS.problem():
                 return self._send(409, {"ok": False, "error": APNS.problem()})
             if not DEVICES.set_push(me["id"], target):
                 return self._send(404, {"ok": False, "error": "no such device"})
-        except apns.ApnsError as e:
+        except (apns.ApnsError, webpush.PushError) as e:
             return self._send(400, {"ok": False, "error": str(e)})
         except OSError:
             return self._send(500, {"ok": False, "error": "the hub could not save that"})

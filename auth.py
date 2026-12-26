@@ -204,7 +204,7 @@ class Devices:
                     and all(isinstance(r.get(x), (int, float)) for x in ("created", "seen"))):
                 self._devices[k] = {x: r[x] for x in ("id", "name", "created", "seen")}
                 if isinstance(r.get("push"), dict) and all(isinstance(r["push"].get(x), str) for x in ("token", "env")):
-                    self._devices[k]["push"] = {x: r["push"][x] for x in ("token", "env")}
+                    self._devices[k]["push"] = {x: r["push"][x] for x in ("token", "env", "events") if x in r["push"]}
 
     def _save_locked(self):
         """Write atomically, owner-only. Raises OSError: a device that can't be saved or removed must not look like it was."""
@@ -259,7 +259,7 @@ class Devices:
             return dict(rec)
 
     def set_push(self, device_id, target):
-        """Where to send this device's notifications ({"token", "env"}), or None to stop. Kept with the sign-in, so
+        """Where to send this device's notifications ({"token", "env", "events"}), or None to stop. Kept with the sign-in, so
         signing a device out also ends its notifications. An address belongs to one device: the newest one."""
         with self._lock:
             rec = next((r for r in self._devices.values() if r["id"] == device_id), None)
@@ -267,7 +267,7 @@ class Devices:
                 return False
             if rec.get("push") != target:
                 for r in self._devices.values():
-                    if r is rec or (target and r.get("push") == target):
+                    if r is rec or (target and (r.get("push") or {}).get("token") == target["token"]):
                         r.pop("push", None)
                 if target:
                     rec["push"] = dict(target)
@@ -283,7 +283,7 @@ class Devices:
         """Forget an address Apple says is gone, unless the device has given a new one since."""
         with self._lock:
             for r in self._devices.values():
-                if r["id"] == device_id and r.get("push") == target:
+                if r["id"] == device_id and (r.get("push") or {}).get("token") == target["token"]:
                     del r["push"]
                     self._save_locked()
 
