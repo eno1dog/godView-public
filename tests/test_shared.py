@@ -50,7 +50,7 @@ class Hub:
             raise gv.HubError("hub unreachable", not_sent=True)
         if path == "/api/app/hello":
             if self.features is None:
-                raise gv.HubError("not found", not_sent=True)
+                raise gv.HubError("not found", not_sent=True, code=404)
             return {"features": list(self.features)}
         assert path == "/api/shared"
         return self.view()
@@ -150,3 +150,52 @@ def test_an_older_hub_changes_nothing(make):
     was = copy.deepcopy(a.state)
     a.share_sync(time.time())
     assert a.state == was
+
+
+@pytest.mark.parametrize("code", [500, 400, None])
+def test_a_share_that_keeps_failing_never_stops_the_rest_of_gv(make, monkeypatch, code):
+    """The loader's own order: tasks, the manager, the pet and the rest go on; a refused change is not offered forever."""
+    h, ran = Hub(), []
+    a = make(h)
+    a.share_sync(time.time())
+    a.toggle_hidden(a.rows[0])
+
+    def no(path, body, timeout=40):
+        h.posts.append(body)
+        raise gv.HubError("no", not_sent=code == 400, code=code)
+    h.post, a.stop, a.err, clock = no, False, "", [time.time()]
+    monkeypatch.setattr(gv.time, "time", lambda: clock[0])
+    monkeypatch.setattr(gv.time, "sleep", lambda s: None)
+    a.load = lambda: clock.__setitem__(0, clock[0] + 3)
+    for name in ("send_later", "follow_tick", "pet_sync"):
+        monkeypatch.setattr(a, name, lambda now, name=name: ran.append(name), raising=False)
+
+    def last(now):
+        ran.append("idle_wake")
+        a.stop = ran.count("idle_wake") >= 12
+    a.idle_wake = last
+    a._loader()
+    assert {ran.count(n) for n in ("send_later", "follow_tick", "pet_sync", "idle_wake")} == {12}
+    assert len(h.posts) == (1 if code == 400 else 2)                                    # again after half a minute, not every pass
+    assert a.state["share_out"] == ({} if code == 400 else {"w1:p1": "/a"})
+
+
+def test_a_key_press_while_the_answer_is_taken_in_is_never_lost(make, monkeypatch):
+    now, h = time.time(), Hub()
+    a = make(h)
+    a.share_sync(now)
+    a.toggle_hidden(a.rows[0])
+    real, press = gv.shared_in, []
+
+    def slow(state, hub, live):
+        press.append(threading.Thread(target=a.toggle_hidden, args=(a.rows[1],)))
+        press[0].start()
+        time.sleep(0.1)
+        return real(state, hub, live)
+    monkeypatch.setattr(gv, "shared_in", slow)
+    a.share_sync(now + 3)
+    press[0].join()
+    monkeypatch.setattr(gv, "shared_in", real)
+    assert set(a.state["hidden"]) == {"w1:p1", "w2:p1"}
+    a.share_sync(now + 6)
+    assert set(h.view()["hidden"]) == {"w1:p1", "w2:p1"} == set(a.state["hidden"])
