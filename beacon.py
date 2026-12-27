@@ -628,6 +628,30 @@ def _project_op(op, args, home=None, herdr=None, progress=None):
         return False, str(e)[:300]
 
 
+RESUME = {"claude": "claude --resume {}", "codex": "codex resume {}", "opencode": "opencode --session {}"}
+
+
+def resume_session(sid, herdr=None, past=None, sleep=time.sleep):
+    """resume_session op: open a workspace in that session's folder and continue it there. The folder and the tool come from this
+    computer's own records, never from the request. Returns (ok, message): the message is JSON on success."""
+    herdr = herdr or _herdr_json
+    try:
+        running = {(p.get("agent_session") or {}).get("value") for p in herdr("pane", "list")["result"].get("panes", [])}
+        rec = next((x for x in _clean_past((past or _all_past)([s for s in running if s])) if x["id"] == sid), None)
+        if not rec:
+            return False, "that session is running already, or not on that computer's list any more"
+        if not os.path.isdir(rec["cwd"]):
+            return False, "its folder no longer exists: " + rec["cwd"]
+        label = clean_label(rec["title"][:40]) or os.path.basename(rec["cwd"]) or "resumed"
+        ws = herdr("workspace", "create", "--cwd", rec["cwd"], "--label", label, "--no-focus")["result"]
+        pane = ws["root_pane"]["pane_id"]
+        sleep(1.0)                                            # the new shell needs a moment before it is at a prompt
+        herdr("pane", "run", pane, RESUME[rec["tool"]].format(sid))
+        return True, json.dumps({"pane": pane, "cwd": rec["cwd"]})
+    except (RuntimeError, OSError, KeyError, subprocess.TimeoutExpired) as e:
+        return False, str(e)[:300]
+
+
 OPENER_FILE = os.path.expanduser("~/.local/share/godview/open-herdr.command")
 ITERM_APP = "/Applications/iTerm.app"
 
@@ -873,6 +897,10 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
                 conv = opencode_scan.conversation(sid, limit=60)
                 return (True, fit_json(conv)) if conv and conv.get("messages") else (False, "transcript not found yet")
             return True, fit_json(transcripts.read(tool, sid, cwd))
+        if op == "resume_session":                                                      # carry on a session that ended here, in a new workspace
+            if not allow_create:
+                return False, "starting sessions is not enabled on that computer (start its reporter with --allow-create)"
+            return resume_session(str((args or {}).get("session") or ""), herdr=herdr)
         if op in ("list_dirs", "create_project", "add_session"):                        # making projects is its own permission, separate from controlling agents
             if not allow_create:
                 return False, "creating projects is not enabled on that computer (start its reporter with --allow-create)"

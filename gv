@@ -1286,10 +1286,13 @@ class App:
     def pet_sync(self, now):
         """Tell the hub about the pet, the plan limits and the theme when any of them changes (and every 10 minutes), so a
         read-only display like the Pi kiosk shows the same. A failed send is tried again a minute later."""
+        took = self.pet_inbox(now)
         rep = gvtools.gv_report(self.state, getattr(self, "limits", None), getattr(self, "themes", None), *self.pet_event,
                                 cheer_until=getattr(self, "cheer_until", 0), now=now)
         sig = gvtools.gv_report_sig(rep)
-        if sig == self.__dict__.get("pet_sent") and now - self.__dict__.get("pet_sent_t", 0) < 600:
+        if took:
+            rep["took"] = took
+        elif sig == self.__dict__.get("pet_sent") and now - self.__dict__.get("pet_sent_t", 0) < 600:
             return
         if now - self.__dict__.get("pet_fail_t", 0) < 60:       # an older hub without /api/gv/report: don't ask it every pass
             return
@@ -1298,6 +1301,24 @@ class App:
             self.pet_sent, self.pet_sent_t = sig, now
         except HubError:
             self.pet_fail_t = now
+
+    def pet_inbox(self, now):
+        """Every few seconds, in one gv only: what the app did for the pet (picked, named, earned). Returns what to tell the hub was taken."""
+        if now < self.__dict__.get("inbox_t", 0) or not later_owner():
+            return None
+        self.inbox_t = now + 5
+        try:
+            items = self.hub.get("/api/gv/inbox").get("items") or []
+        except HubError:                                      # a hub from before this
+            self.inbox_t = now + 300
+            return None
+        before = self.state.get("app_seq", 0)
+        took, ms = gvtools.take_inbox(self.state, items)
+        if self.state.get("app_seq", 0) != before:
+            gvtools.save_state(self.state)
+        if ms:
+            self.level_up(ms)
+        return took
 
     def show_pet(self):
         look = {"head": self.C["accent"], "bar": self.C["ok"], "accent": self.C["warn"], "meta": self.C["dim"], "plain": 0}

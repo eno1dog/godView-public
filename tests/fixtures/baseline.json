@@ -29,6 +29,7 @@
    "icons",
    "ideas.py",
    "index.html",
+   "later.py",
    "login.html",
    "loops.py",
    "manager.py",
@@ -170,6 +171,7 @@
   },
   "now": "number",
   "pet": {
+   "best_streak": "number",
    "fps": "number",
    "frames": [
     [
@@ -177,13 +179,33 @@
     ]
    ],
    "hat": "str",
+   "kinds": [
+    {
+     "face": [
+      "str"
+     ],
+     "level": "number",
+     "pet": "str"
+    }
+   ],
    "level": "number",
    "mood": "str",
    "name": "str",
+   "next": "str",
    "pet": "str",
+   "stats": {
+    "answered": "number",
+    "day": "number",
+    "finished": "number",
+    "new_project": "number",
+    "quick": "number",
+    "reply": "number",
+    "wrap": "number"
+   },
    "streak": "number",
    "title": "str",
    "updated": "number",
+   "wish": "null",
    "xp": "number",
    "xp_into": "number",
    "xp_need": "number"

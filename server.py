@@ -38,6 +38,7 @@ import agent_scan
 import alerts
 import apns
 import appsync
+import later
 import webpush
 import proxmox
 import loops
@@ -928,6 +929,7 @@ def live_signature():
 
 
 LIVE = appsync.Live(live_signature, SHARED)
+LATER = later.Later()               # tasks the app queued for busy sessions
 ALERTS = alerts.Alerts(DATA / "alerts.json")
 ALERTS.relay = lambda machine, title, text: remote_op(machine, "notify_text", {"text": f"{title}: {text}"}, wait=70)
 PUSH = webpush.WebPush(DATA / "push.json")
@@ -1233,6 +1235,61 @@ class LiveBoard:
 
 
 LIVE_BOARD = LiveBoard()
+
+
+# ---------- tasks the app queued for a busy session ----------
+def later_rows():
+    """{pane id as the app knows it: (status, folder)} of every session that can be typed into right now."""
+    ok, d = herdr("api", "snapshot")
+    panes = d["result"]["snapshot"]["panes"] if ok and isinstance(d, dict) else []
+    rows = {p["pane_id"]: (p.get("agent_status") or "unknown", p.get("cwd") or "") for p in panes if p.get("agent") and not p.get("restore_error")}
+    for m, rec in list(MACHINES.items()):
+        if time.time() - rec["t"] <= STALE_S and rec["data"]["control"]:
+            rows.update({f"{m}/{p['pane_id']}": (p.get("agent_status") or "unknown", p.get("cwd") or "") for p in rec["data"]["panes"] if p.get("agent") not in (None, "", "shell")})
+    return rows
+
+
+def later_send(pane, text):
+    """Type one queued task. Returns True, False (certainly not typed: it may be tried again) or None (nobody knows)."""
+    machine, sep, there = pane.partition("/")
+    if not sep:
+        if _pane_status(pane) not in later.FREE:              # looked at again right before typing: Enter must never answer a request
+            return False
+        ok, d = herdr("pane", "run", pane, need_text(text), timeout=30)
+        return True if ok else None
+    cid = enqueue_command(machine, "send_prompt", {"pane": there, "text": need_text(text)})
+    rec, still = await_command(cid, machine, 20)
+    if rec is None:
+        return False if still else None
+    return True if rec["ok"] else False if "waiting on a permission" in str(rec["result"]) else None
+
+
+def later_tick(now=None, rows=None, send=None):
+    """Send the next queued task whose session is free, at most one per look."""
+    if not LATER:
+        return None
+    now = time.time() if now is None else now
+    got = LATER.take(later_rows() if rows is None else rows, now)
+    if not got:
+        return None
+    pane, task, cwd = got
+    out = (send or later_send)(pane, task["text"])
+    if out is False:
+        LATER.put_back(pane, cwd, task)
+    elif out is None:                                         # it may or may not be in there: the person decides, it is never typed twice
+        LATER.put_back(pane, cwd, {**task, "why": "it may not have been sent: look at the chat"})
+    LIVE.acted()
+    return out
+
+
+def later_forever():
+    while True:
+        try:
+            later_tick()
+            health_record("later", True)
+        except Exception as e:                                # one bad look must not end it
+            health_record("later", False, e)
+        time.sleep(3)
 
 
 def live_forever():
@@ -1658,6 +1715,10 @@ def clean_pet_profile(b):
             "xp_into": i("xp_into"), "xp_need": i("xp_need"), "streak": i("streak"), "hat": s("hat", 30),
             "event": s("event", 10) if b.get("event") in PET_MOODS else "", "event_until": float(i("event_until")),
             "utc_offset": max(-50400, min(50400, i("utc_offset"))), "fps": max(1, min(10, i("fps") or 5)),
+            "best_streak": i("best_streak"), "next": s("next", 80),
+            "stats": {str(k)[:20]: int(v) for k, v in list((b.get("stats") if isinstance(b.get("stats"), dict) else {}).items())[:12] if isinstance(v, (int, float))},
+            "kinds": [{"pet": str(k["pet"])[:20], "level": int(k["level"]), "face": [str(x)[:40] for x in k["face"][:6]]} for k in (b.get("kinds") if isinstance(b.get("kinds"), list) else [])[:20]
+                      if isinstance(k, dict) and k.get("pet") and isinstance(k.get("level"), int) and isinstance(k.get("face"), list)],
             "frames": frames, "updated": time.time()}
 
 
@@ -1676,6 +1737,63 @@ def pet_profile():
         except (OSError, ValueError):
             PET["profile"] = {}
     return PET["profile"]
+
+
+PET_INBOX_FILE = DATA / "pet-inbox.json"
+PET_INBOX = {"items": None}
+PET_INBOX_LOCK = threading.Lock()
+
+
+def _pet_inbox_locked(items=None):
+    """What the app did for the pet and gv hasn't taken over yet: [{seq, kind, value, n, seen}]. The pet itself lives in gv."""
+    if items is not None:
+        atomic_write_json(PET_INBOX_FILE, items)
+        PET_INBOX["items"] = items
+    elif PET_INBOX["items"] is None:
+        try:
+            d = json.loads(PET_INBOX_FILE.read_text())
+            PET_INBOX["items"] = [x for x in d if isinstance(x, dict) and isinstance(x.get("seq"), int)] if isinstance(d, list) else []
+        except (OSError, ValueError):
+            PET_INBOX["items"] = []
+    return PET_INBOX["items"]
+
+
+def pet_inbox_add(kind, value):
+    """kind: pet, name (the newest one counts) or xp (counted up until gv has seen it)."""
+    with PET_INBOX_LOCK:
+        items = [dict(x) for x in _pet_inbox_locked()]
+        same = next((x for x in items if kind == "xp" and x["kind"] == "xp" and x["value"] == value and not x.get("seen")), None)
+        if same:
+            same["n"] += 1
+        else:
+            if kind != "xp":
+                items = [x for x in items if x["kind"] != kind]
+            seq = max([int(time.time() * 1000)] + [x["seq"] + 1 for x in items])
+            items.append({"seq": seq, "kind": kind, "value": value, "n": 1, "seen": False})
+        _pet_inbox_locked(items[-200:])
+
+
+def pet_inbox_view():
+    """For gv. What it has seen is not added to any more, so nothing is counted twice."""
+    with PET_INBOX_LOCK:
+        items = _pet_inbox_locked()
+        if any(not x.get("seen") for x in items):
+            items = _pet_inbox_locked([{**x, "seen": True} for x in items])
+        return [{k: x[k] for k in ("seq", "kind", "value", "n")} for x in items]
+
+
+def pet_inbox_took(seq):
+    with PET_INBOX_LOCK:
+        items = _pet_inbox_locked()
+        left = [x for x in items if x["seq"] > seq]
+        if len(left) != len(items):
+            _pet_inbox_locked(left)
+
+
+def pet_wish():
+    """The pet or name picked in the app that gv hasn't taken over yet."""
+    with PET_INBOX_LOCK:
+        return {x["kind"]: x["value"] for x in _pet_inbox_locked() if x["kind"] != "xp"}
 
 
 def pet_digest(d, now=None):
@@ -1704,7 +1822,11 @@ def pet_digest(d, now=None):
     else:
         mood = "yawn" if hour < 6 else "idle"
     frames = (prof.get("frames") or {}).get(mood) or (prof.get("frames") or {}).get("idle") or []
-    out = {k: prof.get(k) for k in ("pet", "name", "level", "title", "xp", "xp_into", "xp_need", "streak", "hat", "fps", "updated")}
+    out = {k: prof.get(k) for k in ("pet", "name", "level", "title", "xp", "xp_into", "xp_need", "streak", "best_streak", "stats", "next", "kinds", "hat", "fps", "updated")}
+    wish = pet_wish()
+    if "name" in wish:
+        out["name"] = wish.pop("name")
+    out["wish"] = wish or None
     out.update(mood=mood, frames=frames)
     return out
 
@@ -1743,6 +1865,8 @@ def set_gv_report(b):
     if not isinstance(b, dict):
         raise ValueError("not a gv report")
     pet = set_pet_profile(b["pet"]) if isinstance(b.get("pet"), dict) else None
+    if isinstance(b.get("took"), int):
+        pet_inbox_took(b["took"])
     data = {"limits": clean_gv_limits(b.get("limits")), "theme": clean_gv_theme(b.get("theme")), "updated": time.time()}
     GV_REPORT["data"] = data
     atomic_write_json(GV_REPORT_FILE, data)
@@ -3395,6 +3519,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, code, body, ctype="application/json"):
         raw = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self._code = code
         # Only for the app: a page someone else can make a browser load must not have its size give away what is in it.
         if len(raw) > 2000 and "gzip" in (self.headers.get("Accept-Encoding") or "") and self._device() is not None:
             raw = gzip.compress(raw, 5)
@@ -3447,6 +3572,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/app/devices":                  # phones and tablets signed in with the app (never their tokens)
             me = (self._device() or {}).get("id")
             return self._send(200, {"devices": [{**d, "this": d["id"] == me} for d in DEVICES.list(time.time())]})
+        if u.path == "/api/gv/inbox":                     # what the app did for gv's pet: gv takes it over, and says so in its next report
+            return self._send(200, {"items": pet_inbox_view()})
         if u.path == "/api/app/home":                     # what the app and its widget show at a glance: the pet, plan limits, counts
             d = digest_now()
             if d is None:
@@ -3465,7 +3592,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(401, {"error": "sign in required"})
             out = {"agents": agents, "rev": rev, "device": (self._device() or {}).get("id")}
             try:
-                return self._send(200, out if rev == q.get("rev", [""])[0] else {**out, "shared": SHARED.view()})
+                return self._send(200, out if rev == q.get("rev", [""])[0] else {**out, "shared": {**SHARED.view(), "later": LATER.view()}})
             except (BrokenPipeError, ConnectionResetError):      # the app was put away while it waited
                 self.close_connection = True
                 return
@@ -3853,6 +3980,65 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(500, {"ok": False, "error": "the hub could not save that"})
         return self._send(200, {"ok": True})
 
+    def _app_later(self):
+        """Queue a task for a session that is busy, or take one off: {op: add|remove, pane, text, id}."""
+        b, me = self._read_json(), self._device()
+        if not isinstance(b, dict) or me is None:
+            return self._send(400, {"ok": False, "error": "only a device signed in with the app can do this"})
+        pane, tid = b.get("pane"), b.get("id")
+        if not isinstance(pane, str) or not beacon.ID_RE.match(pane.rpartition("/")[2]) or not (tid is None or isinstance(tid, str) and 0 < len(tid) <= 80):
+            return self._send(400, {"ok": False, "error": "bad request"})
+        audit("later_" + ("add" if b.get("op") == "add" else "remove"), {"pane": pane}, self)
+        try:
+            if b.get("op") == "remove":
+                return self._send(200, {"ok": True, "removed": LATER.remove(pane, tid)})
+            row = later_rows().get(pane)
+            if b.get("op") != "add" or not tid:
+                return self._send(400, {"ok": False, "error": "bad request"})
+            if row is None:
+                return self._send(404, {"ok": False, "error": "that session can't be messaged right now"})
+            return self._send(200, {"ok": True, "waiting": LATER.add(pane, row[1], b.get("text"), tid, time.time())})
+        except later.LaterError as e:
+            return self._send(400, {"ok": False, "error": str(e)})
+        except OSError:
+            return self._send(500, {"ok": False, "error": "the hub could not save that"})
+
+    def _app_pet(self):
+        """Pick another pet, or name it: {pet} or {name}. gv owns the pet, and takes this over when it is open."""
+        b, prof = self._read_json(), pet_profile()
+        if not isinstance(b, dict) or not prof:
+            return self._send(400, {"ok": False, "error": "gv has not sent a pet to this hub yet"})
+        if isinstance(b.get("pet"), str):
+            kind = next((k for k in prof.get("kinds") or [] if k["pet"] == b["pet"]), None)
+            if not kind:
+                return self._send(400, {"ok": False, "error": "gv doesn't know that pet, or needs updating"})
+            if kind["level"] > prof["level"]:
+                return self._send(400, {"ok": False, "error": f"the {kind['pet']} unlocks at level {kind['level']}"})
+            pet_inbox_add("pet", kind["pet"])
+        elif isinstance(b.get("name"), str):
+            pet_inbox_add("name", re.sub(r"[^\w .'-]", "", b["name"]).strip()[:20])
+        else:
+            return self._send(400, {"ok": False, "error": "bad request"})
+        return self._send(200, {"ok": True})
+
+    def _app_resume(self):
+        """Carry on a session that ended: {machine, session}. Which folder and tool comes from that computer's own list."""
+        b = self._read_json()
+        if not isinstance(b, dict):
+            return self._send(400, {"ok": False, "error": "bad request"})
+        machine, sid = str(b.get("machine") or ""), str(b.get("session") or "")
+        audit("resume", {"machine": machine, "session": sid}, self)
+        if not machine or machine == gitview.machine_name():
+            return self._resume({"session": sid})
+        past = ((MACHINES.get(machine) or {}).get("data") or {}).get("past") or []
+        if not any(x["id"] == sid for x in past):
+            return self._send(404, {"ok": False, "error": "that session is not in the past-sessions list"})
+        ok, res = remote_op(machine, "resume_session", {"session": sid}, wait=45)
+        if not ok:
+            old = "is not allowed" in str(res)
+            return self._send(400, {"ok": False, "error": f"{machine}'s reporter is too old to resume sessions: update it" if old else str(res)[:300]})
+        return self._send(200, {"ok": True, "result": json.loads(res)})
+
     def _app_revoke(self):
         """Sign out the device with this id, or the one asking when no id is given."""
         b = self._read_json()
@@ -3889,6 +4075,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._app_sync()
         if self.path == "/api/app/live":
             return self._app_live()
+        if self.path == "/api/app/later":
+            return self._app_later()
+        if self.path == "/api/app/pet":
+            return self._app_pet()
+        if self.path == "/api/app/resume":
+            return self._app_resume()
         if self.path.startswith("/api/app/photo?"):
             return self._app_photo(urlparse(self.path))
         if self.path == "/api/app/revoke":
@@ -4167,7 +4359,10 @@ class Handler(BaseHTTPRequestHandler):
         if not claim_action(req_id):
             return self._send(200, {"ok": True, "result": "already sent", "duplicate": True})
         try:
-            return self._act(body, req_id)
+            self._act(body, req_id)
+            kind = {"permission": "answered", "send_prompt": "reply"}.get(body.get("op"))
+            if kind and getattr(self, "_code", 0) == 200 and self._device() is not None:
+                pet_inbox_add("xp", kind)
         finally:
             release_action(req_id)
 
@@ -4836,13 +5031,14 @@ def main():
     ap.add_argument("--auth", action="store_true", help="require the password even on loopback")
     ap.add_argument("--set-password", action="store_true", help="set the login password and exit")
     args = ap.parse_args()
-    global AUTH_ON, AUTH_RECORD, LOCAL_TRUSTED, SESSIONS, DEVICES, SHARED
+    global AUTH_ON, AUTH_RECORD, LOCAL_TRUSTED, SESSIONS, DEVICES, SHARED, LATER
     if args.set_password:
         sys.exit(auth.set_password_interactive())
     SESSIONS = auth.Sessions(path=auth.sessions_path())     # kept on disk: a remembered phone stays signed in across restarts
     AUTH_RECORD = auth.load_record()
     DEVICES = auth.Devices(path=auth.devices_path(), record=AUTH_RECORD)
     SHARED = LIVE.shared = appsync.Shared(DATA / "app_shared.json")
+    LATER = later.Later(DATA / "app_later.json", SHARED.touch)
     problem = auth.check_bind(args.bind, args.auth, AUTH_RECORD is not None)
     if problem:
         print("error: " + problem, file=sys.stderr)
@@ -4878,6 +5074,7 @@ def main():
         threading.Thread(target=watch_forever, daemon=True).start()
         threading.Thread(target=finished_forever, daemon=True).start()
         threading.Thread(target=live_forever, daemon=True).start()
+        threading.Thread(target=later_forever, daemon=True).start()
         if not auth.is_loopback(args.bind) and not args.auth:
             # Same process, same state. This computer always keeps its no-password loopback door; the network address
             # needs the password and may come and go (Tailscale off, reboot): it is retried until the address exists.

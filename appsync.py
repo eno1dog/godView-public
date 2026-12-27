@@ -111,6 +111,11 @@ class Shared:
             self._drafts = _newest({k: v for k, v in self._drafts.items() if now - v["t"] < DRAFT_TTL}, MAX_DRAFTS, lambda kv: kv[1]["rev"])
             return self.rev
 
+    def touch(self):
+        """Something else every device should hear about has changed."""
+        with self._lock:
+            self.rev += 1
+
     def view(self):
         with self._lock:
             return {"rev": self.rev, "cleared": self._cleared, "opened": dict(self._opened), "hidden": dict(self._hidden),

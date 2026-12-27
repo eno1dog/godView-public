@@ -1774,6 +1774,10 @@ def pet_profile(state, event=None, event_until=0, cheer_until=0, now=None):
         prof.update(event=event, event_until=event_until)
     elif cheer_until > now:
         prof.update(event="cheer", event_until=cheer_until)
+    nxt = [(lv, f"the {n}") for lv, n, _ in HATS if lv > lvl] + [(lv, f"the {p}") for p, lv in PET_UNLOCKS.items() if lv > lvl]
+    prof.update(best_streak=life.get("best_streak", 0), stats={k: (life.get("stats") or {}).get(k, 0) for k in STAT_NAMES},
+                next=f"{min(nxt)[1]} at level {min(nxt)[0]}" if nxt else "",
+                kinds=[{"pet": p, "level": PET_UNLOCKS.get(p, 1), "face": list(PETS[p]["idle"])} for p in PET_NAMES])
     prof["frames"] = pet_frames(pet, hat) if pet in PETS else {}
     return prof
 
@@ -1781,6 +1785,25 @@ def pet_profile(state, event=None, event_until=0, cheer_until=0, now=None):
 def pet_profile_sig(prof):
     """What counts as a change worth sending (frames follow from pet and hat)."""
     return tuple(prof.get(k) for k in ("pet", "name", "level", "xp", "streak", "hat", "event", "event_until"))
+
+
+def take_inbox(state, items):
+    """Take over what was done for the pet in the app: [{seq, kind, value, n}]. Each is taken once. Returns (its newest seq or None,
+    milestones)."""
+    done, ms = state.get("app_seq", 0), []
+    new = sorted((x for x in items if x["seq"] > done), key=lambda x: x["seq"])
+    for x in new:
+        if x["kind"] == "pet" and x["value"] in PETS and pet_unlocked(x["value"], pet_level(petlife(state)["xp"])[0]):
+            state["pet"] = x["value"]
+        elif x["kind"] == "name":
+            state["pet_name"] = x["value"]
+            if not x["value"]:
+                state.pop("pet_name")
+        elif x["kind"] == "xp":
+            ms += award(state, x["value"], max(0, int(x["n"])))[1]
+    if new:
+        state["app_seq"] = new[-1]["seq"]
+    return (max(x["seq"] for x in items) if items else None), ms
 
 
 def report_limits(items):
