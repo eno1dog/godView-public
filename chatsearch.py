@@ -12,7 +12,7 @@ import opencode_scan
 import toolusage
 import transcripts
 
-BUDGET_S = 7.0
+BUDGET_S = 11.0                                          # only the first search after a start comes near it
 MOST_CHATS = 25
 HITS = 3                                                 # shown per chat
 AROUND = 90                                              # characters on each side of the first word
@@ -99,7 +99,7 @@ def _opencode(words, db, until):
             (f"select session_id, time_created as t, 'assistant' as role, json_extract(data,'$.text') as text from session_part where type='text' and {cond('data')}"),
             (f"select p.session_id, p.time_created as t, json_extract(m.data,'$.role') as role, json_extract(p.data,'$.text') as text from part p join message m on m.id=p.message_id "
              f"where json_extract(p.data,'$.type')='text' and {cond('p.data')}")]
-    chats = {}
+    chats, cut = {}, False
     con = opencode_scan._open(db)
     try:
         con.set_progress_handler(lambda: 1 if time.monotonic() > until else 0, 20000)
@@ -108,12 +108,14 @@ def _opencode(words, db, until):
                 rows = con.execute(q + " order by t desc limit 400", likes).fetchall()
             except sqlite3.OperationalError as e:
                 if "interrupt" in str(e):
-                    return list(chats.values()), True
+                    cut = True
+                    break
                 continue                                 # a layout this version of OpenCode doesn't have
             for r in rows:
                 if r["text"] and _has(r["text"], words) and not transcripts._skip_user_text(r["text"]):
                     c = chats.setdefault(r["session_id"], {"tool": "opencode", "session": r["session_id"], "hits": []})
                     c["hits"].append({"role": r["role"] if r["role"] == "user" else "assistant", "time": r["t"], "text": snippet(transcripts.redact(r["text"]), words), "to": r["t"] + 1})
+        con.set_progress_handler(None, 0)                # names are quick to look up
         out = []
         for sid, c in chats.items():
             row = next(iter(opencode_scan._query(con, "select id,title,directory,parent_id,time_updated from {t} where id=?", (sid,))), None)
@@ -121,7 +123,7 @@ def _opencode(words, db, until):
                 continue
             c["hits"] = sorted({(h["time"], h["text"]): h for h in c["hits"]}.values(), key=lambda h: -h["time"])[:HITS]
             out.append({**c, "title": row["title"] or "(untitled)", "cwd": row["directory"] or "", "updated": row["time_updated"] or 0})
-        return out, False
+        return out, cut
     finally:
         con.close()
 

@@ -85,6 +85,15 @@ def test_it_stops_in_time(home):
     assert chatsearch.search("checkout", home, "", budget=-1) == {"chats": [], "partial": True}
 
 
+def test_out_of_time_still_gives_names(db):
+    con = sqlite3.connect(db)
+    con.executemany("insert into session_part values ('x','ses_a','text',?,?)", [(i, json.dumps({"text": "filler " * 50})) for i in range(20000)])
+    con.commit()
+    con.close()
+    chats, cut = chatsearch._opencode(["checkout"], db, time.monotonic() - 1)
+    assert cut and [(c["title"], c["cwd"]) for c in chats] == [("Recipes", "/work/recipes")]
+
+
 def test_a_reporter_only_searches_when_the_hub_may_read(monkeypatch):
     monkeypatch.setattr(chatsearch, "search", lambda q: {"chats": [], "partial": False, "q": q})
     assert json.loads(beacon.execute({"op": "search_chats", "args": {"q": "x"}})[1])["q"] == "x"
