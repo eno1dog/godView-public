@@ -22,6 +22,7 @@ import transcripts
 import previews
 import projects
 import servicestatus
+import sites
 import prompts
 import toolinfo
 
@@ -1017,6 +1018,14 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
         st = {}
         _PREVIEWS["resumed"] = True
         return ok, msg
+    if op == "list_sites":                                          # the web sites being built on this computer
+        return True, json.dumps({"sites": sites.running(home)})
+    if op == "open_site":                                           # let one device on your tailnet reach one of them for a while
+        port, who = args.get("port"), args.get("who")
+        if not isinstance(port, int) or isinstance(port, bool) or not isinstance(who, str):
+            return False, "bad request"
+        ok, said = sites.DOORS.open(port, who)
+        return (True, json.dumps({"url": said})) if ok else (False, said)
     if op in ("git_commit", "git_pull", "git_push"):                 # the same three actions as on the hub's own computer; never forced, never outside the home folder
         top = gitview.toplevel(args.get("path") or "")
         home = os.path.realpath(os.path.expanduser("~"))

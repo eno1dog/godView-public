@@ -163,7 +163,7 @@ def _pump(a, b):
 class Forwarder(threading.Thread):
     """host:public_port -> 127.0.0.1:port, byte for byte. Stops when `stop()` is called."""
 
-    def __init__(self, host, public_port, port, allow=()):
+    def __init__(self, host, public_port, port, allow=(), to="127.0.0.1"):
         super().__init__(daemon=True)
         self.allow = set(allow)
         self.srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -171,7 +171,10 @@ class Forwarder(threading.Thread):
         self.srv.bind((host, public_port))
         self.srv.listen(16)
         self.srv.settimeout(0.5)
-        self.port, self.alive = port, True
+        self.port, self.to, self.alive = port, to, True
+
+    def passed(self):
+        """Someone allowed came through."""
 
     def run(self):
         while self.alive:
@@ -185,10 +188,12 @@ class Forwarder(threading.Thread):
                 c.close()
                 continue
             try:
-                u = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+                u = socket.create_connection((self.to, self.port), timeout=5)
             except OSError:
                 c.close()
                 continue
+            u.settimeout(None)                                    # a page that listens for changes can be silent for long
+            self.passed()
             for a, b in ((c, u), (u, c)):
                 threading.Thread(target=_pump, args=(a, b), daemon=True).start()
 

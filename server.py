@@ -51,6 +51,7 @@ import godclient  # noqa: E402
 import gitview  # noqa: E402
 import projects  # noqa: E402
 import homecheck  # noqa: E402
+import sites
 import servicestatus  # noqa: E402
 import hwstats  # noqa: E402
 import transcripts  # noqa: E402
@@ -3377,6 +3378,54 @@ def agent_commands(pane, ask=None):
     return 200, {"tool": tool, "commands": agentcmds.built_in(tool), "partial": True}
 
 
+def all_sites(ask=None):
+    """The web sites being built on every computer that lets the hub act, and which computers couldn't say."""
+    found, silent, lock, now = [], [], threading.Lock(), time.time()
+
+    def add(machine, rows):
+        with lock:
+            for x in rows[:sites.MOST]:
+                if isinstance(x, dict) and isinstance(x.get("port"), int) and 0 < x["port"] < 65536:
+                    found.append({"machine": machine, "port": x["port"], "title": str(x.get("title") or "")[:80], "cwd": str(x.get("cwd") or "")[:300], "by": str(x.get("by") or "")[:40]})
+
+    def far(machine):
+        r, err, _ = (ask or _remote_chat)(machine, "list_sites", {"pane": "w0:p0"}, 12)
+        if err or not isinstance(r.get("sites"), list):
+            with lock:
+                silent.append(machine)
+        else:
+            add(machine, r["sites"])
+    jobs = [threading.Thread(target=lambda: add(gitview.machine_name(), sites.running()), daemon=True)]
+    jobs += [threading.Thread(target=far, args=(m,), daemon=True) for m, rec in list(MACHINES.items()) if rec["data"].get("control") and now - rec["t"] <= STALE_S]
+    for j in jobs:
+        j.start()
+    for j in jobs:
+        j.join(15)
+    with lock:
+        return 200, {"sites": sorted(found, key=lambda x: (x["machine"], x["port"])), "silent": sorted(silent)}
+
+
+def open_site(machine, port, who, ask=None):
+    """Let the device at `who` reach a site on one computer. (status, body)"""
+    if not isinstance(port, int) or isinstance(port, bool) or not 0 < port < 65536:
+        return 400, {"ok": False, "error": "bad port"}
+    if not machine or machine == gitview.machine_name():
+        ok, said = sites.DOORS.open(port, who)
+        return (200, {"ok": True, "url": said}) if ok else (409, {"ok": False, "error": said})
+    rec = MACHINES.get(machine)
+    if not rec or time.time() - rec["t"] > STALE_S:
+        return 409, {"ok": False, "error": f"{machine} is not reporting right now"}
+    if not rec["data"].get("control"):
+        return 403, {"ok": False, "error": f"{machine} does not allow controlling it"}
+    r, err, _ = (ask or _remote_chat)(machine, "open_site", {"pane": "w0:p0", "port": port, "who": who}, 20)
+    if err:
+        return 409, {"ok": False, "error": f"{machine}'s reporter is too old to open sites: update it" if "is not allowed" in err or err == "bad command" else err[:300]}
+    url = str(r.get("url") or "")
+    if not re.fullmatch(r"http://[0-9.]{7,15}:\d{2,5}", url):
+        return 502, {"ok": False, "error": f"{machine} sent something unreadable"}
+    return 200, {"ok": True, "url": url}
+
+
 def type_line(pane, text, run=None):
     """Type a message into a session here and press Enter. Returns (ok, result) as herdr() does."""
     run = run or herdr
@@ -3844,6 +3893,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"history": box.history(BOX_FILE, 20), "help": box.HELP})
         if u.path == "/api/app/repos":                    # the repositories one session works in
             return self._send(*agent_repos(parse_qs(u.query).get("pane", [""])[0]))
+        if u.path == "/api/app/sites":                    # web sites being built on any computer
+            return self._send(*all_sites())
         if u.path == "/api/app/commands":                 # what a session's agent offers after a /
             return self._send(*agent_commands(parse_qs(u.query).get("pane", [""])[0]))
         if u.path in ("/api/git/show", "/api/git/diff"):
@@ -4254,6 +4305,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"ok": False, "error": "bad request"})
         return self._send(200, {"ok": True})
 
+    def _app_site(self):
+        """Open a door to a site for the device asking, and for no other: {machine, port}."""
+        b = self._read_json()
+        if not isinstance(b, dict) or self._device() is None:
+            return self._send(400, {"ok": False, "error": "only a device signed in with the app can do this"})
+        machine, who = str(b.get("machine") or ""), self.client_address[0]
+        audit("site", {"machine": machine[:40], "port": b.get("port")}, self)
+        return self._send(*open_site(machine, b.get("port"), who))
+
     def _app_resume(self):
         """Carry on a session that ended: {machine, session}. Which folder and tool comes from that computer's own list."""
         b = self._read_json()
@@ -4316,6 +4376,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._later(app=False)
         if self.path == "/api/app/pet":
             return self._app_pet()
+        if self.path == "/api/app/site":
+            return self._app_site()
         if self.path == "/api/app/resume":
             return self._app_resume()
         if self.path.startswith("/api/app/photo?"):
