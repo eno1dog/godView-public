@@ -893,6 +893,7 @@ def ended_sessions(state, live, reporting, gone, now):
     return out
 
 
+UNCONFIRMED = " · the hub hasn't confirmed it yet, keep gv open"
 SHARE_LOCK = threading.RLock()      # what was hidden: the screen changes it on a key press, the loader when the hub answers
 
 
@@ -1134,7 +1135,7 @@ class App:
         mine, hubs = self.__dict__.get("later_view") or gvtools.later_read(), self.__dict__.get("hub_later")
         if not hubs:
             return mine
-        both = {k: [x["text"] for x in v] for k, v in hubs.items()}      # the hub's go first: they were there before
+        both = {k: [x["text"] + (f"  ({x['why']})" if x.get("why") else "") for x in v] for k, v in hubs.items()}      # the hub's go first: they were there before
         for k, v in mine["later"].items():
             both[k] = both.get(k, []) + v
         return {**mine, "later": both}
@@ -1146,7 +1147,7 @@ class App:
         self.hub_later = {k: v for k, v in left.items() if v}
 
     def later_drop(self, rid, ids=()):
-        """These tasks, and all the hub has for this session, were cleared: the hub is told at the next look, and until it has confirmed it."""
+        """These tasks, and all the hub has for this session, were cleared by a person: the hub is told at the next look, and until it has confirmed it."""
         hubs = self.__dict__.setdefault("hub_later", {})
         ids = [*ids, *(x["id"] for x in hubs.get(rid) or [])]
         self.hub_later = {k: v for k, v in hubs.items() if k != rid}
@@ -1155,6 +1156,8 @@ class App:
             with gvtools.later_queue(gvtools.later_gone_path()) as G:
                 have = G["later"].setdefault(rid, [])
                 have += [i for i in ids if i not in have]
+            return True
+        return False
 
     def features(self, now):
         """What this hub can do (looked up again every ten minutes), or None while that isn't known."""
@@ -1170,6 +1173,7 @@ class App:
 
     def tell_gone(self, now):
         """Take cleared tasks off the hub's queue. False when it can't be reached."""
+        told = False
         for rid, ids in gvtools.later_read(gvtools.later_gone_path())["later"].items():
             for i in ids:
                 try:
@@ -1179,6 +1183,9 @@ class App:
                         return False
                 with gvtools.later_queue(gvtools.later_gone_path()) as G:
                     G["later"][rid] = [x for x in G["later"].get(rid) or [] if x != i]
+                told = True
+        if told and UNCONFIRMED in self.msg:
+            self.msg = self.msg.replace(UNCONFIRMED, " · the hub has confirmed it")
         return True
 
     def hand_over(self, rows, now):
@@ -1299,7 +1306,8 @@ class App:
                 self.msg = f"queued for {display_name(r)} ({n} waiting)" + (" · it's free, so it goes now" if free and n == 1 else " · goes when it's free")
             self.later_view = json.loads(json.dumps(L))
         if text.lower() == "clear":
-            self.later_drop(r["id"], cleared)
+            if self.later_drop(r["id"], cleared):
+                self.msg += UNCONFIRMED
 
     def chat_of(self, r):
         try:
@@ -1540,14 +1548,14 @@ class App:
             if wall.get("available", True):                       # a failed local snapshot is not proof sessions ended
                 reporting |= {None, self.hub_name}
             lq = gvtools.later_read()
-            ended = ended_sessions({**self.state, **lq, "later": {**lq["later"], **(self.__dict__.get("hub_later") or {})}}, self.prev_status, reporting, self.__dict__.setdefault("gone", {}), now)
+            ended = ended_sessions({**self.state, **lq}, self.prev_status, reporting, self.__dict__.setdefault("gone", {}), now)
             for rid in ended:
                 if self.state.get("shared") and rid in (self.state.get("hidden") or []):
                     self.share_hidden(rid, None)                  # a new session may get this id: it must not start out hidden
                 forget_session_state(self.state, rid)
-        for rid in ended:                                     # a new session may get this id: it must not get these tasks
-            self.later_drop(rid, lq["later_ids"].get(rid) or [])
-        if ended & set(lq["later"]):
+        if ended & set(lq["later"]):                          # only those still here: what the hub has, the hub looks after
+            n = sum(len(lq["later"].get(rid) or []) for rid in ended)
+            self.msg = f"dropped {n} queued task{'s' if n != 1 else ''}: the session ended"
             with gvtools.later_queue() as L:
                 for rid in ended:
                     forget_session_state(L, rid)

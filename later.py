@@ -2,7 +2,8 @@
 
 One at a time, only to a session that is idle or done, never to one waiting on the person. A task leaves the queue before it
 is sent, and goes back only when it certainly wasn't typed, so it is never typed twice. A session id can be given to another
-session later: a task whose session now works in another folder stays, marked, and is not sent.
+session later: a task whose session ended, or whose place was taken by another one, stays, marked, and is not sent. The mark
+goes away only when the very same session is back (the agent's own session id says so). Nothing but a person removes a task.
 Every id is remembered after its task is gone, with whether somebody took it off, also over a restart: gv hands its own queue
 over to this one, and asks again when an answer got lost.
 """
@@ -19,6 +20,8 @@ KNOWN_MAX = 500                 # ids remembered after their task is gone, so a 
 GAP_S = 30                      # after sending one, before the next: it needs time to start working
 FREE = ("idle", "done")
 MOVED = "another session has its place now"
+ENDED = "that session ended"
+GONE_S = 90                      # missing this long, while its computer reports: it has ended
 
 
 class LaterError(ValueError):
@@ -31,13 +34,14 @@ class Later:
         self._known = []                                      # ids of tasks that were queued before, oldest first
         self._cancelled = []                                  # those of them that somebody took off, or that were called off before they came
         self._out, self._off = {}, set()                      # pane -> id being typed right now; ids called off while they were
-        self._q, self._sent = {}, {}                          # pane -> {"cwd", "tasks": [{id, text, t, why}]}; pane -> when the last one went
+        self._q, self._sent = {}, {}                          # pane -> {"cwd", "tasks": [{id, text, t, why, sid}]}; pane -> when the last one went
+        self._seen, self._away = set(), {}                    # panes there at the last look; pane -> since when it was missing though its computer reported
         try:
             d = json.loads(self.path.read_text()) if self.path else {}
             if isinstance(d.get("queue"), dict) and isinstance(d.get("known"), list):      # before this, the file was the queue alone
                 self._cancelled = [str(x) for x in d.get("cancelled") or []][-KNOWN_MAX:]
                 self._known, d = [str(x) for x in d["known"]][-KNOWN_MAX:], d["queue"]
-            self._q = {str(k): {"cwd": str(v["cwd"]), "tasks": [{"id": str(x["id"]), "text": str(x["text"]), "t": float(x["t"]), "why": x.get("why")} for x in v["tasks"]]}
+            self._q = {str(k): {"cwd": str(v["cwd"]), "tasks": [{"id": str(x["id"]), "text": str(x["text"]), "t": float(x["t"]), "why": x.get("why"), "sid": str(x.get("sid") or "")} for x in v["tasks"]]}
                        for k, v in d.items()}
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             self._q = {}
@@ -67,7 +71,7 @@ class Later:
         self.changed()
         return out
 
-    def add(self, pane, cwd, text, task_id, now):
+    def add(self, pane, cwd, text, task_id, now, sid=""):
         """Queue `text`. The same id again is the same task, even after it was sent. Returns how many wait for that session."""
         if not isinstance(text, str) or not text.strip() or len(text) > TEXT_MAX:
             raise LaterError(f"a task is 1-{TEXT_MAX} characters")
@@ -78,13 +82,16 @@ class Later:
                 return len(e["tasks"]) if e else 0
             if e and len(e["tasks"]) >= MAX_EACH or not e and len(self._q) >= MAX_PANES:
                 raise LaterError("too many tasks are waiting already")
+            if not e:                                         # its session is there right now
+                self._seen.add(pane)
+                self._away.pop(pane, None)
             e = e or self._q.setdefault(pane, {"cwd": cwd, "tasks": []})
             if e["cwd"] != cwd:                               # the older ones were for a session that is gone
                 for x in e["tasks"]:
                     x["why"] = MOVED
                 e["cwd"] = cwd
             self._remember(task_id)
-            e["tasks"].append({"id": task_id, "text": text, "t": now, "why": None})
+            e["tasks"].append({"id": task_id, "text": text, "t": now, "why": None, "sid": sid})
             return len(e["tasks"])
         return self._change(work)
 
@@ -124,23 +131,68 @@ class Later:
 
     def view(self):
         with self._lock:
-            return {k: [dict(x) for x in v["tasks"]] for k, v in self._q.items()}
+            return {k: [{n: x[n] for n in ("id", "text", "t", "why")} for x in v["tasks"]] for k, v in self._q.items()}
 
     def __bool__(self):
         with self._lock:
             return bool(self._q)
 
-    def take(self, rows, now):
-        """The next (pane, task) to send, already off the queue, or None. rows: {pane: (status, cwd)} of the sessions there are."""
+    def _look(self, rows, now, reporting):
+        """Mark the tasks whose session is gone, and unmark those whose session is certainly back."""
+        def judge():
+            for k, e in self._q.items():
+                away = self._away.get(k)
+                if k not in rows:
+                    if k.rpartition("/")[0] in reporting:
+                        if away is None or k in self._seen:
+                            away = self._away[k] = now
+                        if now - away >= GONE_S:
+                            for x in e["tasks"]:
+                                x["why"] = x["why"] or ENDED
+                    self._seen.discard(k)                     # its computer is silent: nothing can be concluded
+                    continue
+                cwd, sid = rows[k][1], rows[k][2] if len(rows[k]) > 2 else ""
+                for x in e["tasks"]:
+                    if x["why"]:
+                        if x["why"] == ENDED and sid and x["sid"] == sid:
+                            x["why"] = None
+                    elif away is not None and x["t"] <= away:           # it was gone in between: only the same session gets it
+                        if sid and x["sid"] != sid:
+                            x["why"] = MOVED
+                        elif not sid and now - away >= GONE_S:
+                            x["why"] = ENDED
+                    elif sid and x["sid"] and x["sid"] != sid and k not in self._seen:      # nobody was looking: the hub restarted, or its computer was away
+                        x["why"] = MOVED
+                    elif sid:                                 # there all along: an agent's own /clear gives it a new id
+                        x["sid"] = sid
+                    if cwd and e["cwd"] and cwd != e["cwd"]:
+                        x["why"] = x["why"] or MOVED
+                if away is not None and (sid or now - away >= GONE_S):
+                    self._away.pop(k)
+                self._seen.add(k)
         with self._lock:
-            moved = [k for k, e in self._q.items() if k in rows and rows[k][1] and e["cwd"] and rows[k][1] != e["cwd"] and any(not x["why"] for x in e["tasks"])]
-        if moved:
-            self._change(lambda: [x.update(why=MOVED) for k in moved for x in (self._q.get(k) or {"tasks": []})["tasks"]])
+            old, seen, away = json.dumps(self._q), set(self._seen), dict(self._away)
+            judge()
+            changed = json.dumps(self._q) != old
+            if changed:
+                try:
+                    self._save_locked()
+                except OSError:
+                    self._q, self._seen, self._away = json.loads(old), seen, away
+                    raise
+        if changed:
+            self.changed()
+
+    def take(self, rows, now, reporting=()):
+        """The next (pane, task) to send, already off the queue, or None. rows: {pane: (status, cwd, the agent's session id)} of the
+        sessions there are. reporting: the computers ("" is this one) whose list is known right now."""
+        self._look(rows, now, reporting)
 
         def next_locked():
             for k, e in self._q.items():
                 if k in rows and rows[k][0] in FREE and now - self._sent.get(k, -GAP_S) >= GAP_S:
-                    x = next((x for x in e["tasks"] if not x["why"]), None)
+                    held = self._away.get(k)                  # it was gone and doesn't say yet which session it is
+                    x = next((x for x in e["tasks"] if not x["why"] and (held is None or x["t"] > held)), None)
                     if x:
                         return k, x
         with self._lock:

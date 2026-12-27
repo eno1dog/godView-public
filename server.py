@@ -1287,15 +1287,23 @@ LIVE_BOARD = LiveBoard()
 
 
 # ---------- tasks the app queued for a busy session ----------
-def later_rows():
-    """{pane id as the app knows it: (status, folder)} of every session that can be typed into right now."""
+def later_look():
+    """({pane id as the app knows it: (status, folder, the agent's session id)} of every session that can be typed into right now,
+    the computers whose list is known: "" is this one)."""
     ok, d = herdr("api", "snapshot")
     panes = d["result"]["snapshot"]["panes"] if ok and isinstance(d, dict) else []
-    rows = {p["pane_id"]: (p.get("agent_status") or "unknown", p.get("cwd") or "") for p in panes if p.get("agent") and not p.get("restore_error")}
+    rows = {p["pane_id"]: (p.get("agent_status") or "unknown", p.get("cwd") or "", str((p.get("agent_session") or {}).get("value") or "")[:80])
+            for p in panes if p.get("agent") and not p.get("restore_error")}
+    reporting = {""} if ok and isinstance(d, dict) else set()
     for m, rec in list(MACHINES.items()):
         if time.time() - rec["t"] <= STALE_S and rec["data"]["control"]:
-            rows.update({f"{m}/{p['pane_id']}": (p.get("agent_status") or "unknown", p.get("cwd") or "") for p in rec["data"]["panes"] if p.get("agent") not in (None, "", "shell")})
-    return rows
+            reporting.add(m)
+            rows.update({f"{m}/{p['pane_id']}": (p.get("agent_status") or "unknown", p.get("cwd") or "", str(p.get("session_id") or "")) for p in rec["data"]["panes"] if p.get("agent") not in (None, "", "shell")})
+    return rows, reporting
+
+
+def later_rows():
+    return later_look()[0]
 
 
 def later_send(pane, text):
@@ -1318,7 +1326,8 @@ def later_tick(now=None, rows=None, send=None):
     if not LATER:
         return None
     now = time.time() if now is None else now
-    got = LATER.take(later_rows() if rows is None else rows, now)
+    rows, reporting = later_look() if rows is None else (rows, ())
+    got = LATER.take(rows, now, reporting)
     if not got:
         return None
     pane, task, cwd = got
@@ -4152,7 +4161,7 @@ class Handler(BaseHTTPRequestHandler):
                             return self._send(404, {"ok": False, "error": "that session can't be messaged right now"})
                         if cwd and row[1] and cwd != row[1]:
                             return self._send(409, {"ok": False, "error": "another session has its place now"})
-                        LATER.add(pane, row[1], b.get("text"), tid, time.time())
+                        LATER.add(pane, row[1], b.get("text"), tid, time.time(), *row[2:])
                         return self._send(200, {"ok": True, "state": "queued", "waiting": len(LATER.view().get(pane) or []), "went": False})
                     finally:
                         release_action(tid)

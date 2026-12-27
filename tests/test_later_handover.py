@@ -304,3 +304,139 @@ def test_gv_waits_until_it_knows_what_the_hub_can_do(app):
     app.hub.get = away
     passes(app, 2)
     assert app.hub.acts == app.hub.offers == [] and left() == ["one", "two"]
+
+
+# ---------- a session that is gone: only the hub decides, and only a person removes a task ----------
+FAR = "box2/w1:p1"
+
+
+@pytest.fixture
+def q(tmp_path):
+    x = later.Later(tmp_path / "gone.json")
+    x.add(FAR, HOME, "carry on", "t1", 0, "session-a")
+    return x
+
+
+def look(q, now, sid="session-a", there=True, reporting=("", "box2")):
+    got = q.take({FAR: ("idle", HOME, sid)} if there else {}, now, reporting)
+    return got and got[1]["id"]
+
+
+def why(q):
+    return [x["why"] for x in q.view().get(FAR, [])]
+
+
+def away(q, start, end):
+    for t in range(start, end, 3):
+        assert look(q, t, there=False) is None
+
+
+def test_a_session_gone_for_a_while_keeps_its_task_until_the_same_one_is_back(q, tmp_path):
+    away(q, 3, 60)
+    assert why(q) == [None]
+    away(q, 60, 120)
+    assert why(q) == [later.ENDED] and q.state("t1") == "queued"
+    q = later.Later(tmp_path / "gone.json")                                             # also after a hub restart
+    assert why(q) == [later.ENDED]
+    assert look(q, 130) == "t1"
+
+
+@pytest.mark.parametrize("gone", [9, 120])
+def test_a_new_session_with_the_same_id_and_folder_never_gets_the_old_task(q, gone):
+    away(q, 3, gone)
+    for t in range(gone, gone + 300, 3):
+        assert look(q, t, sid="session-b") is None
+    assert why(q) in ([later.MOVED], [later.ENDED])
+    q.add(FAR, HOME, "for the new one", "t2", gone + 300, "session-b")
+    assert look(q, gone + 303, sid="session-b") == "t2" and q.state("t1") == "queued"
+
+
+def test_a_session_that_does_not_say_which_one_it_is_waits_and_then_counts_as_ended(q):
+    away(q, 3, 9)
+    assert look(q, 9, sid="") is None and why(q) == [None]                              # it may still say so
+    assert look(q, 12, sid="") is None
+    for t in range(15, 120, 3):
+        assert look(q, t, sid="") is None
+    assert why(q) == [later.ENDED]
+    q.add(FAR, HOME, "new", "t2", 130, "")
+    assert look(q, 133, sid="") == "t2"
+    assert look(q, 170) == "t1"                                                         # the same one after all
+
+
+def test_a_silent_computer_proves_nothing(q):
+    for t in range(3, 900, 3):
+        look(q, t, there=False, reporting=("",))
+    assert why(q) == [None] and look(q, 900) == "t1"
+
+
+def test_another_session_after_a_silence_or_a_hub_restart_does_not_get_it(q, tmp_path):
+    look(q, 3, there=False, reporting=())
+    assert look(q, 900, sid="session-b") is None and why(q) == [later.MOVED]
+
+
+def test_an_agent_that_was_there_all_along_may_change_its_session_id(q):
+    busy = lambda sid, t: q.take({FAR: ("working", HOME, sid)}, t, ("box2",))
+    busy("session-a", 3), busy("session-b", 6)                                          # /clear
+    assert look(q, 9, sid="session-b") == "t1"
+
+
+def test_what_was_judged_is_judged_again_when_it_could_not_be_saved(q, monkeypatch):
+    away(q, 3, 9)
+    real = later.Later._save_locked
+
+    def full(self):
+        raise OSError("disk full")
+    monkeypatch.setattr(later.Later, "_save_locked", full)
+    with pytest.raises(OSError):
+        look(q, 9, sid="session-b")
+    monkeypatch.setattr(later.Later, "_save_locked", real)
+    assert look(q, 12, sid="session-b") is None and why(q) == [later.MOVED]
+
+
+def test_the_hub_knows_each_session_by_its_agents_own_id(monkeypatch):
+    snap = {"result": {"snapshot": {"panes": [{"pane_id": "w1:p1", "agent": "claude", "agent_status": "idle", "cwd": HOME, "agent_session": {"value": "s1"}}]}}}
+    monkeypatch.setattr(server, "herdr", lambda *a, **k: (True, snap))
+    monkeypatch.setattr(server, "MACHINES", {"box2": {"t": time.time(), "data": {"control": True, "panes": [{"pane_id": "w1:p1", "agent": "claude", "cwd": HOME, "session_id": "s2"}]}},
+                                             "asleep": {"t": 0, "data": {"control": True, "panes": []}}})
+    rows, reporting = server.later_look()
+    assert rows["w1:p1"][2] == "s1" and rows[FAR][2] == "s2" and reporting == {"", "box2"}
+    monkeypatch.setattr(server, "herdr", lambda *a, **k: (False, "herdr is not running"))
+    assert server.later_look()[1] == {"box2"}
+
+
+class LoadHub(FakeHub):
+    """Enough of the hub for gv's load(): box2 reports, and has no session gv lists."""
+    def get(self, path):
+        if path == "/api/wall":
+            return {"available": True, "agents": []}
+        if path == "/api/machines":
+            return {"local_name": "box", "local_herdr": True, "local_tools": {}, "machines": [{"machine": "box2", "age": 1, "ok": True, "tools": {}}]}
+        return {}
+
+
+@pytest.mark.parametrize("skip", [[], ["box2"]])
+def test_gv_never_takes_a_task_off_the_hub_because_a_session_is_missing(app, monkeypatch, skip):
+    """Gone for a while, or on a computer gv leaves out: with gv open the hub's queue is what it is with gv closed."""
+    clock = [1000.0]
+    monkeypatch.setattr(gv.time, "time", lambda: clock[0])
+    monkeypatch.setattr(gv.gvtools, "write_status", lambda *a, **k: None)
+    app.hub, app.cfg = LoadHub(), {**app.cfg, "skip": skip}
+    app.state, app.machines, app.controllers, app.err, app.hub_name = {}, {}, None, "", "box"
+    app.renamed, app.ages, app.arrivals, app.last_load, app.first_load, app.unread, app.prev_status = {}, {}, {}, 0, 0, set(), {}
+    app.nudged, app.alert, app.seen_wait, app.cheer_until = {}, False, None, 0
+    for name in ("pet_day", "watch_events", "pet_award"):
+        monkeypatch.setattr(app, name, lambda *a, **k: None, raising=False)
+    app.take_hub_later({FAR: [{"id": "app1", "text": "from the app", "why": None}]})
+    for _ in range(5):
+        app.load()
+        app.send_later(clock[0])
+        clock[0] += 60
+    assert app.hub.removed == [] and app.hub_later[FAR] and gvtools.later_read(gvtools.later_gone_path())["later"] == {}
+    assert left() == [] and "dropped 2 queued tasks" in app.msg                         # its own, not handed over yet: it says so
+
+
+def test_clearing_says_whether_the_hub_knows(app):
+    gv.App.do_later(app, app.rows[0], "clear")
+    assert "hasn't confirmed" in app.msg
+    passes(app, 1)
+    assert "has confirmed" in app.msg and "hasn't" not in app.msg
