@@ -38,6 +38,12 @@ def test_reporter_payload_carries_services_and_the_tailscale_address_and_the_hub
     assert beacon.clean_machine({"machine": "vm", "panes": [], "workspaces": [], "addr": "evil; rm -rf /"})["addr"] == ""
 
 
+@pytest.fixture(autouse=True)
+def quiet_computer(monkeypatch):
+    """What this very computer has to say about its own power, sleep and logins is not what is tested here."""
+    monkeypatch.setattr(server.homecheck.WATCH, "notes", lambda: [])
+
+
 class FakeAlerts:
     def __init__(self, minutes=5):
         self.sent, self.minutes = [], minutes
