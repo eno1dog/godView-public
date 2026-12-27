@@ -3264,6 +3264,49 @@ def git_payload(n=40):
     return {"machines": machines, "now": now}
 
 
+AGENT_REPOS = {}                   # pane -> (when, answer)
+
+
+def agent_repos(pane, now=None, chat=None):
+    """The repositories a session works in, the likeliest first: those whose files it touched, and the one its folder is in."""
+    now = now or time.time()
+    hit = AGENT_REPOS.get(pane)
+    if hit and now - hit[0] < 8:
+        return hit[1]
+    machine, _, pid = str(pane or "").rpartition("/")
+    if machine:
+        rec = MACHINES.get(machine)
+        p = next((x for x in (rec or {"data": {"panes": []}})["data"]["panes"] if x.get("pane_id") == pid), None)
+        repos = (GIT_REMOTE.get(machine) or {}).get("repos", [])
+    else:
+        p = local_pane(pid)
+        if p:
+            git_payload()
+        repos = GIT_LOCAL["data"] or []
+    if not p:
+        return 404, {"error": "no such pane"}
+    cwd, by = p.get("cwd") or "", {r["path"]: r for r in repos}
+    try:
+        st, said = (chat or chat_view)({"pane": [pane]})
+    except Exception:
+        st, said = 500, {}
+    weight = gitview.worked_in(list(by), cwd, said.get("messages") if st == 200 else [])
+    here = max((t for t in by if cwd == t or cwd.startswith(t.rstrip("/") + "/")), key=len, default=None)
+    order = sorted(set(weight) | ({here} if here else set()), key=lambda t: -weight.get(t, 0))[:8]
+    out = []
+    for t in order:
+        r = by[t]
+        cs = gitview.own_commits(r["commits"]) or r["commits"]
+        out.append({"name": r["name"], "path": t, "machine": machine or gitview.machine_name(), "branch": r["branch"], "dirty": r["dirty"],
+                    "ahead": r.get("ahead", 0), "behind": r.get("behind", 0), "last_t": cs[0]["t"] if cs else 0, "here": t == here,
+                    "rows": [{k: c[k] for k in ("h", "t", "a", "s")} for c in cs[:15]]})
+    answer = 200, {"repos": out, "read": st == 200}
+    if len(AGENT_REPOS) > 200:
+        AGENT_REPOS.clear()
+    AGENT_REPOS[pane] = (now, answer)
+    return answer
+
+
 def repo_lookup(machine, shown):
     """The real folder of a repository the git panel lists, found by the path the panel shows. Returns (is_local, path) or (None, None)."""
     home = str(Path.home())
@@ -3643,6 +3686,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, machines_payload())
         if u.path == "/api/box":                          # the box's own history (↑ recall) and its grammar
             return self._send(200, {"history": box.history(BOX_FILE, 20), "help": box.HELP})
+        if u.path == "/api/app/repos":                    # the repositories one session works in
+            return self._send(*agent_repos(parse_qs(u.query).get("pane", [""])[0]))
         if u.path in ("/api/git/show", "/api/git/diff"):
             q = parse_qs(u.query)
             s, body = git_view(q.get("machine", [""])[0], q.get("path", [""])[0], q.get("rev", [""])[0] or None if u.path.endswith("show") else None)

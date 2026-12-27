@@ -53,7 +53,7 @@ def toplevel(path):
 SKIP_DIRS = {"node_modules", "venv", ".venv", "__pycache__", "dist", "build", "data", "site-packages", ".cache"}
 # Folders whose repositories are tool scratch, caches or vendored code, not projects somebody works on. Matched anywhere in a path.
 NOISE_PARTS = ("/.hermes/", "/.config/", "/.cache/", "/.local/", "/.npm/", "/.cargo/", "/.opencode/", "/vendor/", "/node_modules/", "/site-packages/",
-               "/scratch/", "/.Trash/", "/Library/",
+               "/scratch/", "/scratchpad/", "/.Trash/", "/Library/",
                "/idea-builds/")      # copies an idea is built in: their branch already shows under Needs you as [REVIEW]
 
 
@@ -305,11 +305,134 @@ def worktree_diff(top, max_chars=60000):
     rc, patch, _ = _run(top, "diff", "--no-color", "--stat", "--patch", "HEAD")
     if rc != 0:
         rc, patch, _ = _run(top, "diff", "--no-color", "--stat", "--patch", "--cached")
-    untracked = [ln[3:] for ln in status.splitlines() if ln.startswith("??")]
-    text = (status.strip() or "nothing uncommitted") + "\n\n" + (patch or "")
-    if untracked:
-        text += "\nUntracked files (not shown in the patch until they are added):\n" + "\n".join("  " + u for u in untracked[:40])
+    _, names, _ = _run(top, "ls-files", "--others", "--exclude-standard", "-z", "--full-name")
+    new, listed = "", []
+    for u in [x for x in names.split("\0") if x]:
+        part = new_file_patch(top, u) if len(new) < max_chars else None
+        if part:
+            new += part
+        else:
+            listed.append(u)
+    text = (status.strip() or "nothing uncommitted") + "\n\n" + fair_cut((patch or "") + new, max_chars - min(len(status), 4000) - 3000)
+    if listed:
+        text += "\nUntracked files (not shown in the patch until they are added):\n" + "\n".join("  " + u for u in listed[:40])
     return _cap(text, max_chars)
+
+
+NEW_FILE_MAX = 200_000
+PRIVATE_FILE = re.compile(r"(^|/)(\.env[^/]*|\.netrc|\.npmrc|\.pypirc|id_[a-z0-9]+|[^/]*\.(pem|key|p8|p12|pfx|keystore|jks)|[^/]*(secret|credential|password|token)[^/]*)$", re.I)
+
+
+def new_file_patch(top, name):
+    """A file git doesn't know yet, as a patch that adds it. None if it is not text, too big, or likely to hold keys: then only its name is shown."""
+    p = os.path.join(top, name)
+    try:
+        if PRIVATE_FILE.search(name) or os.path.islink(p) or not os.path.isfile(p) or os.path.getsize(p) > NEW_FILE_MAX:
+            return None
+        with open(p, "rb") as f:
+            raw = f.read()
+        if b"\0" in raw:
+            return None
+        lines = raw.decode("utf-8").split("\n")
+    except (OSError, UnicodeDecodeError):
+        return None
+    if lines[-1] == "":
+        lines.pop()
+    head = f"diff --git a/{name} b/{name}\nnew file mode 100644\n--- /dev/null\n+++ b/{name}\n"
+    return head + (f"@@ -0,0 +1,{len(lines)} @@\n" + "".join("+" + ln.rstrip("\r") + "\n" for ln in lines) if lines else "")
+
+
+def fair_cut(patch, room):
+    """A patch that fits in `room`: small files stay whole, and only the long ones lose their end, so one big file never hides the others."""
+    if len(patch) <= room:
+        return patch
+    at = [m.start() for m in re.finditer(r"^diff --git ", patch, re.M)]
+    if not at:
+        return _cap(patch, max(0, room))
+    parts = [patch[a:b] for a, b in zip(at, at[1:] + [len(patch)])]
+    left, share = max(0, room - at[0]), 0
+    for i, n in enumerate(sorted(len(x) for x in parts)):       # the largest size every file may have
+        share = left // (len(parts) - i)
+        if n > share:
+            break
+        left -= n
+    out = patch[:at[0]]
+    for x in parts:
+        if len(x) > share:
+            keep = x[:max(0, share - 80)].rsplit("\n", 1)[0]
+            gone = x[len(keep):].strip("\n").split("\n")
+            x = keep + f"\n… cut: {len(gone)} more lines (+{sum(g.startswith('+') for g in gone)} -{sum(g.startswith('-') for g in gone)})\n"
+        out += x
+    return out
+
+
+# ---------- where a session really works ----------
+EDIT_TOOLS = {"edit", "write", "multiedit", "notebookedit", "apply_patch", "patch", "create_file", "str_replace_editor"}
+SHELL_TOOLS = {"exec", "bash", "shell", "exec_command", "local_shell", "local_shell_call", "container.exec", "terminal"}
+FILE_TOOLS = {"read", "grep", "glob", "list", "ls", "view_image"}
+CD = re.compile(r"""(?:^|[;&|(\s])cd\s+(?:"([^"]+)"|'([^']+)'|((?:\\.|[^\s;&|)])+))""")
+
+
+def worked_in(paths, cwd, messages):
+    """{repository: weight} for the repositories a session worked in, from its chat's one-line tool labels. An edited file counts most, and what
+    was done last counts more. A session often starts in one folder (or the home folder) and works in another."""
+    m = re.match(r"^(/(?:Users|home)/[^/]+|/root)(?=/|$)", str(cwd or ""))
+    home = m.group(1) if m else None
+
+    def full(p, base):
+        p = re.sub(r"\\(.)", r"\1", p)
+        if home and (p == "~" or p.startswith("~/")):
+            p = home + p[1:]
+        return os.path.normpath(os.path.join(base or "/", p))
+
+    def holds(top, p):
+        return p == top or p.startswith(top.rstrip("/") + "/")
+
+    def owner(p):
+        return max((t for t in paths if holds(t, p)), key=len, default=None)
+
+    items = [x for msg in messages or [] for x in msg.get("items") or [] if isinstance(x, dict) and x.get("t") == "tool"]
+    found, age = {}, 1.0
+    for x in reversed(items[-400:]):
+        tool, said = str(x.get("name") or "").lower(), str(x.get("summary") or "")
+        if tool not in EDIT_TOOLS | SHELL_TOOLS | FILE_TOOLS or not said:
+            continue
+        base = full(str(x["dir"]), cwd) if x.get("dir") else cwd
+        hits = set()
+        if tool in SHELL_TOOLS:
+            for c in CD.finditer(said):
+                base = full(c.group(1) or c.group(2) or c.group(3), base)
+            for t in paths:
+                names = [t, t.replace(" ", "\\ ")]
+                if home and holds(home, t):
+                    names += ["~" + n[len(home):] for n in names]
+                near = os.path.relpath(t, base) if base else "."
+                if any(re.search(r"(?<![\w/.~-])" + re.escape(n) + r"(?![\w.-])", said) for n in names) \
+                        or near != "." and not near.startswith("../../..") and re.search(r"(?<![\w/.~-])" + re.escape(near) + r"/", said):
+                    hits.add(t)
+            hits = {t for t in hits if not any(o != t and holds(t, o) for o in hits)} or {owner(base or "")}      # a repository inside another one is the one that is meant
+        else:
+            if tool in ("apply_patch", "patch"):
+                f = re.search(r"\*\*\* (?:Update|Add|Delete) File: (.+?)(?= @@| \+| \*\*\*|$)", said)
+                said = f.group(1) if f else "."
+            hits = {owner(full(said, base))}
+        for t in hits - {None}:
+            found[t] = found.get(t, 0) + (5 if tool in EDIT_TOOLS else 1) * age
+        age *= 0.98
+    return found
+
+
+def own_commits(commits):
+    """The commits of the branch that is checked out, newest first: not the other branches' ones the tree shows."""
+    by = {c["h"]: c for c in commits}
+    todo = [c["h"] for c in commits if any(r == "HEAD" or r.startswith("HEAD ->") for r in c.get("r") or [])][:1]
+    mine = set()
+    while todo:
+        h = todo.pop()
+        if h in by and h not in mine:
+            mine.add(h)
+            todo += by[h]["p"]
+    return [c for c in commits if c["h"] in mine]
 
 
 def commit_all(top, message):

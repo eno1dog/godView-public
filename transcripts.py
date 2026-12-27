@@ -192,7 +192,15 @@ def _codex_items(r):
         return out
     if pt in ("function_call", "custom_tool_call", "local_shell_call"):
         inp = p.get("arguments") if pt == "function_call" else p.get("input") if pt == "custom_tool_call" else p.get("action")
-        return [("turn", "assistant", tm, {"t": "tool", "name": str(p.get("name") or "shell")[:40], "summary": _label(inp)})]
+        item = {"t": "tool", "name": str(p.get("name") or "shell")[:40], "summary": _label(inp)}
+        try:
+            where = json.loads(inp) if isinstance(inp, str) else inp
+            where = (where.get("workdir") or where.get("working_directory")) if isinstance(where, dict) else None
+        except ValueError:
+            where = None
+        if isinstance(where, str) and where:
+            item["dir"] = where[:300]                        # the folder it ran in: Codex says it apart from the command
+        return [("turn", "assistant", tm, item)]
     return []
 
 
