@@ -21,6 +21,7 @@ import hwstats
 import opencode_scan
 import transcripts
 import previews
+import pulls
 import projects
 import servicestatus
 import sites
@@ -1024,6 +1025,10 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
         st = {}
         _PREVIEWS["resumed"] = True
         return ok, msg
+    if op == "list_pulls":                                          # open pull requests, through this computer's own gh
+        return True, json.dumps(pulls.listing() or {"none": True})
+    if op == "merge_pull":                                          # merge one you looked at, for the commit you saw
+        return pulls.merge(args.get("repo"), args.get("number"), args.get("head"))
     if op == "list_sites":                                          # the web sites being built on this computer
         return True, json.dumps({"sites": sites.running(home)})
     if op == "open_site":                                           # let one device on your tailnet reach one of them for a while

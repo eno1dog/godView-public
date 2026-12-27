@@ -51,6 +51,7 @@ import godclient  # noqa: E402
 import gitview  # noqa: E402
 import projects  # noqa: E402
 import chatsearch  # noqa: E402
+import pulls  # noqa: E402
 import homecheck  # noqa: E402
 import sites
 import servicestatus  # noqa: E402
@@ -3210,7 +3211,7 @@ def talk_view(now=None):
 
 
 APP_API = 1                           # goes up only when an older app could no longer work with this hub
-APP_FEATURES = ("sync", "push", "live", "later", "pet", "resume", "repos", "photo", "front", "talk", "shared", "later_handover", "commands", "sites", "search")
+APP_FEATURES = ("sync", "push", "live", "later", "pet", "resume", "repos", "photo", "front", "talk", "shared", "later_handover", "commands", "sites", "search", "pulls")
 
 
 def enqueue_command(machine, op, args):
@@ -3377,6 +3378,41 @@ def agent_commands(pane, ask=None):
         if not err and isinstance(r.get("commands"), list):
             return 200, {"tool": str(r.get("tool") or tool)[:20], "commands": clean_commands(r["commands"])}
     return 200, {"tool": tool, "commands": agentcmds.built_in(tool), "partial": True}
+
+
+def all_pulls(ask=None):
+    """Your open pull requests, from the first computers signed in to GitHub. `machine` says which one can merge it."""
+    found, why, old, lock, now, me = {}, {}, [], threading.Lock(), time.time(), gitview.machine_name()
+
+    def take(machine, r):
+        with lock:
+            if r.get("why"):
+                why[machine] = str(r["why"])[:200]
+            for p in r.get("pulls") or []:
+                if isinstance(p, dict) and re.match(r"^https://github\.com/", str(p.get("url") or "")) and p["url"] not in found:
+                    found[p["url"]] = {**p, "machine": machine}
+
+    def far(machine):
+        r, err, _ = (ask or _remote_chat)(machine, "list_pulls", {"pane": "w0:p0"}, 30)
+        if err:
+            with lock:
+                old.append(machine)
+        else:
+            take(machine, r)
+    jobs = [threading.Thread(target=lambda: take(me, pulls.listing() or {}), daemon=True)]
+    jobs += [threading.Thread(target=far, args=(m,), daemon=True) for m, rec in list(MACHINES.items()) if rec["data"].get("control") and now - rec["t"] <= STALE_S]
+    for j in jobs:
+        j.start()
+    for j in jobs:
+        j.join(32)
+    with lock:
+        return 200, {"pulls": sorted(found.values(), key=lambda p: str(p.get("updated") or ""), reverse=True), "why": dict(why), "silent": sorted(old)}
+
+
+def merge_pull(b):
+    machine, args = str(b.get("machine") or ""), {k: b.get(k) for k in ("repo", "number", "head")}
+    ok, said = pulls.merge(**args) if not machine or machine == gitview.machine_name() else remote_op(machine, "merge_pull", args, wait=75)
+    return (200, {"ok": True, "message": said}) if ok else (409, {"ok": False, "error": str(said)[:300]})
 
 
 def _clean_found(machine, chats, live):
@@ -3946,6 +3982,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"history": box.history(BOX_FILE, 20), "help": box.HELP})
         if u.path == "/api/app/repos":                    # the repositories one session works in
             return self._send(*agent_repos(parse_qs(u.query).get("pane", [""])[0]))
+        if u.path == "/api/app/pulls":                    # open pull requests and their checks
+            return self._send(*all_pulls())
         if u.path == "/api/app/search":                   # words in what was said in any session
             return self._send(*search_chats(parse_qs(u.query).get("q", [""])[0]))
         if u.path == "/api/app/sites":                    # web sites being built on any computer
@@ -4431,6 +4469,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._later(app=False)
         if self.path == "/api/app/pet":
             return self._app_pet()
+        if self.path == "/api/app/merge":
+            b = self._read_json()
+            if not isinstance(b, dict) or self._device() is None:
+                return self._send(400, {"ok": False, "error": "only a device signed in with the app can do this"})
+            st, body = merge_pull(b)
+            audit("merge_pull", {"repo": str(b.get("repo") or "")[:140], "number": b.get("number"), "ok": int(st == 200)}, self)
+            return self._send(st, body)
         if self.path == "/api/app/site":
             return self._app_site()
         if self.path == "/api/app/resume":
