@@ -71,6 +71,16 @@ Each phone chooses what it hears about (at first, agents that wait on you and ag
 
 The hub keeps its keys, settings, history and audit log beside `server.py`. Set `GODVIEW_DATA` to a folder to keep them there instead, so the code can be replaced without touching them. To move an existing hub: stop it, copy `*.key`, `*.json`, `*.strict` and `actions.log` to the new folder, set `GODVIEW_DATA` in its service file, and start it. It refuses to start if the new folder has no keys while the old one does. Use the same `GODVIEW_DATA` when you run `godctl` on that computer. The password and remembered sign-ins stay in `~/.config/herdr-web`.
 
+## A computer you leave running at home
+
+Going away for a while? On each computer that has to keep working (the hub's too):
+
+```bash
+mkdir -p ~/.config/godview && touch ~/.config/godview/always-on
+```
+
+Its reporter then also looks, every five minutes, at power, sleep, free disk space, the Claude and Codex logins and when its Tailscale key ends. The app's `/health` shows it. An alert goes out when something needs care, to devices with the "service" alerts switched on. It only reads: it changes no setting and opens no key. Remove the file to stop it.
+
 ## 2. Make the laptop (and later the Mac Studio) a reporter
 
 Copy `beacon.key` from the hub to the laptop (`scp you@homeserver:~/godview/beacon.key .`), then:

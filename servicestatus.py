@@ -13,7 +13,7 @@ from pathlib import Path
 DIR = Path.home() / ".cache" / "godview"
 STATES = ("ok", "warn", "bad", "info")
 STALE_S = 600
-MAX_NOTES = 6
+MAX_NOTES = 16
 
 
 def collect(directory=None, now=None):

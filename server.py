@@ -50,6 +50,8 @@ import controllers  # noqa: E402
 import godclient  # noqa: E402
 import gitview  # noqa: E402
 import projects  # noqa: E402
+import homecheck  # noqa: E402
+import servicestatus  # noqa: E402
 import hwstats  # noqa: E402
 import transcripts  # noqa: E402
 import ideas  # noqa: E402
@@ -2103,6 +2105,24 @@ def probe_addr(addr, timeout=3.0, port=22):
         return "down"
 
 
+def watch_services(name, services):
+    """An alert when a computer's service note turns warn or bad, and one when it is fine again."""
+    for svc in services:
+        key, st = f"{name}/{svc['name']}", svc["state"]
+        prev = WATCH["svc"].get(key)
+        WATCH["svc"][key] = st
+        if prev is None and st == "ok":
+            continue                                                                # first sighting and healthy: nothing to say
+        if st in ("warn", "bad") and prev != st:
+            audit_system("service_" + st, {"name": svc["name"], "machine": name}, actor="hub")
+            notify_alert("service", f"svc:{key}:{st}", name=svc["name"], machine=name,
+                         detail=f"{svc['name']} on {name}: {svc['text']}", generic="A service needs attention.")
+        elif st == "ok" and prev in ("warn", "bad"):
+            audit_system("service_ok", {"name": svc["name"], "machine": name}, actor="hub")
+            notify_alert("service", f"svc:{key}:ok", name=svc["name"], machine=name,
+                         detail=f"{svc['name']} on {name} is fine again.", generic="A service is fine again.")
+
+
 def watch_tick(now=None, probe=None):
     """One pass: a computer silent for the configured minutes raises an alert (once, with whether its Tailscale address still answers) and another
     when it is back; a service note that turns warn or bad (or recovers) raises one too. Everything is also written to the activity log."""
@@ -2152,20 +2172,9 @@ def watch_tick(now=None, probe=None):
             audit_system("computer_back", {"name": name, "minutes": int((now - first) // 60)}, actor="hub")
             notify_alert("computer", f"back:{name}", name=name, machine=name,
                          detail=f"{name} is reporting again.", generic="A computer is reporting again.")
-        for svc in (rec["data"].get("services") or []) if age <= limit else []:
-            key, st = f"{name}/{svc['name']}", svc["state"]
-            prev = WATCH["svc"].get(key)
-            WATCH["svc"][key] = st
-            if prev is None and st == "ok":
-                continue                                                                # first sighting and healthy: nothing to say
-            if st in ("warn", "bad") and prev != st:
-                audit_system("service_" + st, {"name": svc["name"], "machine": name}, actor="hub")
-                notify_alert("service", f"svc:{key}:{st}", name=svc["name"], machine=name,
-                             detail=f"{svc['name']} on {name}: {svc['text']}", generic="A service needs attention.")
-            elif st == "ok" and prev in ("warn", "bad"):
-                audit_system("service_ok", {"name": svc["name"], "machine": name}, actor="hub")
-                notify_alert("service", f"svc:{key}:ok", name=svc["name"], machine=name,
-                             detail=f"{svc['name']} on {name} is fine again.", generic="A service is fine again.")
+        watch_services(name, (rec["data"].get("services") or []) if age <= limit else [])
+    if gitview.machine_name() not in MACHINES:
+        watch_services(gitview.machine_name(), local_services())
     for gone in [k for k in WATCH["silent"] if k not in view]:
         WATCH["silent"].pop(gone, None)
     try:                                                                                 # infra.json: {"llm_box": "192.168.1.75:22"} - is that host answering at all? (reported to agents at /api/agent/infra)
@@ -3075,9 +3084,14 @@ class _BoxApi:
         return box.recent_projects(BOX_FILE)
 
 
+def local_services():
+    """What this computer says about itself, as the reporters do for theirs. A computer that runs a hub and a reporter says it twice; the app shows one."""
+    return servicestatus.clean_report((servicestatus.collect() + homecheck.WATCH.notes())[:servicestatus.MAX_NOTES])
+
+
 def machines_payload():
     now = time.time()
-    return {"local_name": gitview.machine_name(), "now": now, "local_discovered": discovered_local(), "local_past": past_local(), "local_usage": usage_local(), "local_usage_other": usage_other_local(), "local_herdr": bool(shutil.which("herdr")), "local_tools": tools_local(), "local_hw": LOCAL_HW[0], "local_hw_hist": HW_HIST.get(gitview.machine_name(), []), "build": build_id(),
+    return {"local_name": gitview.machine_name(), "now": now, "local_discovered": discovered_local(), "local_past": past_local(), "local_usage": usage_local(), "local_usage_other": usage_other_local(), "local_herdr": bool(shutil.which("herdr")), "local_tools": tools_local(), "local_hw": LOCAL_HW[0], "local_services": local_services(), "local_hw_hist": HW_HIST.get(gitview.machine_name(), []), "build": build_id(),
             "machines": [{"machine": n, "age": int(now - r["t"]), "herdr_version": r["data"]["herdr_version"], "control": r["data"]["control"],
                           "workspaces": r["data"]["workspaces"], "panes": r["data"]["panes"], "discovered": r["data"]["discovered"], "windows": r["data"].get("windows"), "past": [x for x in r["data"].get("past", []) if x["id"] not in hidden_past()], "usage": r["data"].get("usage"), "usage_other": r["data"].get("usage_other"), "create": bool(r["data"].get("create")), "tools": r["data"].get("tools"), "previews": r["data"].get("previews") or [], "services": r["data"].get("services") or [], "addr": r["data"].get("addr") or "", "hw": r["data"].get("hw"), "hw_hist": HW_HIST.get(n, []), "disks": r["data"].get("disks"), "disk_hist": DISK_HIST.get(n, [])}
                          for n, r in sorted(MACHINES.items())]}

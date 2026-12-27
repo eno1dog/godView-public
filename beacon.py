@@ -15,6 +15,7 @@ import time
 import agentcmds
 import diskstats
 import gitview
+import homecheck
 import hwstats
 import opencode_scan
 import transcripts
@@ -338,7 +339,7 @@ def collect(machine, st, snapshot=None, reader=None, now=None, control=False, se
           for w in snap.get("workspaces", []) if w.get("workspace_id")]
     return {"machine": machine, "herdr_version": str(snap.get("version", ""))[:20], "panes": panes, "workspaces": ws,
             "control": bool(control), "create": bool(create), "discovered": found, "windows": herdr_windows() if snap.get("panes") else None, "past": past_list,
-            "usage": _usage(st, now), "usage_other": _usage_other(st, now), "tools": _tools(st, now), "previews": _previews_report(st, now), "services": servicestatus.collect(), "addr": _addr(st, now), "hw": _hw(st, now), "disks": _disks(st, now)}
+            "usage": _usage(st, now), "usage_other": _usage_other(st, now), "tools": _tools(st, now), "previews": _previews_report(st, now), "services": (servicestatus.collect() + homecheck.WATCH.notes())[:servicestatus.MAX_NOTES], "addr": _addr(st, now), "hw": _hw(st, now), "disks": _disks(st, now)}
 
 
 PROMPT_REREAD_S = 4
