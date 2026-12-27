@@ -4,6 +4,7 @@ One at a time, only to a session that is idle or done, never to one waiting on t
 is sent, and goes back only when it certainly wasn't typed, so it is never typed twice. A session id can be given to another
 session later: a task whose session ended, or whose place was taken by another one, stays, marked, and is not sent. The mark
 goes away only when the very same session is back (the agent's own session id says so). Nothing but a person removes a task.
+A task can have a time before which it isn't sent. One that carries on after a plan limit goes away when the session was busy again before.
 Every id is remembered after its task is gone, with whether somebody took it off, also over a restart: gv hands its own queue
 over to this one, and asks again when an answer got lost.
 """
@@ -15,6 +16,7 @@ from pathlib import Path
 
 MAX_EACH = 20                   # tasks for one session
 MAX_PANES = 100
+AHEAD_S = 60 * 86400             # how far ahead a task can be set
 TEXT_MAX = 4000
 KNOWN_MAX = 500                 # ids remembered after their task is gone, so a repeated request can't queue it twice
 GAP_S = 30                      # after sending one, before the next: it needs time to start working
@@ -41,7 +43,7 @@ class Later:
             if isinstance(d.get("queue"), dict) and isinstance(d.get("known"), list):      # before this, the file was the queue alone
                 self._cancelled = [str(x) for x in d.get("cancelled") or []][-KNOWN_MAX:]
                 self._known, d = [str(x) for x in d["known"]][-KNOWN_MAX:], d["queue"]
-            self._q = {str(k): {"cwd": str(v["cwd"]), "tasks": [{"id": str(x["id"]), "text": str(x["text"]), "t": float(x["t"]), "why": x.get("why"), "sid": str(x.get("sid") or "")} for x in v["tasks"]]}
+            self._q = {str(k): {"cwd": str(v["cwd"]), "tasks": [{"id": str(x["id"]), "text": str(x["text"]), "t": float(x["t"]), "why": x.get("why"), "sid": str(x.get("sid") or ""), "at": float(x.get("at") or 0), "limit": x.get("limit") is True} for x in v["tasks"]]}
                        for k, v in d.items()}
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             self._q = {}
@@ -71,10 +73,12 @@ class Later:
         self.changed()
         return out
 
-    def add(self, pane, cwd, text, task_id, now, sid=""):
-        """Queue `text`. The same id again is the same task, even after it was sent. Returns how many wait for that session."""
+    def add(self, pane, cwd, text, task_id, now, sid="", at=0, limit=False):
+        """Queue `text`, not to be sent before `at`. The same id again is the same task, even after it was sent. Returns how many wait for that session."""
         if not isinstance(text, str) or not text.strip() or len(text) > TEXT_MAX:
             raise LaterError(f"a task is 1-{TEXT_MAX} characters")
+        if isinstance(at, bool) or not isinstance(at, (int, float)) or not 0 <= at <= now + AHEAD_S:
+            raise LaterError("that time is too far ahead")
 
         def work():
             e = self._q.get(pane)
@@ -91,7 +95,7 @@ class Later:
                     x["why"] = MOVED
                 e["cwd"] = cwd
             self._remember(task_id)
-            e["tasks"].append({"id": task_id, "text": text, "t": now, "why": None, "sid": sid})
+            e["tasks"].append({"id": task_id, "text": text, "t": now, "why": None, "sid": sid, "at": float(at), "limit": limit})
             return len(e["tasks"])
         return self._change(work)
 
@@ -131,7 +135,7 @@ class Later:
 
     def view(self):
         with self._lock:
-            return {k: [{n: x[n] for n in ("id", "text", "t", "why")} for x in v["tasks"]] for k, v in self._q.items()}
+            return {k: [{n: x[n] for n in ("id", "text", "t", "why")} | ({"at": x["at"]} if x.get("at") else {}) | ({"limit": True} if x.get("limit") else {}) for x in v["tasks"]] for k, v in self._q.items()}
 
     def __bool__(self):
         with self._lock:
@@ -170,6 +174,10 @@ class Later:
                 if away is not None and (sid or now - away >= GONE_S):
                     self._away.pop(k)
                 self._seen.add(k)
+                if rows[k][0] == "working":                   # it goes on already
+                    e["tasks"] = [x for x in e["tasks"] if not x.get("limit")]
+            for e in self._q.values():                        # nobody wrote those: without their session they mean nothing
+                e["tasks"] = [x for x in e["tasks"] if not (x.get("limit") and x["why"] in (ENDED, MOVED))]
         with self._lock:
             old, seen, away = json.dumps(self._q), set(self._seen), dict(self._away)
             judge()
@@ -192,7 +200,7 @@ class Later:
             for k, e in self._q.items():
                 if k in rows and rows[k][0] in FREE and now - self._sent.get(k, -GAP_S) >= GAP_S:
                     held = self._away.get(k)                  # it was gone and doesn't say yet which session it is
-                    x = next((x for x in e["tasks"] if not x["why"] and (held is None or x["t"] > held)), None)
+                    x = next((x for x in e["tasks"] if not x["why"] and (x.get("at") or 0) <= now and (held is None or x["t"] > held)), None)
                     if x:
                         return k, x
         with self._lock:

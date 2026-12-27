@@ -16,6 +16,8 @@ import agentcmds
 import diskstats
 import ending
 import gitview
+import limits
+import pictures
 import chatsearch
 import homecheck
 import hwstats
@@ -310,6 +312,9 @@ def collect(machine, st, snapshot=None, reader=None, now=None, control=False, se
                 "agent_status": status, "cwd": p.get("cwd") or "", "foreground_cwd": p.get("foreground_cwd") or p.get("cwd") or "",
                 "title": (p.get("terminal_title_stripped") or p.get("terminal_title") or "")[:120],
                 "since_s": int(now - since[pid][1]), "last_lines": cache[pid][1], "screen": cache[pid][2]}
+        stop = plan_limit(p, status, cache[pid][2], since[pid][1], st)
+        if stop:
+            pane["limit"] = stop
         if p.get("agent") and p.get("cwd"):
             try:
                 import gitview
@@ -468,6 +473,37 @@ def _clean_changes(c):
         return None
 
 
+def _clean_limit(x):
+    t = x.get("until") if isinstance(x, dict) else None
+    return {"until": float(t), "auto": x.get("auto") is True} if isinstance(t, (int, float)) and not isinstance(t, bool) and 0 < t < 1e11 else None
+
+
+def session_record(p, home=None):
+    """The file a Claude or Codex pane keeps its conversation in, or None."""
+    tool, sid, cwd = p.get("agent"), (p.get("agent_session") or {}).get("value"), p.get("cwd") or ""
+    if tool == "claude":
+        return transcripts.claude_file(sid or transcripts.claude_pane_session(p.get("pane_id"), home), cwd, home)
+    return transcripts.codex_file(sid, cwd, home) if tool == "codex" else None
+
+
+def plan_limit(p, status, lines, since, st, home=None):
+    """The plan limit a pane stopped at (limits.look), or None. The time on its screen counts from when that was said: the age
+    of its record knows that better than this program, which may have started later."""
+    if p.get("agent") not in ("claude", "codex") or status == "working" or not any("limit" in x for x in lines):
+        return None
+    seen, key = st.setdefault("limits", {}), (tuple(lines), since)
+    hit = seen.get(p["pane_id"])
+    if not hit or hit[0] != key:
+        began = since
+        try:
+            f = session_record(p, home) if limits.until(lines, since) else None
+            began = min(since, os.path.getmtime(f)) if f else since
+        except Exception:
+            pass
+        hit = seen[p["pane_id"]] = (key, limits.look(lines, began))
+    return hit[1]
+
+
 CLEAN_WHY = {"v": ""}          # why the last clean_machine() refused a payload (sent back to the reporter, so mismatches are visible)
 
 
@@ -491,6 +527,8 @@ def clean_machine(d):
                 "screen": [str(x)[:200] for x in (p.get("screen") or [])[:SCREEN_LINES]]})
             if _clean_session(p.get("session")):
                 panes[-1]["session"] = _clean_session(p["session"])
+            if _clean_limit(p.get("limit")):
+                panes[-1]["limit"] = _clean_limit(p["limit"])
             sid = str(p.get("session_id") or "")[:80]
             if re.match(r"^[A-Za-z0-9_.:-]{1,80}$", sid):
                 panes[-1]["session_id"] = sid
@@ -1097,6 +1135,14 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
         return True, json.dumps(pulls.listing() or {"none": True})
     if op == "merge_pull":                                          # merge one you looked at, for the commit you saw
         return pulls.merge(args.get("repo"), args.get("number"), args.get("head"))
+    if op in ("list_pictures", "get_picture"):                      # pictures the agent in this pane made (read-only, see pictures.py)
+        p = next((x for x in (snapshot_from_herdr() or {}).get("panes", []) if x.get("pane_id") == pane), None)
+        if not p or not p.get("agent"):
+            return False, "no such agent on this machine"
+        if op == "list_pictures":
+            return True, json.dumps(pictures.listing(p.get("cwd") or "", session_record(p, home), home))
+        ok, said = pictures.part(args.get("path"), args.get("at"), p.get("cwd") or "", session_record(p, home), home)
+        return ok, json.dumps(said) if ok else said
     if op == "list_sites":                                          # the web sites being built on this computer
         return True, json.dumps({"sites": sites.running(home)})
     if op == "open_site":                                           # let one device on your tailnet reach one of them for a while

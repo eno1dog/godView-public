@@ -52,6 +52,8 @@ import gitview  # noqa: E402
 import projects  # noqa: E402
 import chatsearch  # noqa: E402
 import pulls  # noqa: E402
+import limits
+import pictures
 import homecheck  # noqa: E402
 import sites
 import servicestatus  # noqa: E402
@@ -1312,6 +1314,57 @@ def later_rows():
     return later_look()[0]
 
 
+LIMITS = {}                        # pane id as the app knows it -> {"until", "auto"}: the plan limit it stopped at
+LIMIT_LOOK_S, LIMIT_AFTER_S, LIMIT_LATE_S = 15, 90, 1800
+_limit_state = {"t": 0.0, "st": {}}
+GO_ON = "The plan limit has been reset. Continue where you stopped."
+
+
+def limits_now(read=None):
+    """The plan limits agents are stopped at, on every computer that reports."""
+    out = {m + "/" + p["pane_id"]: p["limit"] for m, rec in list(MACHINES.items()) if time.time() - rec["t"] <= STALE_S for p in rec["data"]["panes"] if p.get("limit")}
+    ok, d = herdr("api", "snapshot")
+    panes = [p for p in d["result"]["snapshot"]["panes"] if p.get("agent") in ("claude", "codex") and p.get("agent_status") != "working"] if ok and isinstance(d, dict) else []
+    with HIST_LOCK:
+        since = since_for(panes, SINCE, time.time())
+    for p in panes:
+        ok, txt = (read or (lambda i: herdr("pane", "read", i, "--source", "recent-unwrapped", "--lines", "60", timeout=8)))(p["pane_id"])
+        stop = beacon.plan_limit(p, p.get("agent_status") or "unknown", beacon.tail_lines(txt, beacon.SCREEN_LINES), since[p["pane_id"]], _limit_state["st"]) if ok and isinstance(txt, str) else None
+        if stop:
+            out[p["pane_id"]] = stop
+    return out
+
+
+def limit_tick(now=None, found=None, rows=None):
+    """Look which agents stopped at a plan limit. When you asked for it, those that don't carry on by themselves get one message after the
+    reset: once for each reset, and not when it was taken off the queue or the session was busy in between."""
+    t = time.time() if now is None else now
+    if found is None:
+        if t - _limit_state["t"] < LIMIT_LOOK_S:
+            return
+        _limit_state["t"] = t
+        found = limits_now()
+    if found != LIMITS:
+        LIMITS.clear()
+        LIMITS.update(found)
+        SHARED.touch()
+    todo = {k: v for k, v in found.items() if not v["auto"] and v["until"] > t - LIMIT_LATE_S} if SHARED.carry_on else {}
+    rows = (later_rows() if rows is None else rows) if todo else {}
+    for pane, v in todo.items():
+        row, tid = rows.get(pane), f"limit-{hashlib.sha256(pane.encode()).hexdigest()[:12]}-{int(v['until'])}"
+        if row and row[0] in later.FREE and LATER.state(tid) is None:
+            try:
+                LATER.add(pane, row[1], GO_ON, tid, t, *row[2:], at=v["until"] + LIMIT_AFTER_S, limit=True)
+            except later.LaterError:                          # its queue is full: that goes on by itself anyway
+                pass
+
+
+def flag_limits(agents):
+    for a in agents or []:
+        if a.get("id") in LIMITS:
+            a["limit"] = dict(LIMITS[a["id"]])
+
+
 def later_send(pane, text):
     """Type one queued task. Returns True, False (certainly not typed: it may be tried again) or None (nobody knows)."""
     machine, sep, there = pane.partition("/")
@@ -1349,6 +1402,7 @@ def later_tick(now=None, rows=None, send=None):
 def later_forever():
     while True:
         try:
+            limit_tick()
             later_tick()
             health_record("later", True)
         except Exception as e:                                # one bad look must not end it
@@ -3275,7 +3329,7 @@ def talk_view(now=None):
 
 
 APP_API = 1                           # goes up only when an older app could no longer work with this hub
-APP_FEATURES = ("sync", "push", "live", "later", "pet", "resume", "repos", "photo", "front", "talk", "shared", "later_handover", "commands", "sites", "search", "pulls", "undo", "end", "pane_names")
+APP_FEATURES = ("sync", "push", "live", "later", "pet", "resume", "repos", "photo", "front", "talk", "shared", "later_handover", "commands", "sites", "search", "pulls", "undo", "end", "pane_names", "later_at", "carry_on", "pictures")
 
 
 def enqueue_command(machine, op, args):
@@ -3442,6 +3496,65 @@ def agent_commands(pane, ask=None):
         if not err and isinstance(r.get("commands"), list):
             return 200, {"tool": str(r.get("tool") or tool)[:20], "commands": clean_commands(r["commands"])}
     return 200, {"tool": tool, "commands": agentcmds.built_in(tool), "partial": True}
+
+
+def _pane_place(pane):
+    """(machine, pane id, its row or None) for an agent the app names."""
+    machine, _, pid = str(pane or "").rpartition("/")
+    if not ID_RE.match(pid):
+        return machine, "", None
+    if not machine:
+        return "", pid, local_pane(pid)
+    rec = MACHINES.get(machine)
+    return machine, pid, next((x for x in rec["data"]["panes"] if x.get("pane_id") == pid), None) if rec and rec["data"].get("control") and time.time() - rec["t"] <= STALE_S else None
+
+
+def agent_pictures(pane, ask=None):
+    """(status, body): the pictures an agent made or named, newest first."""
+    machine, pid, p = _pane_place(pane)
+    if not p or not p.get("agent"):
+        return 404, {"error": "that session can't be reached right now"}
+    if not machine:
+        return 200, pictures.listing(p.get("cwd") or "", beacon.session_record(p))
+    r, err, status = (ask or _remote_chat)(machine, "list_pictures", {"pane": pid})
+    if err:
+        return (409, {"error": f"{machine}'s reporter is too old for this"}) if "not allowed" in err else (status, {"error": err})
+    out = []
+    for x in (r.get("pictures") or [])[:pictures.MOST]:
+        if isinstance(x, dict) and isinstance(x.get("path"), str) and isinstance(x.get("size"), int) and isinstance(x.get("time"), (int, float)):
+            out.append({"path": x["path"][:1000], "name": os.path.basename(x["path"])[:200], "size": x["size"], "time": x["time"]})
+    return 200, {"pictures": out}
+
+
+def agent_picture(pane, path, ask=None):
+    """(status, type, bytes) of one of them, or (status, None, why)."""
+    machine, pid, p = _pane_place(pane)
+    if not p or not p.get("agent"):
+        return 404, None, "that session can't be reached right now"
+    record = None if machine else beacon.session_record(p)
+
+    def piece(at):
+        if not machine:
+            ok, r = pictures.part(path, at, p.get("cwd") or "", record)
+            return (r, None) if ok else (None, r)
+        r, err, _ = (ask or _remote_chat)(machine, "get_picture", {"pane": pid, "path": path, "at": at}, 30)
+        return r, err
+    first, err = piece(0)
+    try:
+        if err:
+            return 409, None, err
+        size, what, data = first["size"], first["type"], [base64.b64decode(first["data"])]
+        if not isinstance(size, int) or not 0 < size <= pictures.MAX or what not in ("image/jpeg", "image/png", "image/gif", "image/webp"):
+            return 502, None, "that computer sent something unreadable"
+        with ThreadPoolExecutor(4) as pool:                       # its reporter takes several at a time
+            for r, err in pool.map(piece, range(pictures.PART, size, pictures.PART)):
+                if err:
+                    return 502, None, err
+                data.append(base64.b64decode(r["data"]))
+    except (KeyError, TypeError, ValueError):
+        return 502, None, "that computer sent something unreadable"
+    whole = b"".join(data)
+    return (200, what, whole) if len(whole) == size and pictures.kind(whole[:16]) == what else (502, None, "that picture changed while it was sent, try again")
 
 
 def all_pulls(ask=None):
@@ -3820,12 +3933,13 @@ def digest_now():
         now=time.time(), now_ms=int(time.time() * 1000), last_seq=last_seq, loops=active_loops_by_pane(), handoffs=dict(HANDOFFS), named=NAMED.view())
     rules_annotate(d.get("agents"), d.get("now"))
     flag_ending(d.get("agents"), time.time())
+    flag_limits(d.get("agents"))
     return d
 
 
 def shared_view():
     v = SHARED.view()
-    return {**{k: v[k] for k in ("rev", "cleared", "opened", "hidden", "snoozed")}, "later": LATER.view()}
+    return {**{k: v[k] for k in ("rev", "cleared", "opened", "hidden", "snoozed", "carry_on")}, "later": LATER.view()}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -4049,6 +4163,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(*agent_repos(parse_qs(u.query).get("pane", [""])[0]))
         if u.path == "/api/app/pulls":                    # open pull requests and their checks
             return self._send(*all_pulls())
+        if u.path == "/api/app/pictures":                 # the pictures a session's agent made
+            return self._send(*agent_pictures(parse_qs(u.query).get("pane", [""])[0]))
+        if u.path == "/api/app/picture":                  # one of them
+            q = parse_qs(u.query)
+            st, what, data = agent_picture(q.get("pane", [""])[0], q.get("path", [""])[0])
+            return self._send(st, data, what) if what else self._send(st, {"error": data})
         if u.path == "/api/app/search":                   # words in what was said in any session
             return self._send(*search_chats(parse_qs(u.query).get("q", [""])[0]))
         if u.path == "/api/app/sites":                    # web sites being built on any computer
@@ -4435,7 +4555,7 @@ class Handler(BaseHTTPRequestHandler):
                             return self._send(404, {"ok": False, "error": "that session can't be messaged right now"})
                         if cwd and row[1] and cwd != row[1]:
                             return self._send(409, {"ok": False, "error": "another session has its place now"})
-                        LATER.add(pane, row[1], b.get("text"), tid, time.time(), *row[2:])
+                        LATER.add(pane, row[1], b.get("text"), tid, time.time(), *row[2:], at=b.get("at") or 0)
                         return self._send(200, {"ok": True, "state": "queued", "waiting": len(LATER.view().get(pane) or []), "went": False})
                     finally:
                         release_action(tid)
