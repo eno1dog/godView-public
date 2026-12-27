@@ -718,7 +718,7 @@ async function poll(){
   const blocked=P.agents.filter(a=>stRaw(a)==='blocked');
   if(blocked.length){const pr=await j('/api/prompts');P.prompts=pr&&typeof pr==='object'?pr:{}}
   else P.prompts={};
-  P.booted=true;
+  P.booted=true;shareSync().catch(()=>{});
   if(P.pendingSel){
     if(agentOf(P.pendingSel)){const id=P.pendingSel;P.pendingSel='';P.pendingUntil=0;openAgent(id,'read')}
     else if(Date.now()>P.pendingUntil){P.pendingSel=''}
@@ -733,7 +733,7 @@ function groups(){
   const waiting=[],ready=[],working=[],idle=[];
   for(const a of P.agents){
     const s=stRaw(a);
-    if(s!=='blocked'&&!P.showHidden&&isHidden(a,P.hidden))continue;   // hidden on this phone (never while it waits on you)
+    if(s!=='blocked'&&!P.showHidden&&isHidden(a,P.hidden))continue;   // hidden (never while it waits on you)
     if(s==='blocked')waiting.push(a);
     else if(s==='working')working.push(a);
     else if(isReady(a))ready.push(a);
@@ -839,8 +839,19 @@ function termKeyFor(e){
   return null;
 }
 // </termkeys>
+// <shared>
+/* What you've read and hidden is kept by the hub, the same in the app, gv and on every page. `out` is what changed here and hasn't been sent. */
+function sharedMerge(mine,hub,out){
+  const opened={...mine.opened},hidden={...hub.hidden};
+  for(const[k,t]of Object.entries(hub.opened||{}))if(t>(opened[k]||0))opened[k]=t;
+  for(const[k,v]of Object.entries(out.hidden||{}))if(v==null)delete hidden[k];else hidden[k]=v;
+  return{opened,hidden,cleared:Math.max(mine.cleared||0,hub.cleared||0)};
+}
+/* put back what couldn't be sent, under anything changed since */
+const sharedBack=(now,old)=>({cleared:Math.max(now.cleared||0,old.cleared||0)||undefined,opened:{...old.opened,...now.opened},hidden:{...old.hidden,...now.hidden}});
+// </shared>
 // <hide>
-// Hidden on this phone: {id: folder}. A hidden id whose folder changed is a new session that reused the pane id: not hidden.
+// Hidden sessions: {id: folder}. A hidden id whose folder changed is a new session that reused the pane id: not hidden.
 function isHidden(a,hidden){
   if(!a||!hidden||!Object.prototype.hasOwnProperty.call(hidden,a.id))return false;
   const was=hidden[a.id]||'';
@@ -1217,7 +1228,7 @@ function openAgent(id,tab){
   if(isLive(a)&&(stRaw(a)==='idle'||stRaw(a)==='done')){
     P.opened[id]=Math.floor(Date.now()/1000);
     const ks=Object.keys(P.opened);if(ks.length>200)for(const k of ks.slice(0,ks.length-200))delete P.opened[k];
-    LS.set('pocket.opened',JSON.stringify(P.opened));
+    LS.set('pocket.opened',JSON.stringify(P.opened));shareOut({opened:{[id]:P.opened[id]}});
   }
   const u=location.pathname+location.search+'#sel='+encodeURIComponent(id);
   if(!wasOpen)histPush('view',u);else try{history.replaceState({gv:'view'},'',u)}catch{}
@@ -1896,6 +1907,31 @@ function haptic(){
     l.appendChild(i);document.head.appendChild(l);l.click();document.head.removeChild(l);
   }catch{}
 }
+let OUT={};try{OUT=JSON.parse(LS.get('pocket.out','{}'))||{}}catch{OUT={}}
+let sharing=false;
+function shareOut(part){OUT=sharedBack(part,OUT);LS.set('pocket.out',JSON.stringify(OUT));shareSync()}
+async function shareSync(){
+  if(sharing)return;sharing=true;
+  try{
+    let hub=await j('/api/shared');if(!hub||!hub.opened)return;                      // an older hub: only on this phone, as before
+    if(LS.get('pocket.shared','')!=='1'){                                            // the first time: hand over what was hidden before
+      const mine=pruneHidden(P.hidden,P.agents);if(!P.agents.length)return;
+      for(const k of Object.keys(mine))if(!(k in hub.hidden)&&!(k in(OUT.hidden||{})))OUT=sharedBack({hidden:{[k]:mine[k]||(agentOf(k)||{}).cwd||''}},OUT);
+      LS.set('pocket.shared','1');
+    }
+    const out=OUT;
+    if(out.cleared||Object.keys(out.opened||{}).length||Object.keys(out.hidden||{}).length){
+      OUT={};const r=await postTo('/api/shared',out);
+      if(r.ok)hub=r.d;else if(r.status!==400)OUT=sharedBack(OUT,out);
+      LS.set('pocket.out',JSON.stringify(OUT));
+      if(!r.ok)return;
+    }
+    const was=JSON.stringify([P.opened,P.hidden,P.cleared]);
+    Object.assign(P,sharedMerge({opened:P.opened,cleared:P.cleared},hub,OUT));
+    if(was===JSON.stringify([P.opened,P.hidden,P.cleared]))return;
+    LS.set('pocket.opened',JSON.stringify(P.opened));LS.set('pocket.hidden',JSON.stringify(P.hidden));LS.set('pocket.cleared',String(P.cleared));renderList();
+  }finally{sharing=false}
+}
 function saveHidden(){P.hidden=pruneHidden(P.hidden,P.agents);LS.set('pocket.hidden',JSON.stringify(P.hidden))}
 function rowMenu(id){
   const a=agentOf(id);if(!a)return;
@@ -1905,9 +1941,9 @@ function rowMenu(id){
     <button type="button" data-rm="open">open</button>
     ${isReady(a)?'<button type="button" data-rm="seen">mark as seen</button>':''}
     ${isLive(a)?'<button type="button" data-rm="rename">rename</button>':''}
-    <button type="button" data-rm="${hid?'unhide':'hide'}">${hid?'unhide on this phone':'hide on this phone'}</button>
+    <button type="button" data-rm="${hid?'unhide':'hide'}">${hid?'bring back':'hide'}</button>
     ${s==='blocked'?'<div class="rmn">It waits on you, so it stays in the list even if hidden.</div>':''}
-    <div class="rmn">Hiding only tidies this phone's list. The session keeps running; gv and God View still show it.</div>`;
+    <div class="rmn">Hiding only tidies your lists, here, in the app and in gv. The session keeps running.</div>`;
   $('#rowmenu').dataset.id=id;
   $('#rowmenu').classList.add('on');
 }
@@ -1934,9 +1970,9 @@ $('#rowmenu').addEventListener('click',e=>{
   haptic();rowMenuClose();
   if(!a)return;
   if(what==='open')openAgent(id,'read');
-  else if(what==='seen'){P.opened[id]=Math.floor(Date.now()/1000);LS.set('pocket.opened',JSON.stringify(P.opened));renderList()}
-  else if(what==='hide'){P.hidden[id]=a.cwd||'';saveHidden();renderList();toast(`hidden: ${nameOf(a)} · long-press it under "hidden · show" to bring it back`)}
-  else if(what==='unhide'){delete P.hidden[id];saveHidden();renderList();toast(`back in the list: ${nameOf(a)}`)}
+  else if(what==='seen'){P.opened[id]=Math.floor(Date.now()/1000);LS.set('pocket.opened',JSON.stringify(P.opened));shareOut({opened:{[id]:P.opened[id]}});renderList()}
+  else if(what==='hide'){P.hidden[id]=a.cwd||'';saveHidden();shareOut({hidden:{[id]:a.cwd||''}});renderList();toast(`hidden: ${nameOf(a)} · long-press it under "hidden · show" to bring it back`)}
+  else if(what==='unhide'){delete P.hidden[id];saveHidden();shareOut({hidden:{[id]:null}});renderList();toast(`back in the list: ${nameOf(a)}`)}
 });
 const LP={t:0,id:'',x:0,y:0,fired:false,el:null};
 function lpCancel(){clearTimeout(LP.t);LP.t=0;if(LP.el)LP.el.classList.remove('pressing');LP.el=null}
@@ -1954,7 +1990,7 @@ $('#list').addEventListener('contextmenu',e=>{const row=e.target.closest('.rowi[
 $('#list').addEventListener('click',e=>{
   if(LP.fired){LP.fired=false;e.preventDefault();e.stopPropagation();return}   // the tap that ended a long press doesn't also open it
   if(e.target.closest('#l-hid')){P.showHidden=!P.showHidden;renderList();return}
-  if(e.target.closest('#l-clear')){P.cleared=Math.floor(Date.now()/1000);LS.set('pocket.cleared',String(P.cleared));renderList();return}
+  if(e.target.closest('#l-clear')){P.cleared=Math.floor(Date.now()/1000);LS.set('pocket.cleared',String(P.cleared));shareOut({cleared:P.cleared});renderList();return}
   const btn=e.target.closest('[data-act]');
   if(btn){
     const id=btn.dataset.id,what=btn.dataset.act;

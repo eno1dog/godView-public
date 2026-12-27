@@ -893,6 +893,39 @@ def ended_sessions(state, live, reporting, gone, now):
     return out
 
 
+def shared_out(state, hub, live, now, sent):
+    """What the hub doesn't know yet of what was read and hidden here, as a POST /api/shared body ({} for nothing).
+    `live`: {id: folder} of the sessions there are. `sent`: read marks already offered, so a fast clock can't repeat one forever."""
+    clear, theirs = float(hub.get("cleared") or 0), hub.get("opened") or {}
+    opened = {i: t for i, t in (state.get("opened") or {}).items()
+              if i in live and t > max(clear, float(theirs.get(i) or 0)) + 1 and now - t < 6 * 86400 and sent.get(i) != t}
+    hidden = dict(state.get("share_out") or {})
+    if not state.get("shared"):                                   # the first time: hand over what was hidden before the hub kept it
+        cwds = state.get("hidden_cwd") or {}
+        for i in state.get("hidden") or []:
+            if i in live and i not in (hub.get("hidden") or {}) and cwds.get(i) in (None, "", live[i]):
+                hidden.setdefault(i, live[i])
+    return {k: v for k, v in (("opened", opened), ("hidden", hidden)) if v}
+
+
+def shared_in(state, hub, live):
+    """Take over what the hub says was read and hidden, for the sessions there are. What was changed here and isn't sent yet stays.
+    Returns whether anything changed."""
+    was = json.dumps([state.get(k) for k in ("opened", "hidden", "hidden_cwd", "shared")], sort_keys=True)
+    clear, theirs, opened = float(hub.get("cleared") or 0), hub.get("opened") or {}, dict(state.get("opened") or {})
+    for i in live:
+        t = max(clear, float(theirs.get(i) or 0))
+        if t > opened.get(i, 0):
+            opened[i] = t
+    want = {**(hub.get("hidden") or {}), **(state.get("share_out") or {})}
+    cwds = {i: c for i, c in (state.get("hidden_cwd") or {}).items() if i not in live}
+    cwds.update({i: want[i] for i in live if want.get(i) is not None})
+    state["opened"], state["hidden_cwd"] = opened, cwds
+    state["hidden"] = [i for i in state.get("hidden") or [] if i not in live] + [i for i in live if want.get(i) is not None]
+    state["shared"] = True
+    return was != json.dumps([state.get(k) for k in ("opened", "hidden", "hidden_cwd", "shared")], sort_keys=True)
+
+
 def forget_session_state(state, rid):
     """Drop every per-session key for one session that just closed."""
     for name in ("hidden", "unhidden"):
@@ -1409,6 +1442,8 @@ class App:
             lq = gvtools.later_read()
             ended = ended_sessions({**self.state, **lq}, self.prev_status, reporting, self.__dict__.setdefault("gone", {}), now)
             for rid in ended:
+                if self.state.get("shared") and rid in (self.state.get("hidden") or []):
+                    self.share_hidden(rid, None)                  # a new session may get this id: it must not start out hidden
                 forget_session_state(self.state, rid)
         if ended & set(lq["later"]):
             with gvtools.later_queue() as L:
@@ -1437,6 +1472,35 @@ class App:
             self.alert = True                                     # something new needs you: one beep, drawn on the next frame
         self.seen_wait = waiting
 
+    def share_hidden(self, rid, cwd):
+        """Tell the hub, at the next look, that this session was hidden (its folder) or brought back (None)."""
+        self.state["share_out"] = {**(self.state.get("share_out") or {}), rid: cwd}
+
+    def share_sync(self, now):
+        """Read marks and hidden sessions are kept by the hub, so the app and the pages have the same. An older hub: only here, as before."""
+        if self.__dict__.get("hub_features") is None or now - self.__dict__.get("features_t", 0) > 600:
+            try:
+                self.hub_features = set(self.hub.get("/api/app/hello").get("features") or [])
+            except HubError as e:
+                if "not found" not in str(e):                     # it can't be reached: look again next time
+                    return
+                self.hub_features = set()
+            self.features_t = now
+        if "shared" not in self.hub_features:
+            return
+        hub = self.hub.get("/api/shared")
+        with self.lock:
+            live = {r["id"]: r.get("cwd") or "" for r in self.rows}
+        sent = self.__dict__.setdefault("shared_sent", {})
+        out = shared_out(self.state, hub, live, now, sent)
+        if out:
+            hub = self.hub.post("/api/shared", out)
+            sent.update(out.get("opened") or {})
+            new = self.state.get("share_out") or {}               # what changed while it was on its way still has to go
+            self.state["share_out"] = {k: v for k, v in new.items() if k not in out.get("hidden", {}) or out["hidden"][k] != v}
+        if shared_in(self.state, hub, live) or out:
+            gvtools.save_state(self.state)
+
     def load_projects(self):
         self.projects = project_rows(self.hub.get("/api/projects").get("projects", []), self.cfg)
 
@@ -1445,6 +1509,7 @@ class App:
             try:                                                  # one safety net for the whole pass: the loader must never die
                 try:
                     self.load()
+                    self.share_sync(time.time())
                     self.send_later(time.time())
                     self.follow_tick(time.time())
                     self.pet_sync(time.time())
@@ -1542,10 +1607,12 @@ class App:
         if r["id"] in hidden and where.get(r["id"]) in (None, "", r.get("cwd") or ""):
             hidden.remove(r["id"])
             where.pop(r["id"], None)
+            self.share_hidden(r["id"], None)
             self.msg = f"{display_name(r)} is back in the list"
         else:
             if r["id"] not in hidden:
                 hidden.append(r["id"])
+            self.share_hidden(r["id"], r.get("cwd") or "")
             where[r["id"]] = r.get("cwd") or ""                       # remembered with its folder, so a reused id doesn't inherit it
             self.msg = f"hid {display_name(r)} · tab shows everything (it still shows if it needs you)"
         live = {x["id"] for x in self.rows}

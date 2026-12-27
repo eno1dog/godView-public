@@ -3184,7 +3184,7 @@ def talk_view(now=None):
 
 
 APP_API = 1                           # goes up only when an older app could no longer work with this hub
-APP_FEATURES = ("sync", "push", "live", "later", "pet", "resume", "repos", "photo", "front", "talk")
+APP_FEATURES = ("sync", "push", "live", "later", "pet", "resume", "repos", "photo", "front", "talk", "shared")
 
 
 def enqueue_command(machine, op, args):
@@ -3549,6 +3549,11 @@ def digest_now():
     return d
 
 
+def shared_view():
+    v = SHARED.view()
+    return {k: v[k] for k in ("rev", "cleared", "opened", "hidden")}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "herdr-web"
     timeout = 30                                                # a stalled client cannot hold a worker thread forever
@@ -3692,6 +3697,8 @@ class Handler(BaseHTTPRequestHandler):
             if d is None:
                 return self._send(502, {"error": "herdr snapshot failed"})
             return self._send(200, {"pet": pet_digest(d), "limits": plan_limits_digest(), "counts": d.get("counts") or {}})
+        if u.path == "/api/shared":                       # what you have read and hidden, the same for the app, the pages and gv
+            return self._send(200, shared_view())
         if u.path == "/api/app/sync":                     # held open until an agent or something shared changes, so every device hears at once
             q = parse_qs(u.query)
             try:
@@ -4090,6 +4097,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(502, {"ok": False, "error": f"{machine}'s reporter is too old for photos: update it" if old else msg})
         return self._send(200, {"ok": True, "path": msg})
 
+    def _shared(self):
+        """Take in what was read or hidden on a page or in gv. Half-written messages are only for the app's own call."""
+        b = self._read_json()
+        try:
+            SHARED.merge({k: b.get(k) for k in ("cleared", "opened", "hidden")} if isinstance(b, dict) else b, None, time.time())
+        except appsync.SyncError as e:
+            return self._send(400, {"ok": False, "error": str(e)})
+        except OSError:
+            return self._send(500, {"ok": False, "error": "the hub could not save that"})
+        return self._send(200, {"ok": True, **shared_view()})
+
     def _app_sync(self):
         """Take in what changed on one device: read, hidden, half-written messages. Never logged."""
         b, me = self._read_json(), self._device()
@@ -4198,6 +4216,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, {"error": "forbidden"})
         if self.path == "/api/app/push":
             return self._app_push()
+        if self.path == "/api/shared":
+            return self._shared()
         if self.path == "/api/app/sync":
             return self._app_sync()
         if self.path == "/api/app/live":

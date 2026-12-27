@@ -19,6 +19,12 @@ assert.deepStrictEqual(k('c', {ctrlKey: true}), {keys: ['ctrl+c']});
 assert.strictEqual(k('a', {metaKey: true}), null);
 assert.strictEqual(k('é', {altKey: true}), null);
 
+// ---- read and hidden, shared through the hub ----
+const {sharedMerge, sharedBack} = new Function(block('shared') + '; return {sharedMerge, sharedBack};')();
+assert.deepStrictEqual(sharedMerge({opened: {a: 5, b: 9}, cleared: 3}, {opened: {a: 7, b: 2, c: 1}, hidden: {a: '/x', b: '/y'}, cleared: 1}, {hidden: {a: null, d: '/z'}}),
+  {opened: {a: 7, b: 9, c: 1}, hidden: {b: '/y', d: '/z'}, cleared: 3});
+assert.deepStrictEqual(sharedBack({hidden: {a: null}}, {cleared: 4, opened: {b: 1}, hidden: {a: '/x', c: '/y'}}), {cleared: 4, opened: {b: 1}, hidden: {a: null, c: '/y'}});
+
 // ---- markdown: everything escaped first, links only http(s), code never interpreted ----
 const {mdHtml} = new Function(block('md') + '; return {mdHtml};')();
 const has = (out, s) => assert.ok(out.includes(s), s + '\n--- got ---\n' + out);

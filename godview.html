@@ -775,7 +775,8 @@ function renderMachines(){
   if(el.dataset.h!==h){el.innerHTML=h;el.dataset.h=h}
 }
 async function poll(){
-  const [st,se,la,ac,mg,mc,lo,au]=await Promise.all([j('/api/state'),j('/api/sessions'),j('/api/last'),j('/api/activity?since='+S.seq),j('/api/manager'),j('/api/machines'+(statsOn()&&!document.hidden?'?hw=1':'')),j('/api/loops'),j('/api/audit?n=40')]);
+  const [st,se,la,ac,mg,mc,lo,au,sh]=await Promise.all([j('/api/state'),j('/api/sessions'),j('/api/last'),j('/api/activity?since='+S.seq),j('/api/manager'),j('/api/machines'+(statsOn()&&!document.hidden?'?hw=1':'')),j('/api/loops'),j('/api/audit?n=40'),j('/api/shared')]);   // shared: what you've read in the app, on the phone page or in gv
+  if(sh&&sh.opened){S.read=sh.opened;S.cleared=sh.cleared||0}
   if(!st){$('#pip').className='pip off';$('#ctext').textContent='disconnected';return}
   $('#pip').className='pip on';$('#ctext').textContent='live';
   S.now=st.now||Date.now()/1000;S.since=st.since||{};S.hist=st.history||{};
@@ -942,7 +943,7 @@ function inboxItems(){
   S.panes.forEach(p=>{
     const st=stOf(p),pr=S.prompts[p.pane_id],ll=lastLines(p)||[];
     if(st==='blocked')out.push({k:'blocked',p,t:0,tx:pr?pr.summary||'wants permission':short(saidLast(p),160)||'waiting on you'});
-    else if(st==='done'){const key=p.pane_id+'@'+(sinceOf(p)!=null?Math.round(S.now-sinceOf(p)):'');if(!INBOX.seen[key])out.push({k:'done',p,key,t:sinceOf(p)||0,tx:short(saidLast(p),160)||'finished its turn'})}
+    else if(st==='done'){const key=p.pane_id+'@'+(sinceOf(p)!=null?Math.round(S.now-sinceOf(p)):''),read=sinceOf(p)!=null&&Math.max((S.read||{})[p.pane_id]||0,S.cleared||0)>S.now-sinceOf(p);if(!INBOX.seen[key]&&!read)out.push({k:'done',p,key,t:sinceOf(p)||0,tx:short(saidLast(p),160)||'finished its turn'})}
   });
   const seenBr=new Set();
   gitRepos(S.git).forEach(x=>(x.r.review||[]).forEach(b=>{const k=x.m+'|'+b.name;if(seenBr.has(k))return;seenBr.add(k);out.push({k:'review',x,b,t:Date.now()/1000-b.t})}));   // a worktree lists the same branch again
@@ -1181,7 +1182,7 @@ $('#inbox').addEventListener('click',e=>{
   if(t.dataset.inboxToggle!==undefined){INBOX.closed=!INBOX.closed;LS.set('gv.inboxclosed',INBOX.closed?'1':'0');renderInbox();return}
   e.stopPropagation();
   if(t.dataset.ichat){chatOpen(t.dataset.ichat);return}
-  if(t.dataset.iseen){INBOX.seen[t.dataset.iseen]=Date.now();const ks=Object.keys(INBOX.seen);if(ks.length>200)ks.slice(0,ks.length-200).forEach(k=>delete INBOX.seen[k]);LS.set('gv.inboxseen',JSON.stringify(INBOX.seen));renderInbox();return}
+  if(t.dataset.iseen){INBOX.seen[t.dataset.iseen]=Date.now();const ks=Object.keys(INBOX.seen);if(ks.length>200)ks.slice(0,ks.length-200).forEach(k=>delete INBOX.seen[k]);LS.set('gv.inboxseen',JSON.stringify(INBOX.seen));renderInbox();const pane=t.dataset.iseen.split('@');if(pane.length===2)postTo('/api/shared',{opened:{[pane[0]]:Date.now()/1000}});return}
   if(t.dataset.ia)inboxBranch(t.dataset.ia,t.dataset.im,t.dataset.ip,t.dataset.ib,!!t.dataset.il);
 });
 $('#inbox').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset&&e.target.dataset.inboxToggle!==undefined)e.target.click()});
