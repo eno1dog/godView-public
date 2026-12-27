@@ -133,6 +133,33 @@ def signature(panes, prompts=None):
     return tuple(sorted(out, key=repr)), tuple(sorted((k, str(v.get("sig"))) for k, v in (prompts or {}).items()))
 
 
+class Front:
+    """Which devices have the app in front of somebody right now, so that an alert rings only there."""
+    SEEN_S = 15                  # a device in use asks at least every ten seconds
+    TOUCH_S = 180                # left lying open counts as put down after this long without a touch
+
+    def __init__(self):
+        self._lock, self._of = threading.Lock(), {}      # device id -> (last heard, last touched)
+
+    def seen(self, device, idle, now):
+        """`idle`: seconds since somebody touched it."""
+        with self._lock:
+            self._of[device] = (now, now - max(0.0, idle))
+
+    def left(self, device):
+        with self._lock:
+            self._of.pop(device, None)
+
+    def devices(self, now):
+        with self._lock:
+            return {d for d, (heard, touched) in self._of.items() if now - heard <= self.SEEN_S and now - touched <= self.TOUCH_S}
+
+    def touched(self, now):
+        """When any device was last touched, as far as is known."""
+        with self._lock:
+            return max((t for _, t in self._of.values()), default=0.0)
+
+
 class Live:
     """A tag that changes when any agent does. However many devices wait, the computers are looked at once per `every`
     seconds, and never while nobody waits."""

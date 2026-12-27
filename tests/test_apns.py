@@ -206,3 +206,86 @@ def test_push_addresses_are_saved_and_belong_to_one_device(tmp_path):
     d.set_push(b, y)
     d.drop_push(b, x)                                         # a late "gone" about the old address
     assert d.push_targets(1) == [(b, y)] and not d.set_push("nobody", x)
+
+
+@pytest.fixture
+def two(phones, monkeypatch):
+    """A phone and a tablet that both want alerts. Returns (port, phone token, tablet token, their ids, the addresses rung so far)."""
+    port, apple = phones
+    for name in ("HELD", "BLOCKED_SINCE", "WORKING_SINCE", "FINISHING"):
+        monkeypatch.setattr(server, name, {})
+    monkeypatch.setattr(server, "FRONT", server.appsync.Front())
+    a, b = sign_in(port)[0], sign_in(port)[0]
+    for t, tok in ((a, TOK), (b, TOK2)):
+        assert post(port, "/api/app/push", {"token": tok, "env": "sandbox"}, t)[0] == 200
+    ids = [next(d["id"] for d in get(port, "/api/app/devices", t)[1]["devices"] if d["this"]) for t in (a, b)]
+    return port, a, b, ids, lambda: [c[0][-64:] for c in apple.calls]
+
+
+def asks(pane="w1:p1", to="blocked", now=None):
+    server.alert_events([{"pane": pane, "from": "working", "to": to, "title": "Tests", "workspace": "shop"}], "", now)
+
+
+def test_only_the_device_in_use_rings_and_the_others_hear_if_you_leave_it_waiting(two):
+    port, _, tablet, _, rung = two
+    now = server.time.time()
+    assert get(port, "/api/app/sync?idle=2", tablet)[0] == 200
+    asks(now=now)
+    assert rung() == [TOK2]
+    server.held_tick(now + 1)
+    assert post(port, "/api/app/sync", {"away": True}, tablet)[0] == 200              # the tablet is put down
+    server.held_tick(now + 2)
+    server.held_tick(now + 30)
+    assert rung() == [TOK2]
+    server.held_tick(now + 63)
+    server.held_tick(now + 70)
+    assert rung() == [TOK2, TOK]                                                        # once, and not on the tablet again
+
+
+def test_an_answered_request_never_reaches_the_other_device(two):
+    port, _, tablet, _, rung = two
+    now = server.time.time()
+    get(port, "/api/app/sync?idle=0", tablet)
+    asks(now=now)
+    asks(to="working", now=now + 5)
+    post(port, "/api/app/sync", {"away": True}, tablet)
+    for s in (6, 100, 200):
+        server.held_tick(now + s)
+    assert rung() == [TOK2] and not server.HELD
+
+
+def test_every_device_rings_when_none_is_in_use(two):
+    port, phone, tablet, _, rung = two
+    get(port, "/api/app/sync", phone)                                                   # an app from before this doesn't say
+    get(port, "/api/app/sync?idle=600", tablet)                                         # lying open
+    get(port, "/api/app/sync?idle=nan", tablet)
+    asks()
+    assert sorted(rung()) == [TOK, TOK2] and not server.HELD
+
+
+def test_a_device_in_use_without_alerts_still_keeps_the_others_quiet(two):
+    port, _, tablet, _, rung = two
+    now = server.time.time()
+    post(port, "/api/app/push", {}, tablet)
+    get(port, "/api/app/sync?idle=0", tablet)
+    asks(now=now)
+    assert rung() == []
+    server.FRONT.left(two[3][1])
+    server.held_tick(now + 1)
+    server.held_tick(now + 62)
+    assert rung() == [TOK]
+
+
+def test_finished_work_you_saw_is_not_announced_again(two):
+    _, _, _, (_, tablet), rung = two
+    now = server.time.time()
+    for pane, touched in (("w1:p1", True), ("w2:p1", False)):
+        server.HELD.clear()
+        server.FRONT.seen(tablet, 0, now)
+        server.hold_alert("finished", pane, {"name": "Tests", "workspace": "", "machine": "box"}, now)
+        if touched:
+            server.FRONT.seen(tablet, 0, now + 5)
+        server.FRONT._of[tablet] = (now - 100, server.FRONT._of[tablet][1])            # not heard from since
+        server.held_tick(now + 30)
+        server.held_tick(now + 95)
+        assert rung() == ([] if touched else [TOK])

@@ -219,3 +219,28 @@ def test_the_app_resumes_on_another_computer(hub, monkeypatch):  # noqa: F811
     assert post(hub, "/api/app/resume", {"machine": "box", "session": "other"}, tok)[0] == 404
     monkeypatch.setattr(server, "remote_op", lambda *a, **k: (False, "op 'resume_session' is not allowed"))
     assert "too old" in post(hub, "/api/app/resume", {"machine": "box", "session": SID}, tok)[2]["error"]
+
+
+def test_a_task_sent_again_after_it_went_out_is_not_queued_twice(tmp_path):
+    f = tmp_path / "later.json"
+    q = later.Later(f)
+    assert q.add("w1:p1", "/work", "Run the tests", "t1", 1) == 1
+    assert q.take({"w1:p1": ("idle", "/work")}, 100)[1]["text"] == "Run the tests"
+    assert q.add("w1:p1", "/work", "Run the tests", "t1", 101) == 0 and not q            # the answer was lost, so the app asks again
+    q = later.Later(f)
+    assert q.add("w1:p1", "/work", "Run the tests", "t1", 102) == 0 and not q            # also after a restart
+    f.write_text(json.dumps({"w1:p1": {"cwd": "/work", "tasks": [{"id": "old", "text": "x", "t": 1, "why": None}]}}))
+    assert later.Later(f).view()["w1:p1"][0]["id"] == "old"                              # a file from before this
+
+
+def test_hello_says_what_the_hub_is_and_no_more_until_you_sign_in(hub):  # noqa: F811
+    code, out = get(hub, "/api/app/hello", "")[:2]
+    assert code == 200 and out == {"app": "godview", "api": 1, "sign_in": True}
+    out = get(hub, "/api/app/hello", sign_in(hub)[0])[1]
+    assert out["name"] and "later" in out["features"] and "sync" in out["features"]
+
+
+def test_the_lines_on_the_globe_know_when_a_computer_last_spoke(monkeypatch):
+    monkeypatch.setattr(server, "MACHINES", {"studio": {"t": 990.0, "data": {}}, "server": {"t": 999.5, "data": {}}})
+    monkeypatch.setattr(server, "SENT_AT", {"studio": 998.0})
+    assert server.talk_view(1000.0) == {"studio": {"heard": 10.0, "sent": 2.0}, "server": {"heard": 0.5, "sent": None}}

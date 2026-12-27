@@ -13,6 +13,7 @@ from pathlib import Path
 MAX_EACH = 20                   # tasks for one session
 MAX_PANES = 100
 TEXT_MAX = 4000
+KNOWN_MAX = 500                 # ids remembered after their task is gone, so a repeated request can't queue it twice
 GAP_S = 30                      # after sending one, before the next: it needs time to start working
 FREE = ("idle", "done")
 MOVED = "another session has its place now"
@@ -25,9 +26,12 @@ class LaterError(ValueError):
 class Later:
     def __init__(self, path=None, changed=lambda: None):
         self.path, self.changed, self._lock = Path(path) if path else None, changed, threading.Lock()
+        self._known = []                                      # ids of tasks that were queued before, oldest first
         self._q, self._sent = {}, {}                          # pane -> {"cwd", "tasks": [{id, text, t, why}]}; pane -> when the last one went
         try:
             d = json.loads(self.path.read_text()) if self.path else {}
+            if isinstance(d.get("queue"), dict) and isinstance(d.get("known"), list):      # before this, the file was the queue alone
+                self._known, d = [str(x) for x in d["known"]][-KNOWN_MAX:], d["queue"]
             self._q = {str(k): {"cwd": str(v["cwd"]), "tasks": [{"id": str(x["id"]), "text": str(x["text"]), "t": float(x["t"]), "why": x.get("why")} for x in v["tasks"]]}
                        for k, v in d.items()}
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -39,7 +43,7 @@ class Later:
             tmp = self.path.with_name(self.path.name + "." + secrets.token_hex(4) + ".tmp")
             try:
                 with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
-                    json.dump(self._q, f)
+                    json.dump({"queue": self._q, "known": self._known}, f)
                 os.replace(tmp, self.path)
             except OSError:
                 tmp.unlink(missing_ok=True)
@@ -48,25 +52,25 @@ class Later:
     def _change(self, work):
         """Do it, save it, and tell the devices. If it can't be saved, nothing changed."""
         with self._lock:
-            old = json.dumps(self._q)
+            old, known = json.dumps(self._q), list(self._known)
             out = work()
             try:
                 self._save_locked()
             except OSError:
-                self._q = json.loads(old)
+                self._q, self._known = json.loads(old), known
                 raise
         self.changed()
         return out
 
     def add(self, pane, cwd, text, task_id, now):
-        """Queue `text`. The same id again is the same task. Returns how many wait for that session."""
+        """Queue `text`. The same id again is the same task, even after it was sent. Returns how many wait for that session."""
         if not isinstance(text, str) or not text.strip() or len(text) > TEXT_MAX:
             raise LaterError(f"a task is 1-{TEXT_MAX} characters")
 
         def work():
             e = self._q.get(pane)
-            if e and any(x["id"] == task_id for x in e["tasks"]):
-                return len(e["tasks"])
+            if task_id in self._known or e and any(x["id"] == task_id for x in e["tasks"]):
+                return len(e["tasks"]) if e else 0
             if e and len(e["tasks"]) >= MAX_EACH or not e and len(self._q) >= MAX_PANES:
                 raise LaterError("too many tasks are waiting already")
             e = e or self._q.setdefault(pane, {"cwd": cwd, "tasks": []})
@@ -74,6 +78,7 @@ class Later:
                 for x in e["tasks"]:
                     x["why"] = MOVED
                 e["cwd"] = cwd
+            self._known = [*self._known, task_id][-KNOWN_MAX:]
             e["tasks"].append({"id": task_id, "text": text, "t": now, "why": None})
             return len(e["tasks"])
         return self._change(work)

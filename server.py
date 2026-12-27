@@ -948,6 +948,10 @@ class AppPhones:
         got = target.get("events")
         return webpush.validate_events(got if isinstance(got, list) else webpush.APP_DEFAULT_EVENTS)
 
+    @staticmethod
+    def front():
+        return FRONT.devices(time.time()) if AUTH_ON else set()
+
     def send(self, phone, payload, ttl, urgency):
         return APNS.send(phone[1], payload, ttl, urgency)
 
@@ -958,6 +962,7 @@ class AppPhones:
             pass
 
 
+FRONT = appsync.Front()
 PUSH.apps = AppPhones()
 PVE = proxmox.Proxmox(DATA / "proxmox.json")
 
@@ -1136,6 +1141,7 @@ def alert_events(events, machine="", now=None):
             elif e.get("to") is not None:
                 BLOCKED_SINCE.pop(key, None)
     for key, rec in fresh:
+        hold_alert("blocked", key, rec, now)
         try:
             PUSH.notify_blocked(key, name=rec["name"], workspace=rec["workspace"], machine=display_machine, now=now)
         except Exception:                                  # push must never hurt the hub
@@ -1174,7 +1180,46 @@ def finished_tick(now=None):
     for key, r in due.items():
         if since[key] is not None and r["t"] - since[key] < FINISH_MIN_S or opened.get(key, 0) >= r["t"] or key in looping:
             continue
+        hold_alert("finished", key, r, now)
         PUSH.notify_event("finished", key, name=r["name"], workspace=r["workspace"], machine=r["machine"], now=now)
+
+
+HELD = {}                             # (event, agent id) -> an alert that only went to the device in use
+HELD_AFTER_S = 60                     # after you put that device down, this long to have dealt with it
+
+
+def hold_alert(event, key, rec, now):
+    front = FRONT.devices(now) if AUTH_ON else set()
+    if front:
+        HELD[(event, key)] = {**rec, "t": now, "had": front, "free": None}
+
+
+def held_tick(now=None):
+    """Nobody uses the app any more: the other devices hear what is still open. A request that still waits, always. Work that finished
+    only if nobody touched the device after it did: otherwise you saw it."""
+    now = now if now is not None else time.time()
+    if not HELD:
+        return
+    using, touched, opened = FRONT.devices(now), FRONT.touched(now), SHARED.view()["opened"]
+    with BLOCKED_LOCK:
+        waiting = set(BLOCKED_SINCE)
+    with FINISH_LOCK:
+        busy = set(WORKING_SINCE)
+    for (event, key), r in list(HELD.items()):
+        done = key not in waiting if event == "blocked" else touched > r["t"] or opened.get(key, 0) >= r["t"] or key in busy
+        if done or now - r["t"] > 6 * 3600:
+            HELD.pop((event, key), None)
+        elif using:
+            r["free"] = None
+            r["had"] = r["had"] | using
+        elif r["free"] is None:
+            r["free"] = now
+        elif now - r["free"] >= HELD_AFTER_S:
+            HELD.pop((event, key), None)
+            if event == "blocked":
+                PUSH.notify_blocked(key, name=r["name"], workspace=r["workspace"], machine=r["machine"], now=now, skip=r["had"])
+            else:
+                PUSH.notify_event(event, key, name=r["name"], workspace=r["workspace"], machine=r["machine"], now=now, skip=r["had"])
 
 
 LIVE_MAX_S = 8 * 3600                 # Apple ends a live status after this
@@ -1306,6 +1351,7 @@ def finished_forever():
     while True:
         try:
             finished_tick()
+            held_tick()
             health_record("finished", True)
         except Exception as e:                             # one bad look must not end the alerts
             health_record("finished", False, e)
@@ -3123,6 +3169,20 @@ def chat_view(q):
     return (404 if r.get("error") else 200), r
 
 
+SENT_AT = {}                          # machine -> when the hub last sent it something to do
+
+
+def talk_view(now=None):
+    """Seconds since each computer last reported to the hub, and since the hub last sent it something: the lines on the globe."""
+    now = now if now is not None else time.time()
+    return {m: {"heard": round(max(0.0, now - rec["t"]), 1), "sent": round(max(0.0, now - SENT_AT[m]), 1) if m in SENT_AT else None}
+            for m, rec in list(MACHINES.items())}
+
+
+APP_API = 1                           # goes up only when an older app could no longer work with this hub
+APP_FEATURES = ("sync", "push", "live", "later", "pet", "resume", "repos", "photo", "front", "talk")
+
+
 def enqueue_command(machine, op, args):
     if not isinstance(args, dict):
         raise ValueError("command args must be an object")
@@ -3147,6 +3207,7 @@ def enqueue_command(machine, op, args):
                 rec.update(ok=False, result="the hub's command queue for that machine was full")
                 rec["event"].set()
         q.append({"id": cid, "op": op, "args": args, "t": now})
+        SENT_AT[machine] = now
         CMD_READY.setdefault(machine, threading.Event()).set()             # wake that machine's long-poll
     return cid
 
@@ -3604,6 +3665,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200 if snap["ok"] else 503, snap)
         if u.path.startswith("/api/agent/"):
             return self._agent_get(u)
+        if u.path == "/api/app/hello":                    # is this a hub, and what can it do? Before sign-in nothing about this computer
+            out = {"app": "godview", "api": APP_API, "sign_in": bool(AUTH_ON)}
+            if self._device() is not None:
+                out.update(name=gitview.machine_name(), features=[f for f in APP_FEATURES if f != "push" or APNS.problem() is None])
+            return self._send(200, out)
         if not self._authed():
             nxt_pages = ("/godview", "/godview/docs", "/godview/desk", "/godview/pocket")
             if u.path in ("/", "/login") or u.path in nxt_pages:
@@ -3630,10 +3696,17 @@ class Handler(BaseHTTPRequestHandler):
                 wait = 0.0
             if not wait >= 0:                             # "nan"
                 wait = 0.0
+            me = (self._device() or {}).get("id")
+            try:
+                idle = float(q["idle"][0]) if "idle" in q else None
+            except ValueError:
+                idle = None
+            if me and idle is not None and idle >= 0:         # the app is in front there
+                FRONT.seen(me, idle, time.time())
             agents, rev = LIVE.wait(q.get("agents", [""])[0], q.get("rev", [""])[0], wait)
             if not self._authed():                        # signed out while it waited
                 return self._send(401, {"error": "sign in required"})
-            out = {"agents": agents, "rev": rev, "device": (self._device() or {}).get("id")}
+            out = {"agents": agents, "rev": rev, "device": me, "talk": talk_view()}
             try:
                 return self._send(200, out if rev == q.get("rev", [""])[0] else {**out, "shared": {**SHARED.view(), "later": LATER.view()}})
             except (BrokenPipeError, ConnectionResetError):      # the app was put away while it waited
@@ -4017,6 +4090,9 @@ class Handler(BaseHTTPRequestHandler):
         b, me = self._read_json(), self._device()
         if b is None or me is None:
             return self._send(400, {"ok": False, "error": "only a device signed in with the app can do this"})
+        if b.get("away") is True:                             # put down: alerts may go to the other devices again
+            FRONT.left(me["id"])
+            return self._send(200, {"ok": True})
         try:
             SHARED.merge(b, me["id"], time.time())
         except appsync.SyncError as e:

@@ -56,6 +56,9 @@ class PushError(ValueError):
     pass
 
 
+HELD_EVENTS = ("blocked", "finished")      # while you use the app these only show there; the hub sends them on later if you didn't deal with them
+
+
 def _clip(s, n):
     return re.sub(r"[\s\r\n\t]+", " ", str(s or "")).strip()[:n]
 
@@ -353,7 +356,12 @@ class WebPush:
     def _recipients(self, event=None):
         """Who gets this event: browsers by the shared choices, phones with the app by their own. None: everyone."""
         subs = self._subs if event is None or event in self._events else []
-        return list(subs) + (self.apps.targets(event) if self.apps else [])       # an app's phone is a tuple, not a dict
+        everyone = list(subs) + (self.apps.targets(event) if self.apps else [])       # an app's phone is a tuple, not a dict
+        front = self.apps.front() if self.apps and event is not None else set()
+        if not front:
+            return everyone
+        here = [s for s in everyone if isinstance(s, tuple) and s[0] in front]        # the app is in front of you on one: the others stay quiet
+        return here if here or event in HELD_EVENTS else everyone
 
     # ---- public state / subscriptions ----
     def public(self):
@@ -547,7 +555,9 @@ class WebPush:
         ttl = TTL_S if ttl is None else ttl
         urgency = "high" if urgency is None else urgency
         with self._lock:
-            subs = self._recipients(None if everyone else payload.get("event"))
+            skip = payload.get("_skip") or ()
+            subs = [s for s in self._recipients(None if everyone else payload.get("event")) if not (isinstance(s, tuple) and s[0] in skip)]
+            payload = {k: v for k, v in payload.items() if k != "_skip"}
             keys = self._ensure_vapid_locked(_crypto()) if any(isinstance(s, dict) for s in subs) else None
         if not subs:
             return {"sent": 0, "failed": 0, "dead": 0, "total": 0, "error": None}
@@ -714,18 +724,21 @@ class WebPush:
     def _allow_locked(self, key, now, force=False):
         return self._reserve_locked(key, now, force=force) is not None
 
-    def notify_blocked(self, key, name="", workspace="", machine="", now=None):
-        """Push once for a newly blocked agent. Returns True when a send started or succeeded."""
+    def notify_blocked(self, key, name="", workspace="", machine="", now=None, skip=None):
+        """Push once for a newly blocked agent. Returns True when a send started or succeeded.
+        `skip`: this alert was held back for a device in use, and goes to all but these devices now."""
         token = None
         try:
             now = self.clock() if now is None else now
             with self._lock:
                 if now < self._quiet_until or not self._recipients("blocked"):
                     return False
-                token = self._reserve_locked(f"blocked:{key}", now)
+                token = self._reserve_locked(f"blocked:{key}", now, force=skip is not None)
                 if token is None:
                     return False
             payload = blocked_payload(key, name=name, workspace=workspace, machine=machine, now=now)
+            if skip:
+                payload["_skip"] = sorted(skip)
             return self._dispatch(payload, "blocked", now=now, token=token)
         except Exception:                                   # noqa: BLE001 - push must never hurt the hub
             if token is not None:
@@ -734,7 +747,7 @@ class WebPush:
             return False
 
     def notify_event(self, event, key, name="", workspace="", detail="", machine="", force=False, generic="",
-                     pane="", url="", now=None):
+                     pane="", url="", now=None, skip=None):
         """Queue one generic alert for a chosen event (loop, review, computer, service, idea)."""
         token = None
         try:
@@ -748,11 +761,13 @@ class WebPush:
                     return False
                 if not self._recipients(None if force else event):
                     return False
-                token = self._reserve_locked(f"{event}:{key}", now, force=force)
+                token = self._reserve_locked(f"{event}:{key}", now, force=force or skip is not None)
                 if token is None:
                     return False
             payload = event_payload(event, key, name=name, workspace=workspace, detail=detail, machine=machine,
                                     generic=generic, pane=pane, url=url, now=now)
+            if skip:
+                payload["_skip"] = sorted(skip)
             return self._dispatch(payload, event, now=now, token=token, everyone=force)
         except Exception:                                   # noqa: BLE001 - push must never hurt the hub
             if token is not None:

@@ -14,6 +14,10 @@
 - `POST /api/app/photo?pane=`: a photo from the app is put on the computer the agent runs on (`~/.cache/godview/photos`, for two weeks) and the message names its path. That computer's reporter needs this version too.
 - `POST /api/app/live`: the hub keeps the app's live status on the Lock Screen current: who waits, who works, who just finished. Names only, as in the alerts.
 - `GET /api/app/home`: the pet, plan limits and counts, for the iPhone and iPad app and its widget.
+- While you use the app on one device, approvals and finished work ring only there. If you put it down and something still waits, your other devices hear a minute later.
+- `GET /api/app/hello` tells an app that this is a God View hub, whether it takes sign-ins and, once signed in, what it can do.
+- `GET /api/app/sync` also says when each computer last spoke with the hub, for the lines on the app's globe.
+- A task left for later is never queued twice when the app has to ask again.
 
 ## 0.1.0
 
