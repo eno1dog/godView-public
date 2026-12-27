@@ -44,9 +44,8 @@ def clean_target(token, env):
 def body_of(payload):
     """Apple's form of one of webpush.py's payloads."""
     aps = {"alert": {"title": payload.get("title") or "God View", "body": payload.get("body") or ""}, "sound": "default",
-           "thread-id": payload.get("event") or "godview"}
-    if payload.get("event") in ("blocked", "finished") and payload.get("pane"):
-        aps["mutable-content"] = 1        # lets the app ask this hub for the request or the answer, and show it
+           "thread-id": payload.get("event") or "godview",
+           "mutable-content": 1}          # lets the app ask this hub for the request or the answer, and play the sound chosen on that device
     return {"aps": aps, **{k: payload[k] for k in ("event", "pane") if payload.get(k)}}
 
 

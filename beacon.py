@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 
+import agentcmds
 import diskstats
 import gitview
 import hwstats
@@ -882,7 +883,20 @@ def save_photo(pid, at, data, last, home=None):
         return False, f"the photo could not be saved: {e.strerror}"
 
 
-def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True, allow_create=False, home=None, herdr=None):
+MENU_S = 0.3
+
+
+def needs_a_pause(text, agent):
+    """OpenCode opens its menu while a / command is typed. Enter in the same moment is lost, and the command stays in its box."""
+    return agent == "opencode" and text.startswith("/") and "\n" not in text
+
+
+def _pane_agent(pane):
+    p = next((x for x in (snapshot_from_herdr() or {}).get("panes", []) if x.get("pane_id") == pane), None)
+    return (p or {}).get("agent") or ""
+
+
+def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True, allow_create=False, home=None, herdr=None, agent_of=None):
     """Carry out one command from the hub on this computer. Only what a human could do from the God View:
     send a message, or interrupt with esc / ctrl+c. Returns (ok, message). The caller must only call this when --allow-control is on."""
     runner = runner or (lambda *a: (lambda out: (True, out.strip() or "ok") if out is not None else (False, "herdr failed"))(_herdr(*a, timeout=15)))
@@ -945,6 +959,10 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
             return False, "agent is waiting on a permission prompt: answer it first"
         if status is None:
             return False, "no such pane on this machine"
+        if needs_a_pause(text, (agent_of or _pane_agent)(pane) if text.startswith("/") else ""):
+            ok, out = runner("pane", "send-text", pane, text)
+            time.sleep(MENU_S)
+            return runner("pane", "send-keys", pane, "enter") if ok else (ok, out)
         return runner("pane", "run", pane, text)
     if op == "close_pane":                                      # remove an agent: closes its terminal, which ends the process (its conversation stays in OpenCode's history)
         if (status_of or _pane_status)(pane) is None:
@@ -1064,6 +1082,9 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
                              since=int(since) if isinstance(since, int) and since >= 0 else None,
                              before=before if isinstance(before, int) and before >= 0 else None)
         return True, fit_json(r)
+    if op == "read_commands":                                        # the / commands this pane's agent offers: names and one-line descriptions
+        p = next((x for x in (snapshot_from_herdr() or {}).get("panes", []) if x.get("pane_id") == pane), None)
+        return (True, fit_json(agentcmds.commands(p.get("agent") or "", p.get("cwd") or "", home))) if p else (False, "no such pane on this machine")
     if op == "read_screen":                                          # what the terminal shows right now
         out = _herdr("pane", "read", pane, "--source", "visible", "--lines", "60", "--ansi", timeout=8)      # with colours; the page keeps only colour codes
         if not isinstance(out, str):

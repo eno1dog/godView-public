@@ -35,6 +35,7 @@ import auth  # noqa: E402  (sibling modules)
 import manager  # noqa: E402
 import beacon  # noqa: E402
 import agent_scan
+import agentcmds
 import alerts
 import apns
 import appsync
@@ -1312,7 +1313,7 @@ def later_send(pane, text):
     if not sep:
         if _pane_status(pane) not in later.FREE:              # looked at again right before typing: Enter must never answer a request
             return False
-        ok, d = herdr("pane", "run", pane, need_text(text), timeout=30)
+        ok, d = type_line(pane, need_text(text))
         return True if ok else None
     cid = enqueue_command(machine, "send_prompt", {"pane": there, "text": need_text(text)})
     rec, still = await_command(cid, machine, 20)
@@ -1692,7 +1693,7 @@ def loop_interrupt(lp):
 def loop_send(lp, text):
     """Type one prompt into the agent's pane (here or on another computer). Returns (ok, message)."""
     if not lp["machine"]:
-        ok, d = herdr("pane", "run", lp["pane"], need_text(text), timeout=30)
+        ok, d = type_line(lp["pane"], need_text(text))
         return ok, ("" if ok else str(d)[:120])
     rec = MACHINES.get(lp["machine"])
     if not rec:
@@ -3193,7 +3194,7 @@ def talk_view(now=None):
 
 
 APP_API = 1                           # goes up only when an older app could no longer work with this hub
-APP_FEATURES = ("sync", "push", "live", "later", "pet", "resume", "repos", "photo", "front", "talk", "shared", "later_handover")
+APP_FEATURES = ("sync", "push", "live", "later", "pet", "resume", "repos", "photo", "front", "talk", "shared", "later_handover", "commands")
 
 
 def enqueue_command(machine, op, args):
@@ -3339,6 +3340,53 @@ def git_payload(n=40):
 
 
 AGENT_REPOS = {}                   # pane -> (when, answer)
+
+
+def agent_commands(pane, ask=None):
+    """(status, body): the / commands a session's agent offers, its own and yours. A computer that can't say (its reporter is older, or
+    doesn't answer) still gets the ones every such agent has, with "partial"."""
+    machine, _, pid = str(pane or "").rpartition("/")
+    if not ID_RE.match(pid):
+        return 400, {"error": "bad pane id"}
+    if not machine:
+        p = local_pane(pid)
+        return (200, agentcmds.commands(p.get("agent") or "", p.get("cwd") or "")) if p else (404, {"error": "no such pane"})
+    rec = MACHINES.get(machine)
+    p = next((x for x in rec["data"]["panes"] if x.get("pane_id") == pid), None) if rec else None
+    if not p:
+        return 404, {"error": "no such pane"}
+    tool = p.get("agent") or ""
+    if rec["data"].get("control") and time.time() - rec["t"] <= STALE_S:
+        r, err, _ = (ask or _remote_chat)(machine, "read_commands", {"pane": pid})
+        if not err and isinstance(r.get("commands"), list):
+            return 200, {"tool": str(r.get("tool") or tool)[:20], "commands": clean_commands(r["commands"])}
+    return 200, {"tool": tool, "commands": agentcmds.built_in(tool), "partial": True}
+
+
+def type_line(pane, text, run=None):
+    """Type a message into a session here and press Enter. Returns (ok, result) as herdr() does."""
+    run = run or herdr
+    if text.startswith("/") and beacon.needs_a_pause(text, (local_pane(pane) or {}).get("agent")):
+        ok, d = run("pane", "send-text", pane, text, timeout=30)
+        time.sleep(beacon.MENU_S)
+        return run("pane", "send-keys", pane, "enter", timeout=30) if ok else (ok, d)
+    return run("pane", "run", pane, text, timeout=30)
+
+
+def clean_commands(items):
+    """Another computer's list, with only what the app expects."""
+    out = []
+    for x in items[:agentcmds.MOST + 60]:
+        if not isinstance(x, dict) or not re.fullmatch(r"[/$][A-Za-z0-9_.:/-]{1,80}", str(x.get("name") or "")):
+            continue
+        e = {"name": x["name"], "help": str(x.get("help") or "")[:200], "kind": "yours" if x.get("kind") == "yours" else "built-in"}
+        e.update({k: x[k][:200] for k in ("ask", "arg", "note") if isinstance(x.get(k), str) and x[k]})
+        if x.get("menu") is True:
+            e["menu"] = True
+        if isinstance(x.get("pick"), list):
+            e["pick"] = [str(v)[:40] for v in x["pick"][:12]]
+        out.append(e)
+    return out
 
 
 def agent_repos(pane, now=None, chat=None):
@@ -3782,6 +3830,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"history": box.history(BOX_FILE, 20), "help": box.HELP})
         if u.path == "/api/app/repos":                    # the repositories one session works in
             return self._send(*agent_repos(parse_qs(u.query).get("pane", [""])[0]))
+        if u.path == "/api/app/commands":                 # what a session's agent offers after a /
+            return self._send(*agent_commands(parse_qs(u.query).get("pane", [""])[0]))
         if u.path in ("/api/git/show", "/api/git/diff"):
             q = parse_qs(u.query)
             s, body = git_view(q.get("machine", [""])[0], q.get("path", [""])[0], q.get("rev", [""])[0] or None if u.path.endswith("show") else None)
@@ -4610,7 +4660,7 @@ class Handler(BaseHTTPRequestHandler):
             argv = op(body.get("args") or {})
         except (ValueError, KeyError, TypeError) as e:
             return self._send(400, {"ok": False, "error": f"invalid request: {e}"})
-        ok, d = herdr(*argv, timeout=30)
+        ok, d = type_line(argv[2], argv[3]) if body.get("op") == "send_prompt" else herdr(*argv, timeout=30)
         if ok and req_id and body.get("op") in ("send_prompt", "send_text"):
             mark_action_seen(req_id)
         self._send(200 if ok else 502, {"ok": ok, "result": d})

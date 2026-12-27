@@ -48,7 +48,7 @@ def test_a_notification_is_signed_and_says_nothing_private(tmp_path, key):
     assert h["apns-topic"] == "com.example.godview" and h["apns-expiration"] == "1060" and len(h["apns-collapse-id"]) <= 64
     assert body["aps"]["alert"] == {"title": "Approval needed", "body": "Tests · shop · box is waiting on you"} and body["pane"] == "box/w1:p1"
     assert body["aps"]["mutable-content"] == 1 and "sig" not in json.dumps(body)      # the app fetches the request itself
-    assert "mutable-content" not in apns.body_of({"event": "loop", "title": "t", "body": "b"})["aps"]
+    assert apns.body_of({"event": "loop", "title": "t", "body": "b"})["aps"]["mutable-content"] == 1      # so the app can play the sound picked for it
     head, claims, sig = h["authorization"].split(" ")[1].split(".")
     raw = webpush._b64u_decode(sig)
     key.public_key().verify(encode_dss_signature(int.from_bytes(raw[:32], "big"), int.from_bytes(raw[32:], "big")), f"{head}.{claims}".encode(), ec.ECDSA(hashes.SHA256()))

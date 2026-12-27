@@ -17,6 +17,10 @@
 - While you use the app on one device, approvals and finished work ring only there. If you put it down and something still waits, your other devices hear a minute later.
 - `GET /api/app/hello` tells an app that this is a God View hub, whether it takes sign-ins and, once signed in, what it can do.
 - `GET /api/app/sync` also says when each computer last spoke with the hub, for the lines on the app's globe.
+- `GET /api/app/commands?pane=`: the / commands a session's agent offers, for Claude Code, Codex and OpenCode: the built-in ones and your own commands, skills and plugins. The computer the agent runs on needs this version for your own ones.
+- A / command sent to OpenCode runs. It used to stay in OpenCode's message box, because Enter came before its menu was ready.
+- Chat shows the / commands typed in Claude Code and what they answered.
+- The app can play the alert sound you picked for each kind of alert on that device.
 - What a working agent is doing (its time and tokens) keeps up again. herdr 0.9.3 no longer says when a screen changed, so the first line of a turn stood there until the turn was over.
 - gv's `/later` tasks are kept and sent by the hub, in one queue with the app's: they go with gv closed, and `/later clear` empties it everywhere. With an older hub gv sends them itself, as before.
 - What you have read and hidden is the same in the app, in gv and on both pages (`GET`/`POST /api/shared`). Opening a session in gv also keeps your phone quiet about it.

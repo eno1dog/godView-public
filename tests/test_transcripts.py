@@ -32,7 +32,6 @@ def A(mid, *content, **kw):
 def test_claude_messages_tools_and_no_tool_output(tmp_path):
     _claude(tmp_path, "abc-123", [
         {"type": "ai-title", "aiTitle": "x"},
-        U("<command-name>/clear</command-name>"),
         U("fix the login bug"),
         A("m1", {"type": "thinking", "thinking": "secret thoughts"}),
         A("m1", {"type": "tool_use", "name": "Read", "input": {"file_path": "/srv/a.py"}}),
@@ -48,6 +47,18 @@ def test_claude_messages_tools_and_no_tool_output(tmp_path):
     assert items[1]["text"].startswith("Fixed it.") and "abcdef123456" not in items[1]["text"]
     blob = json.dumps(r)
     assert "TOOL OUTPUT" not in blob and "secret thoughts" not in blob and "side" not in blob
+
+
+def test_claude_commands_and_their_answers_are_shown(tmp_path):
+    def cmd(name, args=""):
+        return f"<command-name>/{name}</command-name>\n  <command-message>{name}</command-message>\n  <command-args>{args}</command-args>"
+    _claude(tmp_path, "c1", [
+        U("<local-command-caveat>Caveat: not for you</local-command-caveat>", isMeta=True), U(cmd("clear"), uuid="c1"), {"type": "system", "subtype": "local_command", "content": "<local-command-stdout></local-command-stdout>"},
+        U(cmd("effort", "low"), uuid="c2"), U("<local-command-stdout>Set \x1b[1meffort\x1b[22m to low</local-command-stdout>"),
+        {"type": "system", "subtype": "local_command", "content": cmd("context")}, {"type": "system", "content": "<local-command-stdout>" + "\x1b[1m*" * 30 + "</local-command-stdout>"},
+        U("## Context Usage\n\n**Tokens:** 5k", isMeta=True), U("<command-message>tidy</command-message>\n<command-name>/tidy</command-name>\n<command-args>the api</command-args>", uuid="c4"), U("the skill's own long text", isMeta=True)])
+    said = [(m["role"], m["items"][0]["text"]) for m in transcripts.read("claude", "c1", CWD, home=tmp_path)["messages"]]
+    assert said == [("user", "/clear"), ("user", "/effort low"), ("assistant", "Set effort to low"), ("user", "/context"), ("assistant", "## Context Usage\n\n**Tokens:** 5k"), ("user", "/tidy the api")]
 
 
 def test_claude_messages_sent_while_it_was_working_are_shown(tmp_path):

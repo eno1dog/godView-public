@@ -148,7 +148,7 @@ godctl watch                    # a JSON line whenever something needs attention
 | `godview.html`, `desk.html` | the God View page and its desk mode (every session as a live terminal) |
 | `beacon.py`, `godctl` | the reporter and the command line |
 | `gv`, `gvtools.py`, `gvglobe.py`, `gvproxy.py` | the terminal dashboard, its helpers, the globe renderer, the pty proxy |
-| `gitview.py`, `toolusage.py`, `agent_scan.py`, `opencode_scan.py`, `transcripts.py` | git, token usage, session discovery and transcripts |
+| `gitview.py`, `toolusage.py`, `agent_scan.py`, `opencode_scan.py`, `transcripts.py`, `agentcmds.py` | git, token usage, session discovery, transcripts and the agents' commands |
 | `prompts.py`, `projects.py`, `spinup.py` | prompt detection, project creation, starting sessions |
 | `controller.py`, `manager.py`, `router.py`, `loops.py` | the optional AI manager, its router and long-running loops |
 | `deploy/` | systemd units and LaunchAgents |

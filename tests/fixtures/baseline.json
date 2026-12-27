@@ -3,6 +3,7 @@
   "hub": [
    "MANAGER.md",
    "agent_scan.py",
+   "agentcmds.py",
    "alerts.py",
    "apns.py",
    "appsync.py",
@@ -61,6 +62,7 @@
   ],
   "reporter": [
    "agent_scan.py",
+   "agentcmds.py",
    "beacon.py",
    "diskstats.py",
    "gitview.py",
@@ -80,6 +82,7 @@
   ],
   "runner": [
    "agent_scan.py",
+   "agentcmds.py",
    "beacon.py",
    "controller.py",
    "controllers.example.json",

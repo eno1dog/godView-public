@@ -145,8 +145,37 @@ def codex_file(session_id, cwd, home=None, limit=80):
 
 # ---------- parsers: one JSON record -> list of (msg_key, role, time, item) ----------
 
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def _claude_command(r):
+    """A / command typed in Claude Code, as what you said, and what it printed, as the answer. None: this record is neither."""
+    m = r.get("message") if isinstance(r.get("message"), dict) else r
+    c = m.get("content")
+    s = c if isinstance(c, str) else next((x.get("text") for x in c or [] if isinstance(x, dict) and x.get("type") == "text"), None) if isinstance(c, list) else None
+    if not isinstance(s, str) or r.get("isSidechain") or r.get("type") not in ("user", "system"):
+        return None
+    key, tm, s = r.get("uuid") or id(r), _ms(r.get("timestamp")), s.lstrip()
+    if s.startswith("<command-") and not r.get("isMeta"):
+        name = re.search(r"<command-name>\s*(/?[^<\s]{1,100})\s*</command-name>", s)
+        args = re.search(r"<command-args>(.*?)</command-args>", s, re.S)
+        words = " ".join(x for x in (name and "/" + name[1].lstrip("/"), args and args[1].strip()) if x)
+        return [(key, "user", tm, {"t": "text", "text": redact(words)[:TEXT_MAX]})] if name else []
+    if s.startswith("<local-command-stdout>") and not r.get("isMeta"):
+        out = s[len("<local-command-stdout>"):].split("</local-command-stdout>")[0]
+        drawn = len(_ANSI.findall(out)) > 12                 # a picture for the terminal, not words
+        out = _ANSI.sub("", out).strip()
+        return [] if drawn or not out else [(key, "assistant", tm, {"t": "text", "text": redact(out)[:2000]})]
+    if r.get("isMeta") and s.startswith("## Context Usage"):     # the same as the picture, in words
+        return [(key, "assistant", tm, {"t": "text", "text": s.strip()[:TEXT_MAX]})]      # only sizes and names, and "Tokens:" would look like a secret
+    return None
+
+
 def _claude_items(r):
     t = r.get("type")
+    said = _claude_command(r)
+    if said is not None:
+        return said
     if t == "attachment" and not r.get("isSidechain"):   # sent while it was working: never written as a normal message
         a = r.get("attachment") or {}
         if not isinstance(a, dict) or a.get("type") != "queued_command" or a.get("commandMode") != "prompt" or a.get("isMeta"):
