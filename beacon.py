@@ -15,6 +15,7 @@ import time
 import agentcmds
 import diskstats
 import gitview
+import chatsearch
 import homecheck
 import hwstats
 import opencode_scan
@@ -918,9 +919,14 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
             if cwd and not (os.path.realpath(cwd) == home_ or os.path.realpath(cwd).startswith(home_ + os.sep)):
                 return False, "not a folder under the home folder"
             if tool == "opencode":
-                conv = opencode_scan.conversation(sid, limit=60)
+                conv = opencode_scan.conversation(sid, before=a.get("before") if isinstance(a.get("before"), int) else None, limit=60)
                 return (True, fit_json(conv)) if conv and conv.get("messages") else (False, "transcript not found yet")
-            return True, fit_json(transcripts.read(tool, sid, cwd))
+            before = a.get("before")
+            return True, fit_json(transcripts.read(tool, sid, cwd, before=before if isinstance(before, int) and not isinstance(before, bool) and before >= 0 else None))
+        if op == "search_chats":                                                        # read-only: words in what was said in any session here
+            if not allow_control:
+                return False, "reading chats is not enabled on that computer (start its reporter with --allow-control)"
+            return True, json.dumps(chatsearch.search(str((args or {}).get("q") or "")))
         if op == "resume_session":                                                      # carry on a session that ended here, in a new workspace
             if not allow_create:
                 return False, "starting sessions is not enabled on that computer (start its reporter with --allow-create)"

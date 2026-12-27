@@ -50,6 +50,7 @@ import controllers  # noqa: E402
 import godclient  # noqa: E402
 import gitview  # noqa: E402
 import projects  # noqa: E402
+import chatsearch  # noqa: E402
 import homecheck  # noqa: E402
 import sites
 import servicestatus  # noqa: E402
@@ -3150,16 +3151,16 @@ def chat_view(q):
                 return 403, {"error": f"{far} is observer-only: start its reporter with --allow-control to read chats from the God View"}
             if time.time() - rec["t"] > STALE_S:
                 return 409, {"error": f"{far} is not reporting right now"}
-            r, err, status = _remote_chat(far, "read_past", {"tool": tool, "session": sid, "cwd": one("cwd")})
+            r, err, status = _remote_chat(far, "read_past", {"tool": tool, "session": sid, "cwd": one("cwd"), **({"before": before} if before is not None else {})})
             if err:
                 return status, {"error": err}
             return (404 if r.get("error") else 200), r
         if tool == "opencode":
-            r = load_conversation(sid, None, 60)
+            r = load_conversation(sid, before, 60)
             if not r or not r.get("messages"):
                 return 404, {"error": "transcript not found yet", "tool": tool}
             return 200, dict(r, tool=tool)
-        r = transcripts.read(tool, sid, one("cwd"), since=since)
+        r = transcripts.read(tool, sid, one("cwd"), since=since, before=before)
         return (404 if r.get("error") else 200), r
     machine, _, pane = one("pane").rpartition("/")
     if not ID_RE.match(pane or ""):
@@ -3209,7 +3210,7 @@ def talk_view(now=None):
 
 
 APP_API = 1                           # goes up only when an older app could no longer work with this hub
-APP_FEATURES = ("sync", "push", "live", "later", "pet", "resume", "repos", "photo", "front", "talk", "shared", "later_handover", "commands")
+APP_FEATURES = ("sync", "push", "live", "later", "pet", "resume", "repos", "photo", "front", "talk", "shared", "later_handover", "commands", "sites", "search")
 
 
 def enqueue_command(machine, op, args):
@@ -3376,6 +3377,58 @@ def agent_commands(pane, ask=None):
         if not err and isinstance(r.get("commands"), list):
             return 200, {"tool": str(r.get("tool") or tool)[:20], "commands": clean_commands(r["commands"])}
     return 200, {"tool": tool, "commands": agentcmds.built_in(tool), "partial": True}
+
+
+def _clean_found(machine, chats, live):
+    out = []
+    for c in chats[:chatsearch.MOST_CHATS] if isinstance(chats, list) else []:
+        if not isinstance(c, dict) or c.get("tool") not in ("claude", "codex", "opencode") or not transcripts.SAFE_ID.match(str(c.get("session") or "")):
+            continue
+        num = lambda v: v if isinstance(v, int) and not isinstance(v, bool) else 0   # noqa: E731
+        hits = [{"role": "user" if h.get("role") == "user" else "assistant", "time": num(h.get("time")), "to": num(h.get("to")), "text": str(h.get("text") or "")[:400]}
+                for h in (c.get("hits") or [])[:chatsearch.HITS] if isinstance(h, dict)]
+        if hits:
+            out.append({"machine": machine, "tool": c["tool"], "session": c["session"], "title": str(c.get("title") or "")[:120], "cwd": str(c.get("cwd") or "")[:300],
+                        "updated": num(c.get("updated")), "hits": hits, "pane": live.get(c["session"])})
+    return out
+
+
+def search_chats(q, ask=None):
+    """Words in what was said, on every computer that lets the hub read chats: newest first. `pane` is there when that session runs now."""
+    if len("".join(chatsearch.words_of(q))) < 2:
+        return 400, {"error": "type at least two letters"}
+    chats, silent, partial, lock, now = [], [], [], threading.Lock(), time.time()
+
+    def take(machine, r, live):
+        with lock:
+            chats.extend(_clean_found(machine, r.get("chats"), live))
+            if r.get("partial"):
+                partial.append(machine)
+
+    def here():
+        live = {sid: p for p, sid in list(PANE_SESSIONS.items())}
+        local_pane("")
+        for p in list(PANE_META["panes"].values()):
+            sid = (p.get("agent_session") or {}).get("value")
+            if sid:
+                live[sid] = p["pane_id"]
+        take(gitview.machine_name(), chatsearch.search(q), live)
+
+    def far(machine, panes):
+        r, err, _ = (ask or _remote_chat)(machine, "search_chats", {"pane": "w0:p0", "q": q[:200]}, 18)
+        if err or not isinstance(r.get("chats"), list):
+            with lock:
+                silent.append(machine)
+        else:
+            take(machine, r, {p["session_id"]: f"{machine}/{p['pane_id']}" for p in panes if p.get("session_id")})
+    jobs = [threading.Thread(target=here, daemon=True)]
+    jobs += [threading.Thread(target=far, args=(m, rec["data"].get("panes") or []), daemon=True) for m, rec in list(MACHINES.items()) if rec["data"].get("control") and now - rec["t"] <= STALE_S]
+    for j in jobs:
+        j.start()
+    for j in jobs:
+        j.join(20)
+    with lock:
+        return 200, {"chats": sorted(chats, key=lambda c: -max(h["time"] for h in c["hits"]))[:60], "silent": sorted(silent), "partial": sorted(partial)}
 
 
 def all_sites(ask=None):
@@ -3893,6 +3946,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"history": box.history(BOX_FILE, 20), "help": box.HELP})
         if u.path == "/api/app/repos":                    # the repositories one session works in
             return self._send(*agent_repos(parse_qs(u.query).get("pane", [""])[0]))
+        if u.path == "/api/app/search":                   # words in what was said in any session
+            return self._send(*search_chats(parse_qs(u.query).get("q", [""])[0]))
         if u.path == "/api/app/sites":                    # web sites being built on any computer
             return self._send(*all_sites())
         if u.path == "/api/app/commands":                 # what a session's agent offers after a /
