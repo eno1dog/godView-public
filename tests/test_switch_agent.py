@@ -74,3 +74,69 @@ def test_nothing_starts_for_a_session_that_ended(app):
 def test_doubts():
     assert gvtools.switch_doubts({"tool": "claude", "status": "done"}, CHAT) == []
     assert len(gvtools.switch_doubts({"tool": "claude", "status": "working"}, [], home=True)) == 3
+
+
+NOT_SENT = ["codex-1 is waiting for you", "first prompt not sent to codex-1: answer its question first, then send it"]
+
+
+class Keys:
+    """A screen that gives these keys, one per read."""
+
+    def __init__(self, *keys):
+        self.keys = list(keys)
+
+    def get_wch(self):
+        return self.keys.pop(0)
+
+    def getmaxyx(self):
+        return 40, 100
+
+    def __getattr__(self, name):
+        return lambda *a, **k: None
+
+
+def box(app, *keys):
+    """Open the message box on the new agent and press these keys; what was sent."""
+    new = {"id": "w9:p1", "machine": "box", "tool": "codex", "status": "idle", "cwd": "/work/shop", "project": "shop", "view_only": False}
+    app.rows = [new]
+    sent, app.scr = [], Keys(*keys)
+    app.C = dict.fromkeys(("accent", "warn", "ok", "bad", "dim", "white"), 0)
+    app.hub = type("Hub", (), {"act": lambda self, op, args: sent.append(args)})()
+    app.globe_w = lambda: 0
+    app.card = lambda *a, **k: (0, 0)
+    app.move = app.mark_opened = app.pet_award = lambda *a, **k: None
+    app._do_message(new)
+    return [x["text"] for x in sent]
+
+
+@pytest.fixture
+def switched(app, monkeypatch):
+    """switched(warnings) -> gv after a switch to Codex that ended with them."""
+    monkeypatch.setattr(gv, "set_cursor", lambda n: None)
+    monkeypatch.setattr(gvtools, "save_state", lambda *a, **k: None)
+    monkeypatch.setattr(gvtools, "touch_recent", lambda *a, **k: None)
+    app.state, app.arrive = {}, lambda row, warn=None, ask=False: None
+
+    def go(warnings):
+        app._start = lambda body, tool, machine, then, label="": then([{"pane": "w9:p1"}], warnings)
+        app.do_handoff(app.rows[0], "codex")
+        return app
+    return go
+
+
+def test_a_note_the_new_agent_could_not_take_waits_in_its_message_box(switched):
+    app = switched(NOT_SENT)
+    assert "no note yet" in app.msg
+    assert box(app, "\x1b") == []                                       # nothing goes by itself, and esc keeps it
+    text = box(app, "\n", "\x1b")
+    assert len(text) == 1 and "fix the login page" in text[0] and "\n" in text[0]
+    assert box(app, "\n", "\x1b") == []                                 # once
+
+
+def test_the_note_can_be_dropped(switched):
+    app = switched(NOT_SENT)
+    assert box(app, "\x15", "\x1b") == [] and box(app, "\n", "\x1b") == []
+
+
+def test_a_note_that_arrived_is_not_offered_again(switched):
+    assert box(switched([]), "\n", "\x1b") == []

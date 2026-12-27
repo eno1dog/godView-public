@@ -1384,7 +1384,7 @@ class App:
                 gvtools.touch_recent(self.state, machine, folder)
             self.state.update(last_machine=machine, last_tool=tool)
             gvtools.save_state(self.state)
-            self.open_started(agents, machine, tool, r.get("project") or display_name(r) or "handed off", warn)
+            self.open_started(agents, machine, tool, r.get("project") or display_name(r) or "handed off", warn, brief)
         self._start(body, tool, machine, then, label=r.get("project") or display_name(r))
 
     def draw_focus(self, now):
@@ -2829,7 +2829,10 @@ class App:
         if ask_kind(r) == "question":
             self.msg = "it's asking a question: 1-9 picks an answer, t types one (v reads it)"
             return
-        buf, note, sent = "", "", 0
+        unsent = self.__dict__.setdefault("unsent", {})          # the note of an agent that opened with a question
+        buf, note, sent = unsent.get(r["id"], ""), "", 0
+        if buf:
+            note = "its note is ready: once it asks nothing more above, enter sends it · ⌃u drops it"
         self.scr.timeout(1000 // FPS)
         set_cursor(1)
         try:
@@ -2851,10 +2854,10 @@ class App:
                 state = {"working": "working…", "idle": "waiting for you", "done": "done", "blocked": "asks something (it shows above)"}.get(cur["status"], cur["status"])
                 label = "you ›"
                 room = cw - len(label) - 6
-                vis = buf[-room:] if len(buf) > room else buf
+                vis = buf.replace("\n", " ")[-room:]
                 body = shown + [("─" * (cw - 4), self.C["dim"]), (f"{label} {vis}", self.C["white"]),
                                 ((note or f"{state} · enter sends · esc closes" + (f" · {sent} sent" if sent else ""))[: cw - 4],
-                                 self.C["ok"] if note.startswith("sent") else self.C["bad"] if note else self.C["dim"])]
+                                 self.C["ok"] if note.startswith("sent") else self.C["warn"] if note.startswith("its note") else self.C["bad"] if note else self.C["dim"])]
                 top, left = self.card(f"reply · {display_name(cur)} ({short(self.cfg, cur['machine'])})", body, width=cw)
                 self.move(top + n + 1, left + len(label) + 1 + len(vis))
                 self.scr.refresh()
@@ -2876,6 +2879,7 @@ class App:
                     try:
                         self.hub.act("send_prompt", {"pane": cur["id"], "text": buf})
                         sent, note, buf = sent + 1, "sent ✓ · watching it answer · type more or esc", ""
+                        unsent.pop(r["id"], None)
                         self.msg = "sent"
                         self.mark_opened(cur)
                         self.pet_award("reply")
@@ -2885,6 +2889,7 @@ class App:
                     buf, note = buf[:-1], ""
                 elif k == "\x15":
                     buf, note = "", ""
+                    unsent.pop(r["id"], None)
                 elif isinstance(k, str) and k.isprintable():
                     buf, note = buf + k, ""
         finally:
@@ -2944,15 +2949,20 @@ class App:
             self.msg = f"no brain matches “{q}”"
         return brain, ok
 
-    def open_started(self, agents, machine, tool, project, warn=None):
-        """A freshly started agent: ask whether to open it here, in its own window, or stay in the list."""
+    def open_started(self, agents, machine, tool, project, warn=None, note=""):
+        """A freshly started agent: ask whether to open it here, in its own window, or stay in the list. `note` is its first prompt:
+        an agent that opens with a question of its own (an update, a new folder) never got it, so m has it ready to send."""
         if not agents:
             self.msg = "started, but no agent came back" + (f": {warn[0]}" if warn else "")
             return
         pane = agents[0]["pane"]
         row = {"id": pane if machine == self.hub_name else f"{machine}/{pane}", "machine": machine, "pane": pane,
                "tool": tool, "project": project, "view_only": False}
-        return self.arrive(row, warn, ask=True)
+        if not (note and any(w.startswith("first prompt not sent") for w in warn or [])):
+            return self.arrive(row, warn, ask=True)
+        self.__dict__.setdefault("unsent", {})[row["id"]] = note
+        self.arrive(row, [f"{tool} asks something first, so it has no note yet"], ask=True)
+        self.msg = f"{tool} has no note yet: answer its question, then m on it has the note ready"
 
     def do_new(self, isolated=None):
         """N: a new session in a project. isolated (or the /settings default): in its own worktree on a gv/ branch, so it
@@ -3797,7 +3807,7 @@ class App:
                 gvtools.touch_recent(self.state, machine, folder)
             self.state.update(last_machine=machine, last_tool=tool)
             gvtools.save_state(self.state)
-            self.open_started(agents, machine, tool, project, warn)
+            self.open_started(agents, machine, tool, project, warn, body.get("prompt") or "")
         self._start(body, tool, machine, then, label=project)
 
     def ssh_route(self, machine):
