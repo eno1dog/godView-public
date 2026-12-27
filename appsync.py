@@ -142,6 +142,20 @@ class Shared:
         with self._lock:
             return [list(x) for x in self._undone.get(session, [])]
 
+    def forget(self, pane):
+        """An agent was ended: nothing kept about its pane id (hidden, snoozed, opened, half-written message) may reach the next one that gets the id."""
+        with self._lock:
+            had = any(pane in d for d in (self._hidden, self._opened, self._snoozed, self._drafts))
+            for d in (self._hidden, self._opened, self._snoozed, self._drafts):
+                d.pop(pane, None)
+            if had:
+                self.rev += 1
+                try:
+                    self._save_locked()
+                except OSError:
+                    pass
+        return had
+
     def touch(self):
         """Something else every device should hear about has changed."""
         with self._lock:
@@ -195,6 +209,22 @@ class Named:
                 os.replace(tmp, self.path)
             except OSError:                               # the name itself is set: only this note about it is lost with a restart
                 tmp.unlink(missing_ok=True)
+
+    def forget(self, key):
+        """A name that belonged to a pane that is gone: the id may be reused, the name must not be."""
+        with self._lock:
+            if key not in self._of:
+                return False
+            del self._of[key]
+            if self.path:
+                tmp = self.path.with_name(self.path.name + "." + secrets.token_hex(4) + ".tmp")
+                try:
+                    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+                        json.dump(self._of, f)
+                    os.replace(tmp, self.path)
+                except OSError:
+                    tmp.unlink(missing_ok=True)
+            return True
 
     def view(self):
         with self._lock:

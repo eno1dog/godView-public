@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **End** and **Force end** (`ending.py`). End (`W` in gv, `end_agent`) asks an agent to wrap up (log progress, update the backlog, commit, never push), waits until it has stopped, then closes its terminal and takes it off the lists; it never closes an agent waiting on a permission prompt or a plain terminal, and gives up after five minutes. Force end (`E` in gv, `force_end_agent`) presses Esc and Ctrl+C, closes the terminal and stops any process left in it, in two steps: the first call only says what it would do and returns a `sign`; the second must carry that sign and only goes ahead if the pane still runs the same agent. Needs `--allow-control` on other computers. The old wrap-up is part of End (`/wrap all` and `/wrap status` still wrap up without closing).
+- Names are per session: renaming one of two sessions in the same workspace no longer renames the other (`rename_session` keeps the name per pane; an older hub still renames the workspace).
 - gv: **S** (or `/switch codex`) switches a session to another agent, which starts right away with a handoff note. gv asks first only when the old one is still busy or its conversation can't be read. `/handoff` does the same. A new agent that opens with a question of its own gets the note afterwards: m has it ready.
 - Home check: on a computer marked `~/.config/godview/always-on`, the hub watches power, sleep, disk space, the Claude and Codex logins and the Tailscale key, and alerts before one of them stops you (DEPLOY.md).
 - Undo: the app can take back an agent's last turn, through Claude's /rewind and OpenCode's /undo (`undo.py`). It shows what would go back before anything happens.

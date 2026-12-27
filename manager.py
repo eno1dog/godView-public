@@ -20,6 +20,7 @@ OP_CAP = {
     "focus_terminal": "prompt",             # jump: raise that terminal's window on its machine; types nothing, closes nothing
     "send_keys": "interrupt", "permission": "approve",
     "loop_control": "interrupt",              # pause or stop a self-improvement loop (never start, resume or extend: those spend compute)
+    "end_agent": "close", "force_end_agent": "close",   # End and Force end: like closing, named assistants only
     "close_pane": "close",                    # end an agent (its conversation stays in history): named assistants only, see EXTRA_CAPS
     "git_commit": "commit",                   # commit everything in a repository the git panel lists (never pull or push): named assistants only
 }
@@ -167,10 +168,13 @@ class Lease:
 AUTO_NAME = re.compile(r"(\s+(claude|codex|opencode|shell))+$", re.I)
 
 
-def given_name(label, cwd, machine=None, workspace="", named=None):
+def given_name(label, cwd, machine=None, workspace="", named=None, pane=None):
     """The name a person gave a session (its workspace's label), or "" when the label only repeats its folder, with or without
     the tool. This is what every list shows first; the agent's own title says what it is doing. `workspace`: its id, which herdr uses when there is no label.
-    `named`: {workspace id: label} set through the hub, which count whatever they say."""
+    `named`: {workspace id or pane id: label} set through the hub, which count whatever they say. A name given to one pane
+    (`pane`) wins, so two sessions in one workspace can have two names."""
+    if pane and (named or {}).get(pane):
+        return str(named[pane])
     label, folder = str(label or "").strip(), str(cwd or "").rstrip("/").rsplit("/", 1)[-1]
     if machine and label.startswith(machine + " / "):
         label = label[len(machine) + 3:].strip()
@@ -222,7 +226,7 @@ def build_digest(*, panes, ws_labels, sessions, pane_sessions, last, prompts, si
             "id": pid,
             "name": s.get("title") or p.get("terminal_title_stripped") or pid,
             "workspace": ws_labels.get(p.get("workspace_id"), p.get("workspace_id")),
-            "given": given_name(ws_labels.get(p.get("workspace_id")), p.get("cwd"), p.get("machine"), p.get("workspace_id"), named),
+            "given": given_name(ws_labels.get(p.get("workspace_id")), p.get("cwd"), p.get("machine"), p.get("workspace_id"), named, pid),
             "cwd": p.get("cwd"),
             "tool": p.get("agent") or "shell",
             "status": st,

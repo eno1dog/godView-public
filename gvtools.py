@@ -12,6 +12,8 @@ import subprocess
 import sys
 import time
 
+import ending
+
 HOME = os.path.expanduser("~")
 STATE_FILE = os.path.join(HOME, ".config", "gv", "state.json")
 CACHE = os.path.join(HOME, ".cache", "gv")
@@ -1058,9 +1060,7 @@ def style_screen(lines):
 
 # ---------------------------------------------------------------------------------------------- wrap up, since you left, nudges
 
-WRAP_UP = ("Let's wrap up for now. Please: 1) add a dated entry at the top of PROGRESS.md (make it if it's missing): what you did, "
-           "what's left, anything I should know; 2) update BACKLOG.md: finished items to Done, the next step at the top of Now; "
-           "3) commit your work with a clear message (do not push); 4) then stop, and tell me in two lines where things stand.")
+WRAP_UP = ending.WRAP_UP        # one text for the wrap-up and for End
 AWAY_S = 4 * 3600          # gone this long (or since yesterday): say what happened
 
 

@@ -1223,7 +1223,7 @@ function chatPane(p, mode) {
       ${panel ? '<button class="sm" id="open-chat" title="Open this conversation in the Chat page">Open in Chat</button>' : ''}
       <span class="seg" role="group" aria-label="Show the conversation as">${[['history', 'History', 'Everything this agent has said and done, from its saved session'], ['screen', 'Screen', 'Only what is on its terminal right now, tidied into chat form'], ['raw', 'Raw', 'The terminal screen exactly as it is']].filter(([k]) => k !== 'history' || hasSession(p.pane_id)).map(([k, l, tip]) => `<button class="${vmode(p.pane_id) === k ? 'on' : ''}" data-vm="${k}" title="${tip}">${l}</button>`).join('')}</span>
       <span class="menuwrap"><button class="sm" data-menubtn="keys" aria-haspopup="true" aria-expanded="${MENU === 'keys'}">Keys ▾</button>${menuHtml('keys', `<div class="mh">Press a key in this agent</div><div class="keysgrid">${keys.map(([l, k]) => `<button class="sm" data-key="${k}">${l}</button>`).join('')}</div><div class="mhint">Blocked on a prompt? ←/→ choose, Enter confirms.</div>`)}</span>
-      <span class="menuwrap"><button class="sm" data-menubtn="more" aria-label="More actions" aria-haspopup="true" aria-expanded="${MENU === 'more'}">⋯</button>${menuHtml('more', `<button id="ren-pane">Rename</button><button id="split-r">Split right</button><button id="split-d">Split down</button><button id="start-agent">Start an agent here</button><button id="set-orch">Make orchestrator</button><hr><button id="close-pane" class="danger">Close pane</button>`)}</span>
+      <span class="menuwrap"><button class="sm" data-menubtn="more" aria-label="More actions" aria-haspopup="true" aria-expanded="${MENU === 'more'}">⋯</button>${menuHtml('more', `<button id="ren-pane">Rename this session</button><button id="split-r">Split right</button><button id="split-d">Split down</button><button id="start-agent">Start an agent here</button><button id="set-orch">Make orchestrator</button><hr><button id="close-pane" class="danger">Close pane</button>`)}</span>
       ${panel ? '<button class="sm" id="d-close-view" aria-label="Close panel">✕</button>' : ''}
     </div>
     <div class="chmeta">${esc(p.agent || 'shell')} ${esc(p.pane_id)} · ${esc(meta)}</div>
@@ -1329,7 +1329,7 @@ function bindHome() {
   on('#split-r', () => act('split_pane', {pane: sel, direction: 'right'}, 'Pane split'));
   on('#split-d', () => act('split_pane', {pane: sel, direction: 'down'}, 'Pane split'));
   on('#set-orch', () => { const p = S.panes.find(x => x.pane_id === sel); ORCH_PICK[p.workspace_id] = sel; lsSet('orch', ORCH_PICK); toast('Orchestrator set for ' + wsName(p.workspace_id)); render(); });
-  on('#ren-pane', () => form('Rename pane', [['label', 'Label']], v => act('rename_pane', {pane: sel, label: v.label}, 'Renamed')));
+  on('#ren-pane', () => form('Rename session', [['label', 'Name for this session only']], v => act('rename_session', {pane: sel, label: v.label}, 'Renamed')));
   on('#close-pane', () => confirmDlg(`Close pane ${sel}? Anything running in it will be stopped.`, async () => { await act('close_pane', {pane: sel}, 'Pane closed'); sel = null; }));
   on('#start-agent', () => formKinds());
 }

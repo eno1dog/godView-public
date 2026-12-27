@@ -103,9 +103,11 @@ def test_gv_keys_confirm_and_do_not_bypass_blocks():
     assert "answerByChoice(a.id,k==='y'?'once':'reject')" in y_key                # y/n share the confirmed answer path
     stop = HTML.split("async function stopKey(){")[1].split("async function doKey(")[0]
     assert "confirmAct(" in stop and "keys:['esc']" in stop
-    wrap = HTML.split("async function wrapKey(){")[1].split("async function stopKey(){")[0]
-    assert "confirmAct(" in wrap and "WRAP_UP" in wrap
-    later = HTML.split("async function laterKey(){")[1].split("async function wrapKey(){")[0]
+    end = HTML.split("async function endKey(){")[1].split("async function forceEnd(a){")[0]
+    assert "confirmAct(" in end and "WRAP_UP" in end and "'end_agent'" in end
+    force = HTML.split("async function forceEnd(a){")[1].split("async function stopKey(){")[0]
+    assert force.count("confirmAct(") == 1 and "sign:d1.sign" in force                  # asked what it would do, confirmed, then sent that sign
+    later = HTML.split("async function laterKey(){")[1].split("async function endKey(){")[0]
     assert "confirmAct(" in later
 
 

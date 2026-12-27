@@ -137,6 +137,7 @@ pre{white-space:pre-wrap;word-break:break-word}
 .rowi.pressing{background:var(--panel2);transition:background .35s}
 #rowmenu .sb{display:flex;flex-direction:column;gap:8px}
 #rowmenu .sb button{min-height:50px;text-align:left;padding:10px 14px;font-size:15px}
+#rowmenu .sb button.danger{color:var(--bad,#ff6b6b)}
 #rowmenu .rmn{color:var(--sub);font-size:13px;line-height:1.5;margin-bottom:4px;overflow-wrap:anywhere}
 .lhid{display:flex;justify-content:center;padding:10px 0 18px}
 .lhid button{min-height:40px;font-size:12.5px;color:var(--sub);border-color:var(--line)}
@@ -450,7 +451,7 @@ body.kb-open #v-read{padding:8px 10px 16px}
     <button type="button" data-k="v" title="read"><b>v</b><span>read</span></button>
     <button type="button" data-k="m" title="message"><b>m</b><span>msg</span></button>
     <button type="button" data-k="l" title="later"><b>l</b><span>later</span></button>
-    <button type="button" data-k="W" class="W" title="wrap up"><b>W</b><span>wrap</span></button>
+    <button type="button" data-k="W" class="W" title="end this session: wrap up, then close it"><b>W</b><span>end</span></button>
     <button type="button" data-k="s" title="stop / esc"><b>s</b><span>stop</span></button>
   </div>
 </nav>
@@ -1119,7 +1120,7 @@ function renderRead(){
     if(a.handed_off)kv.push(['manager',(a.handed_off.note||'keeping it going')+' · '+a.handed_off.minutes+'m']);
     if(a.loop)kv.push(['loop',`${a.loop.round}/${a.loop.of} ${a.loop.phase}${a.loop.paused?' paused'+(a.loop.why_paused?': '+a.loop.why_paused:''):''}`]);
     h+=`<div class="card"><div class="head"><b>DETAILS</b></div>${kv.filter(x=>x[1]!==''&&x[1]!=null).map(([k,v])=>`<div class="kv"><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join('')}</div>`;
-    if(s!=='blocked')h+=`<div class="card"><div class="msgcard">${isLive(a)?'Not waiting on you. Tap CHAT to message it, TERM to type into its terminal, or a key below (m message, l later, W wrap up, s stop).':'Read-only: this session runs outside herdr.'}</div></div>`;
+    if(s!=='blocked')h+=`<div class="card"><div class="msgcard">${isLive(a)?'Not waiting on you. Tap CHAT to message it, TERM to type into its terminal, or a key below (m message, l later, W end it (wrap up, then close), s stop).':'Read-only: this session runs outside herdr.'}</div></div>`;
   }
   const qkey=a?a.id+':'+((promptOf(a)&&promptOf(a).sig)||''):'';
   if(el.dataset.h!==h){
@@ -1825,18 +1826,30 @@ async function laterKey(){
   openAgent(cur.id,'chat');P.chat.pend.push({text,t:Date.now()});chatRender();P.chatT=0;P.pollT=0;
   toast('sent to '+short(nameOf(cur),28));
 }
-async function wrapKey(){
+async function endKey(){
   const a=targetFor();if(!a){toast('no session selected: tap one or press w',true);return}
   if(!isLive(a)){toast(READONLY_MSG,true);return}
-  if(stRaw(a)==='blocked'){toast('it is waiting on you: answer the request first, then W (the gv queue is only on the computer running gv)',true);return}
+  if(stRaw(a)==='blocked'){toast('it is waiting on you: answer the request first, or use force end in its ⋯ menu',true);return}
   if(P.busy){toast('one action at a time…',true);return}
   const T=nameOf(a);
-  const ok=await confirmAct({title:'Ask to wrap up?',tone:'work',label:'send wrap up',html:`<div class="who">${esc(whoOf(a))}</div><pre>${esc(WRAP_UP)}</pre><div class="muted">It will log progress, update BACKLOG, commit (no push) and stop.${stRaw(a)==='working'?' It is working now: this goes in after its current step.':''}</div>`});
+  const ok=await confirmAct({title:'End this session?',tone:'work',label:'end session',html:`<div class="who">${esc(whoOf(a))}</div><pre>${esc(WRAP_UP)}</pre><div class="muted">It first logs progress, updates BACKLOG and commits (no push). When it has stopped, its terminal closes by itself and it leaves the list.${stRaw(a)==='working'?' It is working now: the wrap-up goes in after its current step.':''} If it gets stuck, use force end in its ⋯ menu.</div>`});
   if(!ok)return;
   const cur=agentOf(a.id);if(!cur||!isLive(cur)){toast('that session is not here any more',true);return}
-  P.busy=true;const r=await act('send_prompt',{pane:cur.id,text:WRAP_UP});P.busy=false;
-  if(!r.ok){toast(r.d.error||'could not send',true);return}
-  toast('asked '+short(T,24)+' to wrap up · it will log, commit and stop');
+  P.busy=true;const r=await act('end_agent',{pane:cur.id});P.busy=false;
+  if(!r.ok){toast((r.d&&r.d.error)||'could not end it',true);return}
+  toast('ending '+short(T,24)+' · it wraps up, then closes by itself');
+  P.pollT=0;setTimeout(poll,500);
+}
+async function forceEnd(a){
+  if(!isLive(a)){toast(READONLY_MSG,true);return}
+  if(P.busy){toast('one action at a time…',true);return}
+  P.busy=true;const r1=await act('force_end_agent',{pane:a.id});P.busy=false;
+  let d1={};try{d1=JSON.parse((r1.d&&r1.d.result)||'{}')}catch{}
+  if(!r1.ok||!d1.sign){toast((r1.d&&(r1.d.error||r1.d.result))||'could not check that session',true);return}
+  const ok=await confirmAct({title:'Force end this session?',tone:'bad',label:'force end',html:`<div class="who">${esc(whoOf(a))}</div><div class="muted">${esc(d1.what)}</div>`});
+  if(!ok)return;
+  P.busy=true;const r2=await act('force_end_agent',{pane:a.id,sign:d1.sign});P.busy=false;
+  toast(r2.ok?String(r2.d.result||'ended'):((r2.d&&(r2.d.error||r2.d.result))||'could not force it'),!r2.ok);
   P.pollT=0;setTimeout(poll,500);
 }
 async function stopKey(){
@@ -1892,7 +1905,7 @@ async function doKey(k){
     return;
   }
   if(k==='l'){await laterKey();return}
-  if(k==='W'){await wrapKey();return}
+  if(k==='W'){await endKey();return}
   if(k==='s'){await stopKey();return}
 }
 
@@ -1941,6 +1954,7 @@ function rowMenu(id){
     <button type="button" data-rm="open">open</button>
     ${isReady(a)?'<button type="button" data-rm="seen">mark as seen</button>':''}
     ${isLive(a)?'<button type="button" data-rm="rename">rename</button>':''}
+    ${isLive(a)?'<button type="button" data-rm="force" class="danger">force end…</button>':''}
     <button type="button" data-rm="${hid?'unhide':'hide'}">${hid?'bring back':'hide'}</button>
     ${s==='blocked'?'<div class="rmn">It waits on you, so it stays in the list even if hidden.</div>':''}
     <div class="rmn">Hiding only tidies your lists, here, in the app and in gv. The session keeps running.</div>`;
@@ -1948,8 +1962,7 @@ function rowMenu(id){
   $('#rowmenu').classList.add('on');
 }
 async function renameAgent(a,label){
-  const remote=a.id.includes('/');
-  const r=await act(remote?'rename_session':'workspace_rename',remote?{pane:a.id,label}:{workspace:a.id.split(':')[0],label});
+  const r=await act('rename_session',{pane:a.id,label});          // this session only: a second session in the same workspace keeps its own name
   if(r.ok){a.given=label;renderList()}
   toast(r.ok?`renamed to ${label}`:((r.d&&r.d.error)||'could not rename it'));
 }
@@ -1969,6 +1982,7 @@ $('#rowmenu').addEventListener('click',e=>{
   if(what==='name'&&a){const label=$('#rowmenu-n').value.trim();rowMenuClose();if(label)renameAgent(a,label);return}
   haptic();rowMenuClose();
   if(!a)return;
+  if(what==='force'){forceEnd(a);return}
   if(what==='open')openAgent(id,'read');
   else if(what==='seen'){P.opened[id]=Math.floor(Date.now()/1000);LS.set('pocket.opened',JSON.stringify(P.opened));shareOut({opened:{[id]:P.opened[id]}});renderList()}
   else if(what==='hide'){P.hidden[id]=a.cwd||'';saveHidden();shareOut({hidden:{[id]:a.cwd||''}});renderList();toast(`hidden: ${nameOf(a)} · long-press it under "hidden · show" to bring it back`)}

@@ -14,6 +14,7 @@ import time
 
 import agentcmds
 import diskstats
+import ending
 import gitview
 import chatsearch
 import homecheck
@@ -896,12 +897,71 @@ def needs_a_pause(text, agent):
     return agent == "opencode" and text.startswith("/") and "\n" not in text
 
 
+ENDER = ending.Ender()            # wrap-ups in progress on this computer (End runs in the background: a wrap-up can take minutes)
+
+
+def _pane_session(pane):
+    """The agent session id herdr knows for a pane, or ''."""
+    out = _herdr("pane", "get", pane, timeout=8)
+    try:
+        return str((json.loads(out)["result"]["pane"].get("agent_session") or {}).get("value") or "")
+    except (TypeError, ValueError, KeyError, AttributeError):
+        return ""
+
+
+def _pane_procs(pane):
+    """{"shell_pid", "pids"} of the processes inside a pane: its shell and what runs in front."""
+    out = _herdr("pane", "process-info", "--pane", pane, timeout=8)
+    try:
+        info = json.loads(out)["result"]["process_info"]
+        return {"shell_pid": info.get("shell_pid"), "pids": [p["pid"] for p in info.get("foreground_processes") or [] if isinstance(p.get("pid"), int)]}
+    except (TypeError, ValueError, KeyError, AttributeError):
+        return {"shell_pid": None, "pids": []}
+
+
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+class _EndingOps:
+    """What ending.py needs, from herdr and the system. Tests pass their own."""
+
+    def __init__(self, runner, status_of=None):
+        self.runner, self.status = runner, (status_of or _pane_status)
+
+    session = staticmethod(_pane_session)
+    procs = staticmethod(_pane_procs)
+    alive = staticmethod(_alive)
+
+    @staticmethod
+    def kill(pid, sig):
+        try:
+            os.kill(pid, sig)
+        except OSError:
+            pass
+
+    def send(self, pane, text):
+        return self.runner("pane", "run", pane, text)
+
+    def keys(self, pane, *keys):
+        return self.runner("pane", "send-keys", pane, *keys)
+
+    def close(self, pane):
+        return self.runner("pane", "close", pane)
+
+
 def _pane_agent(pane):
     p = next((x for x in (snapshot_from_herdr() or {}).get("panes", []) if x.get("pane_id") == pane), None)
     return (p or {}).get("agent") or ""
 
 
-def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True, allow_create=False, home=None, herdr=None, agent_of=None):
+def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True, allow_create=False, home=None, herdr=None, agent_of=None, ops=None):
     """Carry out one command from the hub on this computer. Only what a human could do from the God View:
     send a message, or interrupt with esc / ctrl+c. Returns (ok, message). The caller must only call this when --allow-control is on."""
     runner = runner or (lambda *a: (lambda out: (True, out.strip() or "ok") if out is not None else (False, "herdr failed"))(_herdr(*a, timeout=15)))
@@ -978,13 +1038,15 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
         if (status_of or _pane_status)(pane) is None:
             return False, "no such pane on this machine"
         return runner("pane", "close", pane)
-    if op == "rename_session":                                  # give a session a real name: renames its workspace (what every list shows)
+    if op == "rename_session":                                  # name one session: the hub keeps the name (per pane), so a second session in the same workspace keeps its own
         label = clean_label(args.get("label"))
         if not label:
             return False, "a name is 1-60 printable characters"
         if (status_of or _pane_status)(pane) is None:
             return False, "no such pane on this machine"
-        return runner("workspace", "rename", pane.split(":")[0], label)
+        return True, "named"
+    if op in ("end_agent", "force_end_agent"):                  # End: wrap up, then close. Force end: Esc, Ctrl+C, close, stop what is left (two steps, see ending.py)
+        return ending.run(op, args, ops or _EndingOps(runner, status_of), ENDER)
     if op == "focus_terminal":                                  # jump to a terminal: bring its tab and its window to the front; nothing is typed, nothing is closed
         return focus_terminal(pane)
     if op == "permission":                                      # answered only if the prompt on screen is still the one the person saw

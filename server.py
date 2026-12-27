@@ -117,7 +117,7 @@ APP_WAIT_MAX = 25                  # how long the app's request for changes is h
 CMD_WAIT_S = 10                    # how long a human click waits for the remote machine to report back
 CMD_QUEUE_MAX = 32                 # queued commands kept per machine; the oldest are dropped (and their waiters told) beyond this
 CMD_ARGS_MAX = 200_000             # serialized args size cap for one remote command
-REMOTE_OPS = ("send_prompt", "send_keys", "send_text", "permission", "close_pane", "focus_terminal", "rename_session")
+REMOTE_OPS = ("send_prompt", "send_keys", "send_text", "permission", "close_pane", "focus_terminal", "rename_session", "end_agent", "force_end_agent")
 GIT_VIEW_OPS = ("git_show", "git_diff")
 GIT_MAX_REPOS = 40                 # per computer: enough for a machine with many projects, newest first
 AUTH_ON = False                    # password login; off for plain loopback use
@@ -1550,6 +1550,29 @@ def load_handoffs():
 
 
 HANDOFFS = load_handoffs()
+ENDING = {}                        # pane id -> when an End was accepted: lists flag it "ending" until its pane is gone
+ENDING_S = 600
+
+
+def forget_pane(pane):
+    """An agent is being ended. Forget what is kept about its pane id (hidden, snoozed, read, drafts, its name, tasks queued for it)."""
+    SHARED.forget(pane)
+    NAMED.forget(pane)
+    try:
+        LATER.remove(pane)
+    except Exception:
+        pass
+    ENDING[pane] = time.time()
+
+
+def flag_ending(agents, now):
+    """Mark the agents whose End was accepted a little while ago; forget the ones that are gone or long past."""
+    here = {a.get("id") for a in agents or []}
+    for k in [k for k, t in ENDING.items() if now - t > ENDING_S or k not in here]:
+        ENDING.pop(k, None)
+    for a in agents or []:
+        if a.get("id") in ENDING and "ending" not in a.setdefault("flags", []):
+            a["flags"].append("ending")
 
 
 def set_handoff(pane, on, note=""):
@@ -3252,7 +3275,7 @@ def talk_view(now=None):
 
 
 APP_API = 1                           # goes up only when an older app could no longer work with this hub
-APP_FEATURES = ("sync", "push", "live", "later", "pet", "resume", "repos", "photo", "front", "talk", "shared", "later_handover", "commands", "sites", "search", "pulls", "undo")
+APP_FEATURES = ("sync", "push", "live", "later", "pet", "resume", "repos", "photo", "front", "talk", "shared", "later_handover", "commands", "sites", "search", "pulls", "undo", "end", "pane_names")
 
 
 def enqueue_command(machine, op, args):
@@ -3796,6 +3819,7 @@ def digest_now():
         sessions={**load_sessions(ps), **rsess}, pane_sessions={**ps, **rpsess}, last={**last, **rlast}, prompts=prompts, since={**since, **rsince},
         now=time.time(), now_ms=int(time.time() * 1000), last_seq=last_seq, loops=active_loops_by_pane(), handoffs=dict(HANDOFFS), named=NAMED.view())
     rules_annotate(d.get("agents"), d.get("now"))
+    flag_ending(d.get("agents"), time.time())
     return d
 
 
@@ -4789,8 +4813,19 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self._action(body)
             self._note_name(body)
+            self._note_end(body)
         finally:
             LIVE.acted()
+
+    def _note_end(self, body):
+        """An End or a forced End that was accepted: nothing kept about that pane id may reach the next session that gets it, and lists say
+        it is ending until the pane is gone. (The first step of a force end only describes it: it changes nothing.)"""
+        a = body.get("args")
+        op = body.get("op")
+        if getattr(self, "_code", 0) != 200 or not isinstance(a, dict) or not isinstance(a.get("pane"), str):
+            return
+        if op == "end_agent" or (op == "force_end_agent" and a.get("sign")):
+            forget_pane(a["pane"])
 
     def _note_name(self, body):
         """A rename that worked: whoever did it, from any page, gv or the app, it is a name now."""
@@ -4800,7 +4835,7 @@ class Handler(BaseHTTPRequestHandler):
         if body.get("op") == "workspace_rename" and isinstance(a.get("workspace"), str):
             NAMED.set(a["workspace"], a["label"])
         elif body.get("op") == "rename_session" and isinstance(a.get("pane"), str):
-            NAMED.set(a["pane"].rpartition(":")[0], a["label"])
+            NAMED.set(a["pane"], a["label"])                  # this session only: two sessions in one workspace keep two names
 
     def _read_json(self):
         limit = 4_000_000 if self.path == "/api/agent/git" else 100_000        # a full git history is much larger than a status update
@@ -4881,6 +4916,13 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(400, {"ok": False, "error": str(e)})
             if body.get("op") == "resume_session":
                 return self._resume(body.get("args") or {})
+            if body.get("op") in ("end_agent", "force_end_agent", "rename_session"):     # on this computer: the same code the reporters run
+                a_ = body.get("args") or {}
+                pane_ = need_id(a_.get("pane"))
+                cmd_ = {"op": body["op"], "args": {"pane": pane_, **({"sign": a_["sign"]} if isinstance(a_.get("sign"), str) and len(a_["sign"]) <= 64 else {}),
+                                                    **({"label": a_["label"]} if isinstance(a_.get("label"), str) else {})}}
+                ok, msg = beacon.execute(cmd_)
+                return self._send(200 if ok else 409, {"ok": ok, "result": msg} if ok else {"ok": False, "error": msg})
             if body.get("op") == "focus_terminal":                 # jump to a terminal on this computer: raise its window here (a hub on a Mac with its own panes)
                 ok, msg = beacon.focus_terminal(need_id((body.get("args") or {}).get("pane")))
                 return self._send(200 if ok else 400, {"ok": ok, "result": msg})
@@ -5116,7 +5158,11 @@ def _remote_action(self, body):
             args["text"] = a["text"][:500]
     elif op == "close_pane":
         args = {"pane": pane}
-    elif op == "rename_session":                              # a real name for the session (its workspace), checked again by the beacon
+    elif op in ("end_agent", "force_end_agent"):
+        args = {"pane": pane, **({"sign": a["sign"]} if op == "force_end_agent" and isinstance(a.get("sign"), str) and len(a["sign"]) <= 64 else {})}
+        if op == "end_agent" and status == "blocked":
+            return self._send(409, {"ok": False, "error": "It is waiting on a permission prompt: answer that first, or use force end."})
+    elif op == "rename_session":                              # a name for this session only (the hub keeps it per pane), checked again by the beacon
         label = beacon.clean_label(a.get("label"))
         if not label:
             return self._send(400, {"ok": False, "error": "a name is 1-60 printable characters"})

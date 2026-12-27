@@ -2343,7 +2343,8 @@ class App:
                 ("m", "send it a message"), ("x", "close it"), ("O", "pop out every waiting session"),
                 ("R", "resume a past session"), ("G", "git status everywhere"), ("f", "filter"),
                 ("h", "hide the session from the list (h again on it brings it back)"),
-                ("W", "wrap up: it logs progress, updates BACKLOG, commits (no push) and stops · asks first"),
+                ("W", "end it: it wraps up (logs progress, updates BACKLOG, commits, no push), stops, then its terminal closes · asks first"),
+                ("E", "force end: Esc, Ctrl+C, close its terminal and stop what is left · asks first, shows what it will do"),
                 ("l", "later: queue a task, sent when the session is free"), ("T", "timeline: its day in order (status, prompts, answers, commits)"),
                 ("S", "switch agent: another one takes over in the same folder, with a handoff note"),
                 ("V", "review: finished sessions you haven't looked at, oldest first (diff, push, send back, set aside)"),
@@ -3938,10 +3939,12 @@ class App:
             return
         label = " ".join(name.split())[:60]
         try:
-            if r["machine"] == self.hub_name:
-                self.hub.act("workspace_rename", {"workspace": r["pane"].split(":")[0], "label": label})
-            else:
-                self.hub.act("rename_session", {"pane": r["id"], "label": label})
+            try:
+                self.hub.act("rename_session", {"pane": r["id"], "label": label})          # this session only: a second one in the same workspace keeps its name
+            except HubError as e:
+                if r["machine"] != self.hub_name or "unknown op" not in str(e):
+                    raise
+                self.hub.act("workspace_rename", {"workspace": r["pane"].split(":")[0], "label": label})      # an older hub: the whole workspace
         except HubError as e:
             self.msg = f"not renamed: {e}"
             return
@@ -3983,6 +3986,82 @@ class App:
             self.msg = "that session ended; its pane id now belongs to another session"
             return
         self.msg = self.send_wrap(r)
+
+    def do_end(self, r):
+        """W: end a session. It wraps up (logs progress, updates BACKLOG, commits, no push), stops, and then its terminal closes by itself."""
+        if r["view_only"]:
+            self.msg = "that session runs outside herdr: gv can't end it"
+            return
+        if r["status"] == "blocked":
+            self.msg = "it is waiting on you: answer it first (or E to force end it)"
+            return
+        lines = [("", 0), (f"{display_name(r)} ({short(self.cfg, r['machine'])}) will be asked to:", self.C["white"]),
+                 ("  1  add a dated entry to PROGRESS.md", 0), ("  2  update BACKLOG.md (done items, next step on top)", 0),
+                 ("  3  commit its work (no push)", 0), ("  4  stop: then its terminal closes and it leaves the list", 0), ("", 0)]
+        if r["status"] == "working":
+            lines.append(("it's working right now: the wrap-up goes in after its current step", self.C["warn"]))
+        lines.append(("stuck? E force ends it instead", 0))
+        lines.append(("⏎ end it · esc cancel", self.C["accent"]))
+        if not self.confirm_card("end session", lines):
+            self.msg = "not ended"
+            return
+        if not self.same_session(r):
+            self.msg = "that session ended; its pane id now belongs to another session"
+            return
+        try:
+            d = self.hub.act("end_agent", {"pane": r["id"]})
+        except HubError as e:
+            self.msg = f"could not end {display_name(r)}: {e}"
+            return
+        with self.lock:                                                  # the row shows what the wrap-up came to, as for a plain wrap-up
+            ws = self.state.setdefault("wraps", {})
+            ws[r["id"]] = {"t": time.time(), "cwd": r.get("cwd") or "", "machine": r["machine"]}
+            gvtools.save_state(self.state)
+        self.pet_award("wrap")
+        self.msg = f"ending {display_name(r)} · {d.get('result') or 'it wraps up, then closes'}"
+
+    def do_force_end(self, r):
+        """E: force end. Asks the hub what it would do, shows that, and only then sends back its sign: it cannot land on a session that took the pane's place."""
+        if r["view_only"]:
+            self.msg = "that session runs outside herdr: gv can't end it"
+            return
+        try:
+            d = self.hub.act("force_end_agent", {"pane": r["id"]})
+            info = json.loads(d.get("result") or "{}")
+        except (HubError, ValueError) as e:
+            self.msg = f"could not check {display_name(r)}: {e}"
+            return
+        if not info.get("sign"):
+            self.msg = "the hub gave no way to force that one"
+            return
+        body = [("", 0), (f"{display_name(r)} ({short(self.cfg, r['machine'])})", self.C["white"]), ("", 0)]
+        body += [(part, 0) for part in textwrap.wrap(str(info.get("what") or ""), 70)]
+        body += [("", 0), ("⏎ force end · esc cancel", self.C["accent"])]
+        if not self.confirm_card("force end", body):
+            self.msg = "not ended"
+            return
+        try:
+            d = self.hub.act("force_end_agent", {"pane": r["id"], "sign": info["sign"]})
+        except HubError as e:
+            self.msg = f"not ended: {e}"
+            return
+        self.msg = str(d.get("result") or "ended")
+
+    def confirm_card(self, title, lines):
+        """A card with ⏎ to go on and esc to cancel. True when the person pressed ⏎."""
+        self.scr.timeout(1000 // FPS)
+        while True:
+            self.draw()
+            self.card(title, lines)
+            self.scr.refresh()
+            try:
+                k = self.scr.get_wch()
+            except curses.error:
+                continue
+            if k == "\x1b":
+                return False
+            if k in ("\n", "\r", curses.KEY_ENTER):
+                return True
 
     def send_wrap(self, r):
         """Ask one session to wrap up (queued with /later if it waits on you) and remember when, to show what it came to."""
@@ -4541,8 +4620,9 @@ class App:
             ("switch agent", "S", "another agent takes over (e.g. Claude out of limit → Codex), with a handoff note · /switch codex", lambda: r and self.do_handoff(r)),
             ("handoff", "S", "the same as /switch: hand its task to another agent with a note", lambda: r and self.do_handoff(r)),
             ("focus", "F", "only what needs you and a big clock; F again leaves", lambda: (setattr(self, "focus_mode", not self.focus_mode), setattr(self, "sel", 0))),
-            ("wrap up", "W", "ask the highlighted session to log progress, update its BACKLOG, commit (no push) and stop", lambda: r and self.do_wrap(r)),
-            ("wrap all", "", "tick sessions and ask each to wrap up; each row then shows if it committed and what's left to push", self.do_wrap_all),
+            ("end", "W", "end the highlighted session: it wraps up (progress, BACKLOG, commit, no push), stops, and its terminal closes", lambda: r and self.do_end(r)),
+            ("force end", "E", "end it now, whatever it is doing: Esc, Ctrl+C, close the terminal, stop what is left · shows what it will do first", lambda: r and self.do_force_end(r)),
+            ("wrap all", "", "tick sessions and ask each to wrap up (they stay open); each row then shows if it committed and what's left to push", self.do_wrap_all),
             ("wrap status", "", "how each wrap-up went (committed? to push?) · p pushes those repos, after asking", self.do_wrap_status),
             ("project template", "", "the files every new project starts with: opens the folder to edit them", self.open_template),
             ("rename", "r", "give the highlighted session a real name (everywhere: gv, God View, tabs)", lambda: r and self.do_rename(r)),
@@ -4803,7 +4883,9 @@ class App:
         elif k == "H":
             self.do_health()
         elif k == "W" and r:
-            self.do_wrap(r)
+            self.do_end(r)
+        elif k == "E" and r:
+            self.do_force_end(r)
         elif k == "l" and r:
             self.do_later(r)
         elif k == "T" and r:

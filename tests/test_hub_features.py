@@ -685,10 +685,10 @@ def test_remote_git_actions_run_in_a_repository_under_home_and_are_refused_elsew
     assert not beacon.execute({"op": "git_push", "args": {"pane": "w0:p0", "path": str(repo)}}, Runner(), lambda p: "idle", allow_control=False)[0]
 
 
-def test_renaming_a_session_renames_its_workspace_with_a_clean_name():
+def test_naming_a_session_checks_the_label_and_the_pane_and_leaves_the_workspace_alone():
     r = Runner()
     ok = beacon.execute({"op": "rename_session", "args": {"pane": "w7:p2", "label": "  Ledger   scraper "}}, r, lambda pane: "idle")
-    assert ok == (True, "ok") and r.calls[-1] == ("workspace", "rename", "w7", "Ledger scraper")
+    assert ok == (True, "named") and r.calls == []                              # the hub keeps the name per pane; a second session in w7 keeps its own
     assert beacon.clean_label("two\nlines") == "two lines"                       # line breaks fold into spaces
     for bad in ("", "   ", "x" * 61, "\x1b[31mred", None, 5):
         assert beacon.execute({"op": "rename_session", "args": {"pane": "w7:p2", "label": bad}}, r, lambda pane: "idle")[0] is False
