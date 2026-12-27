@@ -52,6 +52,16 @@ def test_logins_say_until_when_and_never_guess():
     assert homecheck.codex(says("Not logged in", 1), here)["state"] == "bad" and homecheck.codex(says("usage: codex", 2), here) is None
 
 
+def test_tools_are_found_with_a_services_short_path(tmp_path, monkeypatch):
+    (tmp_path / ".local/bin").mkdir(parents=True)
+    exe = tmp_path / ".local/bin/claude"
+    exe.write_text("#!/bin/sh\n")
+    exe.chmod(0o755)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setattr(homecheck.Path, "home", lambda: tmp_path)
+    assert homecheck.find("claude") == str(exe) and homecheck.find("no-such-tool") is None
+
+
 def test_the_tailscale_key():
     here = lambda name: "/bin/" + name
     ts = lambda me, **d: homecheck.tailscale(NOW, says(json.dumps({"BackendState": "Running", "Self": me, **d})), here)

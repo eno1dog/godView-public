@@ -36,6 +36,12 @@ def _run(args, timeout=15):
         return None, ""
 
 
+def find(name):
+    """Where a tool is. Services often start with a short PATH, so the usual places count too."""
+    more = [str(Path.home() / x) for x in (".local/bin", ".npm-global/bin", ".bun/bin", "bin")] + ["/opt/homebrew/bin", "/usr/local/bin"]
+    return shutil.which(name) or shutil.which(name, path=os.pathsep.join(more))
+
+
 def _note(name, state, text):
     return {"name": name, "state": state, "text": text}
 
@@ -89,10 +95,11 @@ def disk(usage=None):
     return _note("disk space", "bad" if free < 5 else "warn" if free < 20 else "ok", f"{free:.0f} GB free")
 
 
-def claude(now, run=_run, which=shutil.which):
-    if not which("claude"):
+def claude(now, run=_run, which=find):
+    exe = which("claude")
+    if not exe:
         return None
-    code, out = run(["claude", "auth", "status"])
+    code, out = run([exe, "auth", "status"])
     try:
         d = json.loads(out[out.index("{"):out.rindex("}") + 1])
     except ValueError:
@@ -103,16 +110,17 @@ def claude(now, run=_run, which=shutil.which):
     return _until("Claude login", end, now, 4, "signed in") if end else _note("Claude login", "ok", "signed in") if d.get("loggedIn") else None
 
 
-def codex(run=_run, which=shutil.which):
-    if not which("codex"):
+def codex(run=_run, which=find):
+    exe = which("codex")
+    if not exe:
         return None
-    code, out = run(["codex", "login", "status"])
+    code, out = run([exe, "login", "status"])
     if re.search(r"not logged in", out, re.I):
         return _note("Codex login", "bad", "signed out. There: codex login")
     return _note("Codex login", "ok", "signed in") if code == 0 and re.search(r"logged in", out, re.I) else None
 
 
-def tailscale(now, run=_run, which=shutil.which):
+def tailscale(now, run=_run, which=find):
     exe = which("tailscale") or (TAILSCALE_APP if os.path.exists(TAILSCALE_APP) else None)
     if not exe:
         return None

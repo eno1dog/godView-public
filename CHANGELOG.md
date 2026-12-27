@@ -3,6 +3,8 @@
 ## Unreleased
 
 - gv: **S** (or `/switch codex`) switches a session to another agent, which starts right away with a handoff note. gv asks first only when the old one is still busy or its conversation can't be read. `/handoff` does the same. A new agent that opens with a question of its own gets the note afterwards: m has it ready.
+- Home check: on a computer marked `~/.config/godview/always-on`, the hub watches power, sleep, disk space, the Claude and Codex logins and the Tailscale key, and alerts before one of them stops you (DEPLOY.md).
+- Snooze: a session leaves the app's list until a time you pick, on every device. It is back at once when it needs you.
 - Sign-in for apps: each phone gets its own token, which can be listed and revoked (`/api/app/login`, `/api/app/devices`, `/api/app/revoke`).
 - Notifications for the iPhone app, sent straight from the hub to Apple with your own developer key (`apns.json`, see DEPLOY.md). Each phone chooses its own events; the limits and quiet hours are shared with the web push.
 - Chat shows messages sent to Claude Code while it was working.

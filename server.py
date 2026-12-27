@@ -1183,7 +1183,7 @@ def finished_tick(now=None):
     with LOOP_LOCK:
         looping = {f"{x['machine']}/{x['pane']}" if x["machine"] else x["pane"] for x in LOOPS.values() if x["state"] == "running"}
     for key, r in due.items():
-        if since[key] is not None and r["t"] - since[key] < FINISH_MIN_S or opened.get(key, 0) >= r["t"] or key in looping:
+        if since[key] is not None and r["t"] - since[key] < FINISH_MIN_S or opened.get(key, 0) >= r["t"] or key in looping or SHARED.is_snoozed(key, now):
             continue
         hold_alert("finished", key, r, now)
         PUSH.notify_event("finished", key, name=r["name"], workspace=r["workspace"], machine=r["machine"], now=now)
@@ -3622,7 +3622,7 @@ def digest_now():
 
 def shared_view():
     v = SHARED.view()
-    return {**{k: v[k] for k in ("rev", "cleared", "opened", "hidden")}, "later": LATER.view()}
+    return {**{k: v[k] for k in ("rev", "cleared", "opened", "hidden", "snoozed")}, "later": LATER.view()}
 
 
 class Handler(BaseHTTPRequestHandler):

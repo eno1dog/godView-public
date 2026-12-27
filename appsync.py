@@ -1,7 +1,7 @@
 """What the phone and tablet app keeps the same on every device, and how a device hears at once that something changed.
 
-Shared: which agents you have looked at and when, which you hid, and messages you have half written. What you read and hid
-is kept in one owner-only file. Half-written messages stay in memory: they are gone after a hub restart, and never logged.
+Shared: which agents you have looked at and when, which you hid or snoozed, and messages you have half written. What you read,
+hid and snoozed is kept in one owner-only file. Half-written messages stay in memory: they are gone after a hub restart, and never logged.
 """
 import json
 import os
@@ -16,6 +16,7 @@ MAX_DRAFTS = 50
 DRAFT_MAX = 20_000
 DRAFT_TTL = 86400
 OPENED_TTL = 7 * 86400
+SNOOZE_MAX = 60 * 86400
 
 
 class SyncError(ValueError):
@@ -51,6 +52,7 @@ class Shared:
         self.path, self._lock = Path(path) if path else None, threading.Lock()
         self.rev = 0
         self._cleared, self._opened, self._hidden, self._drafts = 0.0, {}, {}, {}
+        self._snoozed = {}                               # agent id -> {"until", "folder"}: out of the list till then, unless it needs you
         if self.path:
             self._load()
 
@@ -62,6 +64,11 @@ class Shared:
             self._hidden = {str(k): str(v) for k, v in d["hidden"].items()}
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             self._cleared, self._opened, self._hidden = 0.0, {}, {}
+            return
+        try:                                             # not in a file from before snoozing
+            self._snoozed = {str(k): {"until": float(v["until"]), "folder": str(v["folder"])} for k, v in d.get("snoozed", {}).items()}
+        except (ValueError, KeyError, TypeError, AttributeError):
+            self._snoozed = {}
 
     def _save_locked(self):
         if not self.path:
@@ -70,7 +77,7 @@ class Shared:
         try:
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w") as f:
-                json.dump({"cleared": self._cleared, "opened": self._opened, "hidden": self._hidden}, f)
+                json.dump({"cleared": self._cleared, "opened": self._opened, "hidden": self._hidden, "snoozed": self._snoozed}, f)
             os.replace(tmp, self.path)
         except OSError:
             tmp.unlink(missing_ok=True)
@@ -86,22 +93,29 @@ class Shared:
         hidden = {_pane(k): v for k, v in _group(changes, "hidden", MAX_ITEMS).items()}
         if not all(v is None or isinstance(v, str) and len(v) <= 1000 for v in hidden.values()):
             raise SyncError("bad hidden")
+        snoozed = {_pane(k): v for k, v in _group(changes, "snoozed", MAX_ITEMS).items()}
+        for v in snoozed.values():
+            if v is not None and not (isinstance(v, dict) and isinstance(v.get("folder"), str) and len(v["folder"]) <= 1000 and not isinstance(v.get("until"), bool)
+                                      and isinstance(v.get("until"), (int, float)) and 0 <= v["until"] <= now + SNOOZE_MAX):
+                raise SyncError("bad snoozed")
         drafts = {_pane(k): v for k, v in _group(changes, "drafts", MAX_DRAFTS).items()}
         if not all(isinstance(v, str) and len(v) <= DRAFT_MAX for v in drafts.values()):
             raise SyncError("bad drafts")
         with self._lock:
-            old = self._cleared, self._opened, self._hidden
+            old = self._cleared, self._opened, self._hidden, self._snoozed
             self._cleared = max(self._cleared, cleared)
             self._opened = {k: v for k, v in {**self._opened, **{k: max(v, self._opened.get(k, 0)) for k, v in opened.items()}}.items() if now - v < OPENED_TTL}
             self._opened = _newest(self._opened, MAX_ITEMS, lambda kv: kv[1])
             rest = {k: v for k, v in self._hidden.items() if k not in hidden}
             self._hidden = dict(list({**rest, **{k: v for k, v in hidden.items() if v is not None}}.items())[-MAX_ITEMS:])
-            kept = old != (self._cleared, self._opened, self._hidden)
+            naps = {**self._snoozed, **{k: v and {"until": float(v["until"]), "folder": v["folder"]} for k, v in snoozed.items()}}
+            self._snoozed = _newest({k: v for k, v in naps.items() if v and v["until"] > now}, MAX_ITEMS, lambda kv: kv[1]["until"])
+            kept = old != (self._cleared, self._opened, self._hidden, self._snoozed)
             if kept:
                 try:
                     self._save_locked()
                 except OSError:
-                    self._cleared, self._opened, self._hidden = old
+                    self._cleared, self._opened, self._hidden, self._snoozed = old
                     raise
             new = {k: v for k, v in drafts.items() if v != (self._drafts.get(k) or {}).get("text", "")}
             if kept or new:
@@ -116,9 +130,16 @@ class Shared:
         with self._lock:
             self.rev += 1
 
+    def is_snoozed(self, pane, now, folder=""):
+        """If the folder changed, a new session has reused the id."""
+        with self._lock:
+            nap = self._snoozed.get(pane)
+        return bool(nap and nap["until"] > now and (not folder or not nap["folder"] or nap["folder"] == folder))
+
     def view(self):
         with self._lock:
             return {"rev": self.rev, "cleared": self._cleared, "opened": dict(self._opened), "hidden": dict(self._hidden),
+                    "snoozed": {k: dict(v) for k, v in self._snoozed.items()},
                     "drafts": {k: {x: v[x] for x in ("text", "by", "rev")} for k, v in self._drafts.items()}}
 
 

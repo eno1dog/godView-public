@@ -554,6 +554,14 @@ def test_finished_work_is_announced_once_it_stays_finished(finishing):
     assert calls == [("finished", "studio/w1:p1", "Fix it")]
 
 
+def test_a_snoozed_agent_finishes_quietly(finishing):
+    server.SHARED.merge({"snoozed": {"studio/w1:p1": {"until": 2000, "folder": ""}}}, "phone", 1000)
+    finishing("idle", "working", 1000)
+    calls = finishing("working", "done", 1100)
+    server.finished_tick(1120)
+    assert not calls
+
+
 def test_finished_work_that_is_no_news_stays_quiet(finishing):
     finishing("idle", "working", 1000)
     calls = finishing("working", "done", 1005)                                 # a blink

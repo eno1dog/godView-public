@@ -34,6 +34,23 @@ def test_reads_only_move_forward_and_hiding_can_be_undone():
     assert v["opened"] == {"a": 50, "c": 100} and v["cleared"] == 40 and v["hidden"] == {"b": ""}      # a clock ahead of the hub's is held back
 
 
+def test_snoozing_is_shared_ends_by_itself_and_outlives_a_restart(tmp_path):
+    f = tmp_path / "shared.json"
+    s = appsync.Shared(f)
+    s.merge({"snoozed": {"a": {"until": 200, "folder": "/a"}, "b": {"until": 90, "folder": ""}}}, "phone", 100)
+    assert s.view()["snoozed"] == {"a": {"until": 200, "folder": "/a"}}                        # b's time is over
+    assert s.is_snoozed("a", 150) and s.is_snoozed("a", 150, "/a") and not s.is_snoozed("a", 150, "/other") and not s.is_snoozed("a", 201) and not s.is_snoozed("x", 1)
+    assert appsync.Shared(f).is_snoozed("a", 150)
+    rev = s.rev
+    s.merge({"snoozed": {"a": None}}, "tablet", 110)
+    assert s.view()["snoozed"] == {} and s.rev == rev + 1
+    f.write_text('{"cleared": 1, "opened": {"z": 2}, "hidden": {}}')                          # kept by a hub from before this
+    assert appsync.Shared(f).view()["opened"] == {"z": 2} and appsync.Shared(f).view()["snoozed"] == {}
+    for bad in ({"a": 5}, {"a": {"until": 5}}, {"a": {"until": True, "folder": ""}}, {"a": {"until": 1e12, "folder": ""}}, {"a": {"until": float("nan"), "folder": ""}}):
+        with pytest.raises(appsync.SyncError):
+            s.merge({"snoozed": bad}, "phone", 100)
+
+
 def test_the_last_words_typed_win_and_sending_empties_them_everywhere():
     s = appsync.Shared()
     s.merge({"drafts": {"a": "hel"}}, "phone", 1)
