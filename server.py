@@ -3184,7 +3184,7 @@ def talk_view(now=None):
 
 
 APP_API = 1                           # goes up only when an older app could no longer work with this hub
-APP_FEATURES = ("sync", "push", "live", "later", "pet", "resume", "repos", "photo", "front", "talk", "shared")
+APP_FEATURES = ("sync", "push", "live", "later", "pet", "resume", "repos", "photo", "front", "talk", "shared", "later_handover")
 
 
 def enqueue_command(machine, op, args):
@@ -3551,7 +3551,7 @@ def digest_now():
 
 def shared_view():
     v = SHARED.view()
-    return {k: v[k] for k in ("rev", "cleared", "opened", "hidden")}
+    return {**{k: v[k] for k in ("rev", "cleared", "opened", "hidden")}, "later": LATER.view()}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -4124,11 +4124,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(500, {"ok": False, "error": "the hub could not save that"})
         return self._send(200, {"ok": True})
 
-    def _app_later(self):
-        """Queue a task for a session that is busy, or take one off: {op: add|remove, pane, text, id}."""
-        b, me = self._read_json(), self._device()
-        if not isinstance(b, dict) or me is None:
-            return self._send(400, {"ok": False, "error": "only a device signed in with the app can do this"})
+    def _later(self, app):
+        """Queue a task for a session that is busy, or take one off: {op: add|remove, pane, text, id, cwd}. Asked again with the
+        same id, `state` says what became of it. With `cwd`, only a session that works there gets it."""
+        b = self._read_json()
+        if not isinstance(b, dict) or app and self._device() is None:
+            return self._send(400, {"ok": False, "error": "only a device signed in with the app can do this" if app else "bad request"})
         pane, tid = b.get("pane"), b.get("id")
         if not isinstance(pane, str) or not beacon.ID_RE.match(pane.rpartition("/")[2]) or not (tid is None or isinstance(tid, str) and 0 < len(tid) <= 80):
             return self._send(400, {"ok": False, "error": "bad request"})
@@ -4136,13 +4137,27 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if b.get("op") == "remove":
                 return self._send(200, {"ok": True, "removed": LATER.remove(pane, tid)})
-            row = later_rows().get(pane)
             if b.get("op") != "add" or not tid:
                 return self._send(400, {"ok": False, "error": "bad request"})
-            if row is None:
-                return self._send(404, {"ok": False, "error": "that session can't be messaged right now"})
-            went = LATER.went(pane, tid)                      # an app asking again after a lost answer
-            return self._send(200, {"ok": True, "waiting": LATER.add(pane, row[1], b.get("text"), tid, time.time()), "went": went})
+            state = LATER.state(tid)                          # asked again after a lost answer
+            if state is None:
+                if not claim_action(tid, wait=5):             # gv may have sent this very task itself
+                    if not action_seen(tid):
+                        return self._send(503, {"ok": False, "error": "that task is being sent right now"})
+                    LATER.was_sent(tid)                       # what was sent directly is forgotten in a restart, this isn't
+                else:
+                    try:
+                        row, cwd = later_rows().get(pane), b.get("cwd")
+                        if row is None:
+                            return self._send(404, {"ok": False, "error": "that session can't be messaged right now"})
+                        if cwd and row[1] and cwd != row[1]:
+                            return self._send(409, {"ok": False, "error": "another session has its place now"})
+                        LATER.add(pane, row[1], b.get("text"), tid, time.time())
+                        return self._send(200, {"ok": True, "state": "queued", "waiting": len(LATER.view().get(pane) or []), "went": False})
+                    finally:
+                        release_action(tid)
+                state = LATER.state(tid)
+            return self._send(200, {"ok": True, "state": state, "waiting": len(LATER.view().get(pane) or []), "went": state != "queued"})
         except later.LaterError as e:
             return self._send(400, {"ok": False, "error": str(e)})
         except OSError:
@@ -4223,7 +4238,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/app/live":
             return self._app_live()
         if self.path == "/api/app/later":
-            return self._app_later()
+            return self._later(app=True)
+        if self.path == "/api/later":                         # the same for gv and the pages
+            return self._later(app=False)
         if self.path == "/api/app/pet":
             return self._app_pet()
         if self.path == "/api/app/resume":
@@ -4517,6 +4534,8 @@ class Handler(BaseHTTPRequestHandler):
         if not claim_action(req_id):
             return self._send(200, {"ok": True, "result": "already sent", "duplicate": True})
         try:
+            if LATER.state(req_id):                           # a gv that was open before the queue moved here: the hub has this task already
+                return self._send(200, {"ok": True, "result": "already sent", "duplicate": True})
             self._act(body, req_id)
             kind = {"permission": "answered", "send_prompt": "reply"}.get(body.get("op"))
             if kind and getattr(self, "_code", 0) == 200 and self._device() is not None:

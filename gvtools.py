@@ -101,6 +101,11 @@ def later_path():
     return os.path.join(os.path.dirname(STATE_FILE), "later.json")
 
 
+def later_gone_path():
+    """Tasks that were cleared and that the hub may still have: {"later": {session id: [task id]}}, until the hub has confirmed it."""
+    return os.path.join(os.path.dirname(STATE_FILE), "later-gone.json")
+
+
 def later_read(path=None):
     """The /later queue as it is on disk now: {"later": {...}, "later_ids": {...}, "later_cwd": {...}}."""
     d = _read(path or later_path())

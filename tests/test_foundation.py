@@ -579,10 +579,8 @@ def test_gv_later_uses_stable_request_ids_and_retries_unreachable_tasks(monkeypa
     monkeypatch.setattr(gv.gvtools, "save_state", lambda st: True)
     monkeypatch.setattr(gv.gvtools, "STATE_FILE", str(tmp_path / "state.json"))
 
-    class App:
-        pass
-    app = App()
-    app.lock, app.msg = threading.Lock(), ""
+    app = gv.App.__new__(gv.App)
+    app.lock, app.msg, app.hub_features = threading.Lock(), "", set()      # an older hub: gv sends them itself
     row = {"id": "w1:p1", "status": "idle", "view_only": False, "cwd": "/proj", "project": "proj",
            "tool": "claude", "title": "", "machine": "box", "since": 1}
     app.rows = [row]
@@ -683,6 +681,9 @@ def test_gv_load_does_not_prune_sessions_when_the_wall_is_unavailable(monkeypatc
             pass
 
         def watch_events(self, now):
+            pass
+
+        def later_drop(self, *a):
             pass
 
         def pet_award(self, *a, **k):

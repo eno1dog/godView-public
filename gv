@@ -1131,10 +1131,100 @@ class App:
 
     def later_q(self):
         """The /later queue as last read (for drawing); changes go through gvtools.later_queue()."""
-        return self.__dict__.get("later_view") or gvtools.later_read()
+        mine, hubs = self.__dict__.get("later_view") or gvtools.later_read(), self.__dict__.get("hub_later")
+        if not hubs:
+            return mine
+        both = {k: [x["text"] for x in v] for k, v in hubs.items()}      # the hub's go first: they were there before
+        for k, v in mine["later"].items():
+            both[k] = both.get(k, []) + v
+        return {**mine, "later": both}
+
+    def take_hub_later(self, tasks):
+        """What waits at the hub, handed over by gv or queued in the app, without what was cleared here and isn't confirmed yet."""
+        gone = gvtools.later_read(gvtools.later_gone_path())["later"]
+        left = {k: [x for x in v if x["id"] not in gone.get(k, [])] for k, v in (tasks or {}).items()}
+        self.hub_later = {k: v for k, v in left.items() if v}
+
+    def later_drop(self, rid, ids=()):
+        """These tasks, and all the hub has for this session, were cleared: the hub is told at the next look, and until it has confirmed it."""
+        hubs = self.__dict__.setdefault("hub_later", {})
+        ids = [*ids, *(x["id"] for x in hubs.get(rid) or [])]
+        self.hub_later = {k: v for k, v in hubs.items() if k != rid}
+        feats = self.__dict__.get("hub_features")
+        if ids and (feats is None or "later_handover" in feats):
+            with gvtools.later_queue(gvtools.later_gone_path()) as G:
+                have = G["later"].setdefault(rid, [])
+                have += [i for i in ids if i not in have]
+
+    def features(self, now):
+        """What this hub can do (looked up again every ten minutes), or None while that isn't known."""
+        if self.__dict__.get("hub_features") is None or now - self.__dict__.get("features_t", now) > 600:
+            try:
+                self.hub_features = set(self.hub.get("/api/app/hello").get("features") or [])
+            except HubError as e:
+                if e.code != 404:                             # it can't be reached: look again next time
+                    return self.__dict__.get("hub_features")
+                self.hub_features = set()
+            self.features_t = now
+        return self.hub_features
+
+    def tell_gone(self, now):
+        """Take cleared tasks off the hub's queue. False when it can't be reached."""
+        for rid, ids in gvtools.later_read(gvtools.later_gone_path())["later"].items():
+            for i in ids:
+                try:
+                    self.hub.post("/api/later", {"op": "remove", "pane": rid, "id": i})
+                except HubError as e:
+                    if e.code not in (400, 404):              # those two won't get better by asking again
+                        return False
+                with gvtools.later_queue(gvtools.later_gone_path()) as G:
+                    G["later"][rid] = [x for x in G["later"].get(rid) or [] if x != i]
+        return True
+
+    def hand_over(self, rows, now):
+        """Give this gv's queue to the hub, the oldest first. A task leaves here only once the hub says what became of it: asked again
+        with the same id, it is never queued twice. One without an answer holds up everything after it."""
+        waits = self.__dict__.setdefault("offer_wait", {})
+        with gvtools.later_queue() as L:
+            for rid, q in L["later"].items():
+                ids = L["later_ids"].setdefault(rid, [])
+                ids += [os.urandom(12).hex() for _ in range(len(q) - len(ids))]
+                del ids[len(q):]
+            todo = json.loads(json.dumps(L))
+            self.later_view = todo
+        for r in rows:
+            rid = r["id"]
+            if r["view_only"] or rid not in todo["later"] or waits.get(rid, 0) > now:
+                continue
+            for text, task_id in zip(todo["later"][rid], todo["later_ids"][rid]):
+                if task_id not in (gvtools.later_read()["later_ids"].get(rid) or []):
+                    continue                                  # cleared just now
+                try:
+                    self.hub.post("/api/later", {"op": "add", "pane": rid, "text": text, "id": task_id, "cwd": todo["later_cwd"].get(rid) or r.get("cwd") or ""})
+                except HubError as e:
+                    self.msg = f"queued task for {display_name(r)} is still here, not at the hub ({str(e)[:60]}) · will retry"
+                    if e.code is None:
+                        self.later_wait = now + 5
+                        return
+                    waits[rid] = now + 30                     # turned away: only this session's wait
+                    break
+                with gvtools.later_queue() as L:
+                    ids = L["later_ids"].get(rid) or []
+                    if task_id in ids:
+                        k = ids.index(task_id)
+                        ids.pop(k)
+                        L["later"][rid].pop(k)
+                    self.later_view = json.loads(json.dumps(L))
 
     def send_later(self, now):
-        """Send due /later tasks, at most one per pass so the list keeps updating. Only the gv holding the later lock sends."""
+        """Hand the /later queue to the hub, which sends each task when its session is free, also with gv closed. With an older hub, send
+        due ones from here, at most one per pass so the list keeps updating. Only the gv holding the later lock does either."""
+        feats = self.features(now)
+        if feats is None or now < self.__dict__.get("later_wait", 0):      # which of the two isn't known yet
+            return
+        if "later_handover" in feats and not self.tell_gone(now):
+            self.later_wait = now + 5
+            return
         if not later_owner():
             return
         with self.lock:
@@ -1147,7 +1237,7 @@ class App:
                 if r["id"] in queue and want and r.get("cwd") and r["cwd"] != want:
                     queue.pop(r["id"], None)
                     self.msg = f"dropped a queue for an ended session ({r['id']})"
-            for r, _ in gvtools.later_due(rows, queue, self.later_sent, now)[:1]:
+            for r, _ in ([] if "later_handover" in feats else gvtools.later_due(rows, queue, self.later_sent, now)[:1]):
                 q = queue[r["id"]]
                 qids = ids.setdefault(r["id"], [])
                 while len(qids) < len(q):
@@ -1155,6 +1245,8 @@ class App:
                 del qids[len(q):]
                 prepared = (r, q.pop(0), qids.pop(0))         # off the queue before sending: a task is sent at most once
             self.later_view = json.loads(json.dumps(L))
+        if "later_handover" in feats:
+            return self.hand_over(rows, now)
         if not prepared:
             return
         r, text, task_id = prepared
@@ -1180,7 +1272,7 @@ class App:
         if r["view_only"]:
             self.msg = "view only"
             return
-        q = list(gvtools.later_read()["later"].get(r["id"]) or [])
+        q = list(self.later_q()["later"].get(r["id"]) or [])
         if text is None:
             hints = [f"queued: {len(q)}"] + [f"  {i + 1}. {t[:60]}" for i, t in enumerate(q[:6])] + \
                     ["sent one at a time when it's idle or done (never while it waits on you) · type clear to empty the queue", "esc cancels"]
@@ -1188,9 +1280,11 @@ class App:
         text = (text or "").strip()
         if not text:
             return
+        cleared = []
         with gvtools.later_queue() as L:                      # read fresh: another gv (or the sender) may have changed it
             if text.lower() == "clear":
                 L["later"].pop(r["id"], None)
+                cleared = list(L["later_ids"].get(r["id"]) or [])
                 self.msg = f"cleared {display_name(r)}'s queue"
             else:
                 if L["later_cwd"].get(r["id"]) not in (None, "", r.get("cwd") or ""):
@@ -1201,8 +1295,11 @@ class App:
                 L["later_cwd"][r["id"]] = r.get("cwd") or ""  # so it never goes to a different session that reuses the id
                 L["later_ids"].setdefault(r["id"], []).append(os.urandom(12).hex())
                 free = r["status"] in ("idle", "done")
-                self.msg = f"queued for {display_name(r)} ({len(q)} waiting)" + (" · it's free, so it goes now" if free and len(q) == 1 else " · goes when it's free")
+                n = len(q) + len((self.__dict__.get("hub_later") or {}).get(r["id"]) or [])
+                self.msg = f"queued for {display_name(r)} ({n} waiting)" + (" · it's free, so it goes now" if free and n == 1 else " · goes when it's free")
             self.later_view = json.loads(json.dumps(L))
+        if text.lower() == "clear":
+            self.later_drop(r["id"], cleared)
 
     def chat_of(self, r):
         try:
@@ -1443,11 +1540,13 @@ class App:
             if wall.get("available", True):                       # a failed local snapshot is not proof sessions ended
                 reporting |= {None, self.hub_name}
             lq = gvtools.later_read()
-            ended = ended_sessions({**self.state, **lq}, self.prev_status, reporting, self.__dict__.setdefault("gone", {}), now)
+            ended = ended_sessions({**self.state, **lq, "later": {**lq["later"], **(self.__dict__.get("hub_later") or {})}}, self.prev_status, reporting, self.__dict__.setdefault("gone", {}), now)
             for rid in ended:
                 if self.state.get("shared") and rid in (self.state.get("hidden") or []):
                     self.share_hidden(rid, None)                  # a new session may get this id: it must not start out hidden
                 forget_session_state(self.state, rid)
+        for rid in ended:                                     # a new session may get this id: it must not get these tasks
+            self.later_drop(rid, lq["later_ids"].get(rid) or [])
         if ended & set(lq["later"]):
             with gvtools.later_queue() as L:
                 for rid in ended:
@@ -1491,17 +1590,10 @@ class App:
 
     def share_sync(self, now):
         """Read marks and hidden sessions are kept by the hub, so the app and the pages have the same. An older hub: only here, as before."""
-        if self.__dict__.get("hub_features") is None or now - self.__dict__.get("features_t", 0) > 600:
-            try:
-                self.hub_features = set(self.hub.get("/api/app/hello").get("features") or [])
-            except HubError as e:
-                if e.code != 404:                     # it can't be reached: look again next time
-                    return
-                self.hub_features = set()
-            self.features_t = now
-        if "shared" not in self.hub_features:
+        if "shared" not in (self.features(now) or ()):
             return
         hub = self.hub.get("/api/shared")
+        self.take_hub_later(hub.get("later"))
         with self.lock:
             live = {r["id"]: r.get("cwd") or "" for r in self.rows}
         sent = self.__dict__.setdefault("shared_sent", {})
@@ -1868,7 +1960,8 @@ class App:
         old = time.time() - self.last_load if self.last_load else 0
         stale = f"not updated for {int(old)}s · " if old > 15 else ""   # the loader is stuck or the hub is gone: don't trust the list
         nq = sum(len(v) for v in self.later_q()["later"].values())
-        queued = f"» {nq} queued · gv must stay open to send {'them' if nq != 1 else 'it'}" if nq else ""
+        atthehub = "later_handover" in (self.__dict__.get("hub_features") or ())
+        queued = (f"» {nq} queued" + ("" if atthehub else f" · gv must stay open to send {'them' if nq != 1 else 'it'}")) if nq else ""
         status = stale + (self.err or self.msg or (f"/ {self.filter}" if self.filter else "") or queued)
         st_note = self.starting_note() if self.__dict__.get("starting") else ""
         if st_note:
@@ -2783,7 +2876,9 @@ class App:
                 forget_session_state(self.state, r["id"])
                 gvtools.save_state(self.state)
             with gvtools.later_queue() as L:
+                ids = list(L["later_ids"].get(r["id"]) or [])
                 forget_session_state(L, r["id"])
+            self.later_drop(r["id"], ids)
             self.msg = "closed"
         except HubError as e:
             self.msg = f"not closed: {e}"

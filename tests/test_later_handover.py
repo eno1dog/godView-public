@@ -1,7 +1,6 @@
 """gv hands its /later queue to the hub: nothing lost, nothing typed twice, nothing to the wrong session.
 
-These were written before the code. What isn't built yet is marked `todo`; the mark is strict, so take it off as each one is built.
-What they expect:
+What these expect:
   hub   POST /api/app/later {op: "add", pane, text, id, cwd} answers {"ok": true, "state": "queued" | "sent" | "cancelled"}.
         409, and nothing queued, when `cwd` isn't where that session works. {op: "remove", pane, id} also counts for an id it never saw.
   gv    App.hub_features: the features the hub names in /api/app/hello. With "later_handover" in it, App.send_later offers its tasks
@@ -25,7 +24,6 @@ _loader = importlib.machinery.SourceFileLoader("gv_handover", str(Path(__file__)
 gv = importlib.util.module_from_spec(importlib.util.spec_from_loader("gv_handover", _loader))
 _loader.exec_module(gv)
 
-todo = pytest.mark.xfail(strict=True, reason="the handover isn't built yet")
 PANE, HOME = "w1:p1", "/work/a"
 TASK = {"op": "add", "pane": PANE, "text": "run the tests", "id": "t1", "cwd": HOME}
 
@@ -49,7 +47,6 @@ def take(now=1000):
     return server.LATER.take({PANE: ("idle", HOME)}, now)
 
 
-@todo
 def test_the_hub_says_what_became_of_a_task(ask):
     assert ask(TASK)[1]["state"] == "queued"
     assert ask(TASK)[1]["state"] == "queued" and len(server.LATER.view()[PANE]) == 1
@@ -57,20 +54,17 @@ def test_the_hub_says_what_became_of_a_task(ask):
     assert ask(TASK)[1]["state"] == "sent" and not server.LATER
 
 
-@todo
 def test_a_task_gv_already_sent_itself_is_not_queued(ask):
     """gv's own sends go through /api/action, with the same id: both have to look at the same memory."""
     server.mark_action_seen("t1", time.time())
     assert ask(TASK)[1]["state"] == "sent" and not server.LATER
 
 
-@todo
 def test_a_task_for_a_session_that_is_gone_never_goes_to_the_next_one(ask):
     code, out = ask({**TASK, "cwd": "/work/other"})
     assert code == 409 and out["ok"] is False and not server.LATER
 
 
-@todo
 @pytest.mark.parametrize("restart", [False, True])
 def test_a_cancelled_task_that_arrives_late_stays_cancelled(ask, tmp_path, monkeypatch, restart):
     assert ask({"op": "remove", "pane": PANE, "id": "t1"})[0] == 200
@@ -130,14 +124,12 @@ LOST = gv.HubError("hub unreachable: timed out")
 REFUSED = gv.HubError("too many tasks are waiting already", not_sent=True)
 
 
-@todo
 def test_gv_hands_over_the_oldest_first_and_sends_nothing_itself(app):
     passes(app)
     assert [(o["id"], o["text"], o["cwd"]) for o in app.hub.offers] == [("t1", "one", HOME), ("t2", "two", HOME)]
     assert left() == [] and app.hub.acts == []
 
 
-@todo
 def test_a_lost_answer_is_asked_again_with_the_same_id_and_later_ones_wait(app):
     app.hub.fail, app.hub.arrives = LOST, True
     passes(app, 3)
@@ -147,7 +139,6 @@ def test_a_lost_answer_is_asked_again_with_the_same_id_and_later_ones_wait(app):
     assert app.hub.has == {"t1": "one", "t2": "two"} and left() == [] and app.hub.acts == []
 
 
-@todo
 def test_a_refused_task_stays_in_gv_and_says_why(app):
     app.hub.fail = REFUSED
     passes(app, 2)
@@ -155,7 +146,6 @@ def test_a_refused_task_stays_in_gv_and_says_why(app):
     assert left() == ["one", "two"] and app.hub.acts == []
 
 
-@todo
 def test_clearing_also_reaches_a_task_whose_answer_was_lost(app):
     app.hub.fail, app.hub.arrives = LOST, True
     passes(app, 1)
@@ -189,3 +179,128 @@ def test_a_task_gv_may_have_sent_is_never_offered(app, monkeypatch):
     app.hub_features = {"later", "later_handover"}
     passes(app, 3, start=9000)
     assert "t1" not in [o["id"] for o in app.hub.offers]
+
+
+# ---------- what else can go wrong ----------
+@pytest.fixture
+def typed(monkeypatch):
+    """The request ids of everything that really got typed through /api/action."""
+    out = []
+
+    def act(self, body, req_id):
+        out.append(req_id)
+        server.mark_action_seen(req_id)
+        return self._send(200, {"ok": True})
+    monkeypatch.setattr(server.Handler, "_act", act)
+    return out
+
+
+@pytest.fixture
+def old_gv(hub, ask):  # noqa: F811
+    """A gv that was open before the queue moved to the hub: it types its tasks itself, with their id."""
+    token, _ = sign_in(hub)
+    return lambda tid: post(hub, "/api/action", {"op": "send_prompt", "args": {"pane": PANE, "text": "run the tests"}, "request_id": tid}, token)[2]
+
+
+def test_a_gv_that_was_still_open_never_types_a_task_the_hub_has(ask, old_gv, typed, tmp_path, monkeypatch):
+    ask(TASK)
+    assert old_gv("t1")["ok"] and typed == []                                           # waiting at the hub
+    take()
+    monkeypatch.setattr(server, "ACT_SEEN", {})
+    monkeypatch.setattr(server, "LATER", later.Later(tmp_path / "later.json"))          # and after it was sent, over a restart
+    assert old_gv("t1")["ok"] and typed == []
+    ask({"op": "remove", "pane": PANE, "id": "t2"})
+    assert old_gv("t2")["ok"] and typed == []                                           # called off
+    assert old_gv("t3")["ok"] and typed == ["t3"]
+
+
+def test_what_a_gv_typed_itself_is_remembered_over_a_hub_restart(ask, old_gv, typed, tmp_path, monkeypatch):
+    old_gv("t1")
+    assert ask(TASK)[1]["state"] == "sent" and typed == ["t1"]
+    monkeypatch.setattr(server, "ACT_SEEN", {})
+    monkeypatch.setattr(server, "LATER", later.Later(tmp_path / "later.json"))
+    assert ask(TASK)[1]["state"] == "sent" and not server.LATER
+
+
+def test_a_task_being_typed_right_now_is_not_queued_as_well(ask, monkeypatch):
+    real = server.claim_action
+    monkeypatch.setattr(server, "claim_action", lambda rid, wait=45: real(rid, wait=0.1))
+    assert real("t1")
+    code, out = ask(TASK)
+    assert code == 503 and out["ok"] is False and not server.LATER
+    server.release_action("t1")
+    assert ask(TASK)[1]["state"] == "queued"
+
+
+@pytest.mark.parametrize("tid", ["t1", None])
+def test_a_task_cleared_while_it_was_being_typed_does_not_come_back(ask, tid):
+    ask(TASK)
+    pane, task, cwd = take()
+    ask({"op": "remove", "pane": PANE, "id": tid})
+    server.LATER.put_back(pane, cwd, task)                                              # it hadn't been typed after all
+    assert not server.LATER and ask(TASK)[1]["state"] == "cancelled"
+
+
+def test_an_unsaved_answer_is_no_answer(ask, monkeypatch):
+    def full(self):
+        raise OSError("disk full")
+    monkeypatch.setattr(later.Later, "_save_locked", full)
+    assert ask(TASK)[0] == 500 and server.LATER.state("t1") is None
+    assert ask({"op": "remove", "pane": PANE, "id": "t1"})[0] == 500 and server.LATER.state("t1") is None
+
+
+def test_a_clear_while_the_hub_is_away_survives_closing_gv(app):
+    """The answer to t1 was lost, the hub went away, the queue was cleared, gv was closed. The hub has t1: it still gets called off."""
+    app.hub.fail, app.hub.arrives = LOST, True
+    passes(app, 1)
+    down = app.hub.post
+
+    def away(path, body, timeout=40):
+        raise LOST
+    app.hub.post = away
+    gv.App.do_later(app, app.rows[0], "clear")
+    passes(app, 3, start=5000)
+    assert left() == [] and app.hub.removed == []
+    b = gv.App.__new__(gv.App)
+    b.lock, b.msg, b.later_sent, b.hub, b.hub_features, b.cfg, b.rows = threading.Lock(), "", {}, app.hub, set(app.hub_features), app.cfg, app.rows
+    app.hub.post, app.hub.fail = down, None
+    passes(b, 2, start=9000)
+    assert app.hub.removed == ["t1", "t2"] and gvtools.later_read(gvtools.later_gone_path())["later"] == {}
+    passes(b, 2, start=9900)
+    assert app.hub.removed == ["t1", "t2"]                                              # told once
+
+
+def test_a_clear_reaches_the_hub_from_a_gv_that_does_not_own_the_queue(app, monkeypatch):
+    monkeypatch.setattr(gv, "later_owner", lambda: False)
+    app.take_hub_later({PANE: [{"id": "app1", "text": "from the app"}]})
+    assert app.later_q()["later"][PANE] == ["from the app", "one", "two"]
+    gv.App.do_later(app, app.rows[0], "clear")
+    app.take_hub_later({PANE: [{"id": "app1", "text": "from the app"}]})               # read before the hub heard of it
+    assert app.later_q()["later"] == {}
+    passes(app, 1)
+    assert set(app.hub.removed) == {"t1", "t2", "app1"} and app.hub.offers == []
+
+
+def test_one_session_turned_away_does_not_hold_up_the_others(app):
+    app.rows.append({**app.rows[0], "id": "w2:p1"})
+    with gvtools.later_queue() as q:
+        q["later"]["w2:p1"], q["later_ids"]["w2:p1"], q["later_cwd"]["w2:p1"] = ["three"], ["t3"], HOME
+    real = app.hub.post
+
+    def moved(path, body, timeout=40):
+        if body["pane"] == PANE:
+            raise gv.HubError("another session has its place now", not_sent=True, code=409)
+        return real(path, body, timeout)
+    app.hub.post = moved
+    passes(app, 1)
+    assert [o["id"] for o in app.hub.offers] == ["t3"] and left() == ["one", "two"] and "another session" in app.msg
+
+
+def test_gv_waits_until_it_knows_what_the_hub_can_do(app):
+    app.hub_features = None
+
+    def away(path):
+        raise LOST
+    app.hub.get = away
+    passes(app, 2)
+    assert app.hub.acts == app.hub.offers == [] and left() == ["one", "two"]
