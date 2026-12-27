@@ -27,6 +27,7 @@ apns.json
 app_shared.json
 app_later.json
 pet-inbox.json
+app_names.json
 *.p8
 proxmox.json
 router.json

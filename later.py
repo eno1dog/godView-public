@@ -83,6 +83,11 @@ class Later:
             return len(e["tasks"])
         return self._change(work)
 
+    def went(self, pane, task_id):
+        """This task was queued before and has left the queue: it was sent, or somebody took it off."""
+        with self._lock:
+            return task_id in self._known and all(x["id"] != task_id for x in (self._q.get(pane) or {"tasks": []})["tasks"])
+
     def remove(self, pane, task_id=None):
         """Take one task off the queue, or all of that session's. False when there was nothing to take off."""
         def work():

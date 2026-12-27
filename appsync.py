@@ -133,6 +133,36 @@ def signature(panes, prompts=None, names=None):
     return tuple(sorted(out, key=repr)), tuple(sorted((k, str(v.get("sig"))) for k, v in (prompts or {}).items()))
 
 
+class Named:
+    """The names people set through the hub, by workspace, so that one counts even when it only repeats the folder."""
+    LIMIT = 300
+
+    def __init__(self, path=None):
+        self.path, self._lock, self._of = Path(path) if path else None, threading.Lock(), {}
+        try:
+            self._of = {str(k): str(v) for k, v in json.loads(self.path.read_text()).items()} if self.path else {}
+        except (OSError, ValueError, AttributeError):
+            pass
+
+    def set(self, workspace, label):
+        with self._lock:
+            self._of.pop(workspace, None)
+            self._of = dict([*self._of.items(), (workspace, " ".join(str(label).split()))][-self.LIMIT:])
+            if not self.path:
+                return
+            tmp = self.path.with_name(self.path.name + "." + secrets.token_hex(4) + ".tmp")
+            try:
+                with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+                    json.dump(self._of, f)
+                os.replace(tmp, self.path)
+            except OSError:                               # the name itself is set: only this note about it is lost with a restart
+                tmp.unlink(missing_ok=True)
+
+    def view(self):
+        with self._lock:
+            return dict(self._of)
+
+
 class Front:
     """Which devices have the app in front of somebody right now, so that an alert rings only there."""
     SEEN_S = 15                  # a device in use asks at least every ten seconds

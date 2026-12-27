@@ -4,6 +4,6 @@ const fs = require('fs');
 const path = require('path');
 const html = fs.readFileSync(path.join(__dirname, '..', 'godview.html'), 'utf8');
 const givenName = new Function(html.split('// <given>')[1].split('// </given>')[0] + '; return givenName;')();
-for (const [label, cwd, machine, want] of JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'names.json'), 'utf8')))
-  assert.strictEqual(givenName(label, cwd, machine), want, JSON.stringify([label, cwd, machine]));
+for (const [label, cwd, machine, wid, named, want] of JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'names.json'), 'utf8')))
+  assert.strictEqual(givenName(label, cwd, machine, wid, named), want, JSON.stringify([label, cwd, machine, wid]));
 console.log('names ok');

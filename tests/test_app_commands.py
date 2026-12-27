@@ -123,7 +123,7 @@ def test_the_app_queues_sees_and_removes(hub, queue, monkeypatch):  # noqa: F811
     monkeypatch.setattr(server, "later_rows", lambda: {"w1:p1": ("working", "/a")})
     tok, _ = sign_in(hub)
     body = {"op": "add", "pane": "w1:p1", "text": "then this", "id": "t1"}
-    assert post(hub, "/api/app/later", body, tok)[2] == {"ok": True, "waiting": 1}
+    assert post(hub, "/api/app/later", body, tok)[2] == {"ok": True, "waiting": 1, "went": False}
     assert get(hub, "/api/app/sync?wait=0", tok)[1]["shared"]["later"]["w1:p1"][0]["text"] == "then this"
     assert post(hub, "/api/app/later", {**body, "pane": "w9:p9"}, tok)[0] == 404
     assert post(hub, "/api/app/later", {**body, "pane": "w1;rm"}, tok)[0] == 400
@@ -227,6 +227,7 @@ def test_a_task_sent_again_after_it_went_out_is_not_queued_twice(tmp_path):
     assert q.add("w1:p1", "/work", "Run the tests", "t1", 1) == 1
     assert q.take({"w1:p1": ("idle", "/work")}, 100)[1]["text"] == "Run the tests"
     assert q.add("w1:p1", "/work", "Run the tests", "t1", 101) == 0 and not q            # the answer was lost, so the app asks again
+    assert q.went("w1:p1", "t1") and not q.went("w1:p1", "t2")
     q = later.Later(f)
     assert q.add("w1:p1", "/work", "Run the tests", "t1", 102) == 0 and not q            # also after a restart
     f.write_text(json.dumps({"w1:p1": {"cwd": "/work", "tasks": [{"id": "old", "text": "x", "t": 1, "why": None}]}}))

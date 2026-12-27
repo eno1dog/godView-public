@@ -167,17 +167,20 @@ class Lease:
 AUTO_NAME = re.compile(r"(\s+(claude|codex|opencode|shell))+$", re.I)
 
 
-def given_name(label, cwd, machine=None):
+def given_name(label, cwd, machine=None, workspace="", named=None):
     """The name a person gave a session (its workspace's label), or "" when the label only repeats its folder, with or without
-    the tool. This is what every list shows first; the agent's own title says what it is doing."""
+    the tool. This is what every list shows first; the agent's own title says what it is doing. `workspace`: its id, which herdr uses when there is no label.
+    `named`: {workspace id: label} set through the hub, which count whatever they say."""
     label, folder = str(label or "").strip(), str(cwd or "").rstrip("/").rsplit("/", 1)[-1]
     if machine and label.startswith(machine + " / "):
         label = label[len(machine) + 3:].strip()
+    if label and (named or {}).get(workspace) == label:
+        return label
     plain = AUTO_NAME.sub("", label).strip().lower()
-    return "" if plain in ("", "~", "discovered", folder.lower()) or re.fullmatch(r"w\w{1,3}", plain) and any(c.isdigit() for c in plain) else label
+    return "" if plain in ("", "~", "discovered", folder.lower(), str(workspace or "").rsplit("/", 1)[-1].lower()) else label
 
 
-def build_digest(*, panes, ws_labels, sessions, pane_sessions, last, prompts, since, now, now_ms, last_seq, loops=None, handoffs=None):
+def build_digest(*, panes, ws_labels, sessions, pane_sessions, last, prompts, since, now, now_ms, last_seq, loops=None, handoffs=None, named=None):
     """Compact, decision-ready view of every agent. Pure: all inputs are passed in."""
     children = {}
     for s in sessions.values():
@@ -219,7 +222,7 @@ def build_digest(*, panes, ws_labels, sessions, pane_sessions, last, prompts, si
             "id": pid,
             "name": s.get("title") or p.get("terminal_title_stripped") or pid,
             "workspace": ws_labels.get(p.get("workspace_id"), p.get("workspace_id")),
-            "given": given_name(ws_labels.get(p.get("workspace_id")), p.get("cwd"), p.get("machine")),
+            "given": given_name(ws_labels.get(p.get("workspace_id")), p.get("cwd"), p.get("machine"), p.get("workspace_id"), named),
             "cwd": p.get("cwd"),
             "tool": p.get("agent") or "shell",
             "status": st,

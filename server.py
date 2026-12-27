@@ -119,6 +119,7 @@ LOCAL_TRUSTED = False              # a loopback listener runs beside a network b
 AUTH_RECORD = None
 SESSIONS = auth.Sessions()
 DEVICES = auth.Devices()           # phones and tablets signed in with the app
+NAMED = appsync.Named()
 SHARED = appsync.Shared()          # what those devices keep the same: read, hidden, half-written messages
 LIMITER = auth.LoginLimiter()
 from urllib.parse import parse_qs as _pq  # noqa: E402
@@ -3543,7 +3544,7 @@ def digest_now():
     d = manager.build_digest(
         panes=panes + rp, ws_labels=labels,
         sessions={**load_sessions(ps), **rsess}, pane_sessions={**ps, **rpsess}, last={**last, **rlast}, prompts=prompts, since={**since, **rsince},
-        now=time.time(), now_ms=int(time.time() * 1000), last_seq=last_seq, loops=active_loops_by_pane(), handoffs=dict(HANDOFFS))
+        now=time.time(), now_ms=int(time.time() * 1000), last_seq=last_seq, loops=active_loops_by_pane(), handoffs=dict(HANDOFFS), named=NAMED.view())
     rules_annotate(d.get("agents"), d.get("now"))
     return d
 
@@ -3670,7 +3671,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._agent_get(u)
         if u.path == "/api/app/hello":                    # is this a hub, and what can it do? Before sign-in nothing about this computer
             out = {"app": "godview", "api": APP_API, "sign_in": bool(AUTH_ON)}
-            if self._device() is not None:
+            if self._authed():
                 out.update(name=gitview.machine_name(), features=[f for f in APP_FEATURES if f != "push" or APNS.problem() is None])
             return self._send(200, out)
         if not self._authed():
@@ -3723,7 +3724,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/state":
             ok, d = herdr("api", "snapshot")
             if not ok and herdr_missing(d):
-                return self._send(200, empty_state())
+                return self._send(200, {**empty_state(), "named": NAMED.view()})
             if not ok:
                 return self._send(502, {"error": d if isinstance(d, str) else "herdr snapshot failed"})
             snap = d["result"]["snapshot"]
@@ -3732,6 +3733,7 @@ class Handler(BaseHTTPRequestHandler):
                 snap["since"] = since_for(snap["panes"], SINCE, time.time())
             snap["now"] = time.time()
             snap["windows"] = windows_cached()
+            snap["named"] = NAMED.view()
             return self._send(200, snap)
         if u.path == "/api/timeline":
             return self._send(200, timeline_view())
@@ -4121,7 +4123,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"ok": False, "error": "bad request"})
             if row is None:
                 return self._send(404, {"ok": False, "error": "that session can't be messaged right now"})
-            return self._send(200, {"ok": True, "waiting": LATER.add(pane, row[1], b.get("text"), tid, time.time())})
+            went = LATER.went(pane, tid)                      # an app asking again after a lost answer
+            return self._send(200, {"ok": True, "waiting": LATER.add(pane, row[1], b.get("text"), tid, time.time()), "went": went})
         except later.LaterError as e:
             return self._send(400, {"ok": False, "error": str(e)})
         except OSError:
@@ -4458,9 +4461,20 @@ class Handler(BaseHTTPRequestHandler):
         if body is None:
             return self._send(400, {"ok": False, "error": "invalid request: bad JSON"})
         try:
-            return self._action(body)
+            self._action(body)
+            self._note_name(body)
         finally:
             LIVE.acted()
+
+    def _note_name(self, body):
+        """A rename that worked: whoever did it, from any page, gv or the app, it is a name now."""
+        a = body.get("args")
+        if getattr(self, "_code", 0) != 200 or not isinstance(a, dict) or not isinstance(a.get("label"), str):
+            return
+        if body.get("op") == "workspace_rename" and isinstance(a.get("workspace"), str):
+            NAMED.set(a["workspace"], a["label"])
+        elif body.get("op") == "rename_session" and isinstance(a.get("pane"), str):
+            NAMED.set(a["pane"].rpartition(":")[0], a["label"])
 
     def _read_json(self):
         limit = 4_000_000 if self.path == "/api/agent/git" else 100_000        # a full git history is much larger than a status update
@@ -5155,13 +5169,14 @@ def main():
     ap.add_argument("--auth", action="store_true", help="require the password even on loopback")
     ap.add_argument("--set-password", action="store_true", help="set the login password and exit")
     args = ap.parse_args()
-    global AUTH_ON, AUTH_RECORD, LOCAL_TRUSTED, SESSIONS, DEVICES, SHARED, LATER
+    global AUTH_ON, AUTH_RECORD, LOCAL_TRUSTED, SESSIONS, DEVICES, SHARED, LATER, NAMED
     if args.set_password:
         sys.exit(auth.set_password_interactive())
     SESSIONS = auth.Sessions(path=auth.sessions_path())     # kept on disk: a remembered phone stays signed in across restarts
     AUTH_RECORD = auth.load_record()
     DEVICES = auth.Devices(path=auth.devices_path(), record=AUTH_RECORD)
     SHARED = LIVE.shared = appsync.Shared(DATA / "app_shared.json")
+    NAMED = appsync.Named(DATA / "app_names.json")
     LATER = later.Later(DATA / "app_later.json", SHARED.touch)
     problem = auth.check_bind(args.bind, args.auth, AUTH_RECORD is not None)
     if problem:
