@@ -776,7 +776,7 @@ function renderMachines(){
 }
 async function poll(){
   const [st,se,la,ac,mg,mc,lo,au,sh]=await Promise.all([j('/api/state'),j('/api/sessions'),j('/api/last'),j('/api/activity?since='+S.seq),j('/api/manager'),j('/api/machines'+(statsOn()&&!document.hidden?'?hw=1':'')),j('/api/loops'),j('/api/audit?n=40'),j('/api/shared')]);   // shared: what you've read in the app, on the phone page or in gv
-  if(sh&&sh.opened){S.read=sh.opened;S.cleared=sh.cleared||0}
+  if(sh&&sh.opened){S.read=sh.opened;S.cleared=sh.cleared||0;S.hid=sh.hidden||{}}
   if(!st){$('#pip').className='pip off';$('#ctext').textContent='disconnected';return}
   $('#pip').className='pip on';$('#ctext').textContent='live';
   S.now=st.now||Date.now()/1000;S.since=st.since||{};S.hist=st.history||{};
@@ -817,9 +817,24 @@ async function poll(){
 }
 
 /* ---------- render ---------- */
+// <hid>
+/* hidden here, in gv or in the app (the hub keeps it): with its folder, so a new session that reused the id isn't, and never while it waits on you */
+function isHid(id,cwd,status,hidden){
+  if(status==='blocked'||!hidden||!Object.prototype.hasOwnProperty.call(hidden,id))return false;
+  const was=hidden[id]||'';return !was||!cwd||was===cwd;
+}
+// </hid>
+const hid=p=>isHid(p.pane_id,p.cwd,stOf(p),S.hid);
+async function hideAgent(paneId){
+  const p=S.panes.find(x=>x.pane_id===paneId);if(!p||SPEC)return;
+  const back=hid(p),r=await postTo('/api/shared',{hidden:{[p.pane_id]:back?null:p.cwd||''}});
+  if(!r.ok){toast(r.d.error||'could not hide it');return}
+  S.hid=r.d.hidden||{};toast(back?'back in the lists: '+short(nameOf(p),30):'hidden here, in gv and in the app · it still shows if it needs you');
+  renderCards();renderInbox();refreshDrawer(false);
+}
 function visible(){
   const q=S.q.toLowerCase();
-  return S.panes.filter(p=>(S.filter==='all'||(S.filter==='stalled'?stalled(p):stOf(p)===S.filter))&&(S.machine==='all'||(p.machine||'local')===S.machine)&&(!q||(nameOf(p)+' '+p.pane_id+' '+p.cwd+' '+((info(p)||{}).model||'')).toLowerCase().includes(q)));
+  return S.panes.filter(p=>(S.showHid||q||!hid(p))&&(S.filter==='all'||(S.filter==='stalled'?stalled(p):stOf(p)===S.filter))&&(S.machine==='all'||(p.machine||'local')===S.machine)&&(!q||(nameOf(p)+' '+p.pane_id+' '+p.cwd+' '+((info(p)||{}).model||'')).toLowerCase().includes(q)));
 }
 const tk3=u=>(u.input||0)+(u.output||0)+(u.reasoning||0);
 function usageSources(){const o=[];if(S.localUsage)o.push({name:S.localName,u:S.localUsage});(S.machines||[]).forEach(m=>{if(m.usage)o.push({name:m.machine,u:m.usage})});return o}
@@ -943,7 +958,7 @@ function inboxItems(){
   S.panes.forEach(p=>{
     const st=stOf(p),pr=S.prompts[p.pane_id],ll=lastLines(p)||[];
     if(st==='blocked')out.push({k:'blocked',p,t:0,tx:pr?pr.summary||'wants permission':short(saidLast(p),160)||'waiting on you'});
-    else if(st==='done'){const key=p.pane_id+'@'+(sinceOf(p)!=null?Math.round(S.now-sinceOf(p)):''),read=sinceOf(p)!=null&&Math.max((S.read||{})[p.pane_id]||0,S.cleared||0)>S.now-sinceOf(p);if(!INBOX.seen[key]&&!read)out.push({k:'done',p,key,t:sinceOf(p)||0,tx:short(saidLast(p),160)||'finished its turn'})}
+    else if(st==='done'){const key=p.pane_id+'@'+(sinceOf(p)!=null?Math.round(S.now-sinceOf(p)):''),read=sinceOf(p)!=null&&Math.max((S.read||{})[p.pane_id]||0,S.cleared||0)>S.now-sinceOf(p);if(!INBOX.seen[key]&&!read&&!hid(p))out.push({k:'done',p,key,t:sinceOf(p)||0,tx:short(saidLast(p),160)||'finished its turn'})}
   });
   const seenBr=new Set();
   gitRepos(S.git).forEach(x=>(x.r.review||[]).forEach(b=>{const k=x.m+'|'+b.name;if(seenBr.has(k))return;seenBr.add(k);out.push({k:'review',x,b,t:Date.now()/1000-b.t})}));   // a worktree lists the same branch again
@@ -1233,10 +1248,11 @@ function crow(p){
   return`<div class="crow s-${st}${S.sel===p.pane_id?' sel':''}${(S.chg[p.pane_id]||0)>Date.now()?' chg':''}" tabindex="0" data-pane="${esc(p.pane_id)}"><span class="glyph">${GLY[st]}</span><span class="nm" title="${esc(nameOf(p))}">${esc(nameOf(p))}</span><span class="badge${stalled(p)?' stl':''}">${stalled(p)?'stalled '+ago(quietOf(p)):st}</span>${loopChip(p)}${kids?`<span class="k">${kids} sub</span>`:''}${s.model?`<span class="k">${esc(short(String(s.model).replace(/^[^/]+\//,''),22))}</span>`:''}${tk?`<span class="k">${kfmt(tk)}</span>`:''}${sn!=null?`<span class="k">${ago(sn)}</span>`:''}${tail?`<span class="tl">${esc(tail)}</span>`:''}</div>`;
 }
 function renderCards(){
-  const list=visible(),byM={};
+  const list=visible(),byM={},nh=S.panes.filter(hid).length;
+  if(!nh)S.showHid=false;
   list.forEach(p=>(byM[machineOf(p)]=byM[machineOf(p)]||[]).push(p));
   const mkeys=Object.keys(byM).sort((a,b)=>(a===S.localName?-1:b===S.localName?1:a.localeCompare(b)));
-  let h=`<div class="dens" data-ctl><span>${list.length} agents on ${mkeys.length} computer${mkeys.length===1?'':'s'}</span><button id="dense" title="compact rows, or a full card for every agent">${DENSE.on?'show full cards':'show compact'}</button></div>`;
+  let h=`<div class="dens" data-ctl><span>${list.length} agents on ${mkeys.length} computer${mkeys.length===1?'':'s'}</span><button id="dense" title="compact rows, or a full card for every agent">${DENSE.on?'show full cards':'show compact'}</button>${nh?`<button id="showhid">${S.showHid?'leave out hidden':nh+' hidden · show'}</button>`:''}</div>`;
   for(const mk of mkeys){
     const ps=byM[mk],cnt=ps.reduce((o,p)=>{const k=stOf(p);o[k]=(o[k]||0)+1;return o},{}),closed=DENSE.on&&DENSE.col.has(mk)&&!cnt.blocked;
     const sum=[cnt.blocked?`<span style="color:var(--blocked)">▲ ${cnt.blocked}</span>`:'',cnt.working?`<span style="color:var(--working)">◉ ${cnt.working}</span>`:'',(cnt.idle||0)+(cnt.done||0)?`○ ${(cnt.idle||0)+(cnt.done||0)}`:''].filter(Boolean).join(' · ');
@@ -1444,7 +1460,7 @@ async function refreshDrawer(force){
   if(sh&&refreshDrawer.shp!==p.pane_id){$('#d-conf').checked=false}
   if(!sh&&refreshDrawer.shp&&refreshDrawer.shp!==p.pane_id&&refreshDrawer.shs){$('#d-conf').checked=true}
   refreshDrawer.shp=p.pane_id;refreshDrawer.shs=sh;
-  $('#d-head').innerHTML=`<button class="x" id="d-close">esc</button>${isShell(p)?'':'<button class="x" id="d-chatv" style="margin-right:6px" title="open the chat view: read and reply like in its terminal (c)">chat</button>'}${viewOnly(p)?'':'<button class="x" id="d-jump" data-ctl style="margin-right:6px" title="bring this terminal window to the front (j)">jump</button><button class="x" id="d-int" data-ctl style="margin-right:6px" title="send Esc to this agent">interrupt</button><button class="x" id="d-term" data-ctl style="margin-right:6px" title="type directly into this terminal">terminal</button><button class="x" id="d-ren" data-ctl style="margin-right:6px" title="give this session a name, everywhere">rename</button><button class="x" id="d-rm" data-ctl style="margin-right:6px" title="close this terminal">remove</button>'}<h3><span style="color:rgb(${COL[st]})">${GLY[st]}</span> ${esc(nameOf(p))}</h3><div class="meta"><span style="color:rgb(${COL[st]})">${st}</span><span>${esc(p.pane_id)}</span>${viewOnly(p)?`<span style="color:var(--blocked)">view-only · ${esc(p.machine||'outside herdr')}</span>`:p.remote?`<span style="color:var(--working)">via ${esc(p.machine)}</span>`:''}${s.model?`<span>${esc(s.model)}</span>`:''}${tokOf(p)?`<span>${kfmt(tokOf(p))} tok</span>`:''}</div><div class="meta" style="margin-top:2px">${esc((p.cwd||'').replace(/^\/Users\/[^/]+/,'~'))}</div>`;
+  $('#d-head').innerHTML=`<button class="x" id="d-close">esc</button>${isShell(p)?'':'<button class="x" id="d-chatv" style="margin-right:6px" title="open the chat view: read and reply like in its terminal (c)">chat</button>'}<button class="x" id="d-hide" data-ctl style="margin-right:6px" title="leave it out of the lists, here, in gv and in the app; it keeps running">${hid(p)?'bring back':'hide'}</button>${viewOnly(p)?'':'<button class="x" id="d-jump" data-ctl style="margin-right:6px" title="bring this terminal window to the front (j)">jump</button><button class="x" id="d-int" data-ctl style="margin-right:6px" title="send Esc to this agent">interrupt</button><button class="x" id="d-term" data-ctl style="margin-right:6px" title="type directly into this terminal">terminal</button><button class="x" id="d-ren" data-ctl style="margin-right:6px" title="give this session a name, everywhere">rename</button><button class="x" id="d-rm" data-ctl style="margin-right:6px" title="close this terminal">remove</button>'}<h3><span style="color:rgb(${COL[st]})">${GLY[st]}</span> ${esc(nameOf(p))}</h3><div class="meta"><span style="color:rgb(${COL[st]})">${st}</span><span>${esc(p.pane_id)}</span>${viewOnly(p)?`<span style="color:var(--blocked)">view-only · ${esc(p.machine||'outside herdr')}</span>`:p.remote?`<span style="color:var(--working)">via ${esc(p.machine)}</span>`:''}${s.model?`<span>${esc(s.model)}</span>`:''}${tokOf(p)?`<span>${kfmt(tokOf(p))} tok</span>`:''}</div><div class="meta" style="margin-top:2px">${esc((p.cwd||'').replace(/^\/Users\/[^/]+/,'~'))}</div>`;
   $('#d-chat').href='/#/';
   const now=Date.now();
   if(force||!refreshDrawer.t||now-refreshDrawer.t>6000||refreshDrawer.p!==S.sel){
@@ -1556,6 +1572,8 @@ document.addEventListener('click',e=>{
   else if(e.target.id==='d-jump')jumpTo(S.sel);
   else if(e.target.id==='d-rm')removeAgent(S.sel);
   else if(e.target.id==='d-ren')renameAgent(S.sel);
+  else if(e.target.id==='d-hide')hideAgent(S.sel);
+  else if(e.target.id==='showhid'){S.showHid=!S.showHid;renderCards()}
   else if(e.target.id==='d-term')termOpen(S.sel);
   else if(e.target.id==='d-chatv')chatOpen(S.sel);
   else if(e.target.id==='m-rev')revoke();
