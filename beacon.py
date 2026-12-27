@@ -25,6 +25,7 @@ import pulls
 import projects
 import servicestatus
 import sites
+import undo
 import prompts
 import toolinfo
 
@@ -1002,6 +1003,11 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
             return run_steps(runner, pane, steps)
         keys, why = prompts.keys_for_choice(pr, choice)
         return runner("pane", "send-keys", pane, *keys) if keys else (False, why)
+    if op == "undo_turn":                                           # what taking back its last turn would do; with the `sign` of that answer, do it
+        read = herdr or _herdr
+        ok, said = undo.run((agent_of or _pane_agent)(pane), (status_of or _pane_status)(pane), args, lambda: read("pane", "read", pane, "--source", "visible", "--lines", "60", timeout=8),
+                            lambda *keys: runner("pane", "send-keys", pane, *keys), lambda text: runner("pane", "send-text", pane, text))
+        return ok, json.dumps(said) if ok else said
     if op == "send_keys":
         keys = args.get("keys")
         if not isinstance(keys, list) or not keys or len(keys) > 12 or not set(keys) <= TERM_KEYS:

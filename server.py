@@ -3200,6 +3200,47 @@ def chat_view(q):
     return (404 if r.get("error") else 200), r
 
 
+def mark_undone(body):
+    """Messages that were taken back say so: the agents keep them in their records."""
+    spans = SHARED.undone(str(body.get("session") or "")) if isinstance(body, dict) else []
+    for m in body.get("messages") or [] if spans else []:
+        if any(a <= (m.get("time") or 0) <= b for a, b in spans):
+            m["undone"] = True
+    if spans:
+        body["undone"] = spans                               # also for messages a device already has
+    return body
+
+
+def undo_turn(pane, sign="", code=True, ask=None, chat=None):
+    """(status, body): what taking back an agent's last turn would do, or with the `sign` of that answer, do it."""
+    machine, _, p = pane.rpartition("/")
+    args = {"pane": p, **({"sign": sign, "code": code} if sign else {})}
+    _, talk = (chat or chat_view)({"pane": [pane]})
+    talk = mark_undone(talk) if isinstance(talk, dict) else {}
+    said = [m for m in talk.get("messages") or [] if m.get("role") == "user" and not m.get("undone") and any(i.get("t") == "text" for i in m.get("items") or [])]
+    words = lambda m: "\n".join(i.get("text") or "" for i in m["items"] if i.get("t") == "text")   # noqa: E731
+    if ask:
+        ok, r = ask(machine, args)
+    else:
+        ok, r = remote_op(machine, "undo_turn", args, 45) if machine else beacon.execute({"op": "undo_turn", "args": args})
+    if not ok:
+        r = str(r)
+        old = "is not allowed" in r or r == "bad command"
+        return 409, {"ok": False, "error": f"{machine}'s reporter is too old for this: update it" if old else r[:300]}
+    try:
+        r = json.loads(r)
+    except ValueError:
+        r = None
+    if not isinstance(r, dict):
+        return 502, {"ok": False, "error": "it answered something unreadable"}
+    if not sign:
+        shown = "".join(str(r.get("message") or "").split())[:60]
+        at = next((m for m in reversed(said) if "".join(words(m).split()).startswith(shown)), None)      # the whole message, where its menu cuts it
+        return 200, {"ok": True, "message": words(at) if at else str(r.get("message") or ""), "time": (at or {}).get("time"), "effect": str(r.get("effect") or "")[:400],
+                     "warning": str(r.get("warning") or "")[:400], "code": bool(r.get("code")), "sign": str(r.get("sign") or "")[:40]}
+    return 200, {"ok": True, "session": str(talk.get("session") or ""), "tool": talk.get("tool")}
+
+
 SENT_AT = {}                          # machine -> when the hub last sent it something to do
 
 
@@ -3211,7 +3252,7 @@ def talk_view(now=None):
 
 
 APP_API = 1                           # goes up only when an older app could no longer work with this hub
-APP_FEATURES = ("sync", "push", "live", "later", "pet", "resume", "repos", "photo", "front", "talk", "shared", "later_handover", "commands", "sites", "search", "pulls")
+APP_FEATURES = ("sync", "push", "live", "later", "pet", "resume", "repos", "photo", "front", "talk", "shared", "later_handover", "commands", "sites", "search", "pulls", "undo")
 
 
 def enqueue_command(machine, op, args):
@@ -4064,7 +4105,8 @@ class Handler(BaseHTTPRequestHandler):
             html = (ROOT / "pocket.html").read_text().replace("__TOKEN__", TOKEN).replace("__BUILD__", build_id())
             return self._send(200, html.encode(), "text/html; charset=utf-8")
         if u.path == "/api/chat":
-            return self._send(*chat_view(parse_qs(u.query)))
+            st, body = chat_view(parse_qs(u.query))
+            return self._send(st, mark_undone(body) if st == 200 else body)
         if u.path == "/api/projects":
             return self._send(200, {"projects": projects_now()})
         if u.path == "/api/history":
@@ -4469,6 +4511,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._later(app=False)
         if self.path == "/api/app/pet":
             return self._app_pet()
+        if self.path == "/api/app/undo":
+            b = self._read_json()
+            pane = b.get("pane") if isinstance(b, dict) else None
+            if self._device() is None or not isinstance(pane, str) or not ID_RE.match(pane.rpartition("/")[2]):
+                return self._send(400, {"ok": False, "error": "only a device signed in with the app can do this"})
+            sign, at = str(b.get("sign") or ""), b.get("time")
+            st, body = undo_turn(pane, sign, b.get("code") is not False)
+            if sign:
+                audit("undo_turn", {"pane": pane, "ok": int(st == 200)}, self)
+                if st == 200 and body.get("session") and body.get("tool") == "claude" and isinstance(at, (int, float)) and not isinstance(at, bool) and at > 0:
+                    SHARED.take_back(body["session"], at, time.time() * 1000)         # OpenCode's own records say it
+            return self._send(st, body)
         if self.path == "/api/app/merge":
             b = self._read_json()
             if not isinstance(b, dict) or self._device() is None:

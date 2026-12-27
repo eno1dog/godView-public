@@ -4,6 +4,7 @@
 
 - gv: **S** (or `/switch codex`) switches a session to another agent, which starts right away with a handoff note. gv asks first only when the old one is still busy or its conversation can't be read. `/handoff` does the same. A new agent that opens with a question of its own gets the note afterwards: m has it ready.
 - Home check: on a computer marked `~/.config/godview/always-on`, the hub watches power, sleep, disk space, the Claude and Codex logins and the Tailscale key, and alerts before one of them stops you (DEPLOY.md).
+- Undo: the app can take back an agent's last turn, through Claude's /rewind and OpenCode's /undo (`undo.py`). It shows what would go back before anything happens.
 - Pull requests: the app lists your open ones with their checks and can merge one, through the `gh` a computer is signed in with (`pulls.py`).
 - Search: words in what was said in any Claude Code, Codex or OpenCode session, running or ended, on every computer (`chatsearch.py`, `/api/app/search`). It reads the agents' own records each time; nothing is indexed or copied.
 - Sites: the app lists the web sites being built on your computers and opens one through a door on the Tailscale address that lets in only the device that asked, and closes when unused (`sites.py`, needs `--allow-control`).

@@ -52,6 +52,7 @@ class Shared:
         self.path, self._lock = Path(path) if path else None, threading.Lock()
         self.rev = 0
         self._cleared, self._opened, self._hidden, self._drafts = 0.0, {}, {}, {}
+        self._undone = {}                                # session id -> [[from, to], ...] in ms: said, and then taken back
         self._snoozed = {}                               # agent id -> {"until", "folder"}: out of the list till then, unless it needs you
         if self.path:
             self._load()
@@ -69,6 +70,10 @@ class Shared:
             self._snoozed = {str(k): {"until": float(v["until"]), "folder": str(v["folder"])} for k, v in d.get("snoozed", {}).items()}
         except (ValueError, KeyError, TypeError, AttributeError):
             self._snoozed = {}
+        try:
+            self._undone = {str(k): [[float(a), float(b)] for a, b in v] for k, v in d.get("undone", {}).items()}
+        except (ValueError, TypeError, AttributeError):
+            self._undone = {}
 
     def _save_locked(self):
         if not self.path:
@@ -77,7 +82,7 @@ class Shared:
         try:
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w") as f:
-                json.dump({"cleared": self._cleared, "opened": self._opened, "hidden": self._hidden, "snoozed": self._snoozed}, f)
+                json.dump({"cleared": self._cleared, "opened": self._opened, "hidden": self._hidden, "snoozed": self._snoozed, "undone": self._undone}, f)
             os.replace(tmp, self.path)
         except OSError:
             tmp.unlink(missing_ok=True)
@@ -124,6 +129,18 @@ class Shared:
                 self._drafts[k] = {"text": v, "by": device, "rev": self.rev, "t": now}      # an emptied one is kept too, so it empties elsewhere
             self._drafts = _newest({k: v for k, v in self._drafts.items() if now - v["t"] < DRAFT_TTL}, MAX_DRAFTS, lambda kv: kv[1]["rev"])
             return self.rev
+
+    def take_back(self, session, start, end):
+        """What was said in a session between these times (ms) doesn't count any more."""
+        with self._lock:
+            spans = [*self._undone.pop(session, []), [float(start), float(end)]][-40:]
+            self._undone = dict(list({**self._undone, session: spans}.items())[-MAX_ITEMS:])
+            self.rev += 1
+            self._save_locked()
+
+    def undone(self, session):
+        with self._lock:
+            return [list(x) for x in self._undone.get(session, [])]
 
     def touch(self):
         """Something else every device should hear about has changed."""

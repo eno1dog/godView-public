@@ -572,6 +572,17 @@ def _conv_message(mid, time_created, raw_data, raw_parts, role=None):
             "model": _conv_model(md), "items": items}
 
 
+def _taken_back(con, session_id, table):
+    """When the first message was sent that /undo took back, or None. OpenCode drops them for good with the next message."""
+    try:
+        r = next(iter(_query(con, "select id,revert,time_updated from {t} where id=?", (session_id,))), None)
+        first = json.loads(r["revert"])["messageID"] if r and r["revert"] else None
+        row = con.execute(f"select time_created from {table} where id=?", (first,)).fetchone() if first else None
+        return row[0] if row else None
+    except (sqlite3.Error, ValueError, KeyError, TypeError):
+        return None
+
+
 def conversation(session_id, before=None, limit=30, db=None):
     """One page of a session's conversation from OpenCode's database, oldest to newest.
 
@@ -624,6 +635,7 @@ def conversation(session_id, before=None, limit=30, db=None):
                     q2 = ",".join("?" * len(missing))
                     for p in con.execute(f"select message_id,data from part where message_id in ({q2}) order by time_created, id", missing):
                         parts.setdefault(p["message_id"], []).append(p["data"])
+            taken_back = _taken_back(con, session_id, "session_message" if new_schema else "message")
             if new_schema:
                 total = con.execute("select count(*) from session_message where session_id=? and type in ('user','assistant')",
                                     [session_id]).fetchone()[0]
@@ -639,5 +651,5 @@ def conversation(session_id, before=None, limit=30, db=None):
                              role="user" if m["type"] == "user" else "assistant")
                if new_schema else _conv_message(m["id"], m["time_created"], m["data"], parts.get(m["id"], [])))
         if msg:
-            out.append(msg)
+            out.append({**msg, "undone": True} if taken_back and m["time_created"] >= taken_back else msg)
     return {"session": session_id, "messages": out, "more": more, "oldest": out[0]["time"] if out else None, "total": total}

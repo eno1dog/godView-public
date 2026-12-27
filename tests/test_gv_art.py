@@ -431,15 +431,15 @@ def test_reporters_read_a_past_session_only_safely(monkeypatch):
     import os
     import beacon
     seen = {}
-    monkeypatch.setattr(beacon.transcripts, "read", lambda tool, sid, cwd, since=None: (seen.update(t=tool, s=sid, c=cwd), {"messages": [{"role": "user", "text": "hi"}]})[1])
+    monkeypatch.setattr(beacon.transcripts, "read", lambda tool, sid, cwd, since=None, before=None: (seen.update(t=tool, s=sid, c=cwd), {"messages": [{"role": "user", "text": "hi"}]})[1])
     ok, out = beacon.execute({"op": "read_past", "args": {"tool": "claude", "session": "0b6f8c9e-1111-2222-3333-444455556666", "cwd": os.path.expanduser("~/x")}})
     assert ok and "hi" in out and seen["t"] == "claude"
     assert beacon.execute({"op": "read_past", "args": {"tool": "claude", "session": "../etc", "cwd": ""}})[0] is False
-    monkeypatch.setattr(beacon.opencode_scan, "conversation", lambda sid, limit=60: {"session": sid, "messages": [{"role": "user", "items": [{"t": "text", "text": "opencode hi"}]}]})
+    monkeypatch.setattr(beacon.opencode_scan, "conversation", lambda sid, before=None, limit=60: {"session": sid, "messages": [{"role": "user", "items": [{"t": "text", "text": "opencode hi"}]}]})
     ok, out = beacon.execute({"op": "read_past", "args": {"tool": "opencode", "session": "ses_abc", "cwd": ""}})
     assert ok and "opencode hi" in out
     assert beacon.execute({"op": "read_past", "args": {"tool": "opencode", "session": "../etc", "cwd": ""}})[0] is False
-    monkeypatch.setattr(beacon.opencode_scan, "conversation", lambda sid, limit=60: {})
+    monkeypatch.setattr(beacon.opencode_scan, "conversation", lambda sid, before=None, limit=60: {})
     assert beacon.execute({"op": "read_past", "args": {"tool": "opencode", "session": "ses_missing", "cwd": ""}})[0] is False
     assert beacon.execute({"op": "read_past", "args": {"tool": "codex", "session": "abc-1", "cwd": "/etc"}})[0] is False
     assert beacon.execute({"op": "read_past", "args": {"tool": "codex", "session": "abc-1", "cwd": ""}}, allow_control=False)[0] is False
