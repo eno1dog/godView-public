@@ -1249,7 +1249,7 @@ def live_state(agents, now, last=None):
     rows = []
     for want in ("blocked", "working"):
         some = [a for a in agents if a.get("status") == want]
-        rows += [{"name": _live_name(a), "asks": want == "blocked", "since": int(now - (a.get("since_s") or 0))}
+        rows += [{"name": _live_name(a), "asks": want == "blocked", "since": int(now - (a.get("since_s") or 0)), "id": str(a.get("id") or "")[:120]}
                  for a in sorted(some, key=lambda a: -(a.get("since_s") or 0))]
     return {"waiting": sum(r["asks"] for r in rows), "working": sum(not r["asks"] for r in rows), "rows": rows[:4], "finished": last, "at": int(now)}
 
