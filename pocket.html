@@ -640,6 +640,7 @@ const readyNow=(age,seen,now,max)=>age!=null&&age<max&&seen<now-age-5;
 // </names>
 const TOOLNAME={claude:'Claude',codex:'Codex',opencode:'OpenCode'};
 function nameOf(a){
+  if(a.given)return a.given;
   const t=titleOf(a.name,a.cwd);if(t)return t;
   const p=projOf(a);return p&&p!=='~'&&p!=='?'?p:'untitled '+(TOOLNAME[a.tool]||a.tool||'shell')+' session';
 }
@@ -1903,11 +1904,18 @@ function rowMenu(id){
   $('#rowmenu-b').innerHTML=`<div class="rmn">${esc([projOf(a),machineOf(a),TOOLNAME[a.tool]||a.tool||'shell'].filter(Boolean).join(' · '))}</div>
     <button type="button" data-rm="open">open</button>
     ${isReady(a)?'<button type="button" data-rm="seen">mark as seen</button>':''}
+    ${isLive(a)?'<button type="button" data-rm="rename">rename</button>':''}
     <button type="button" data-rm="${hid?'unhide':'hide'}">${hid?'unhide on this phone':'hide on this phone'}</button>
     ${s==='blocked'?'<div class="rmn">It waits on you, so it stays in the list even if hidden.</div>':''}
     <div class="rmn">Hiding only tidies this phone's list. The session keeps running; gv and God View still show it.</div>`;
   $('#rowmenu').dataset.id=id;
   $('#rowmenu').classList.add('on');
+}
+async function renameAgent(a,label){
+  const remote=a.id.includes('/');
+  const r=await act(remote?'rename_session':'workspace_rename',remote?{pane:a.id,label}:{workspace:a.id.split(':')[0],label});
+  if(r.ok){a.given=label;renderList()}
+  toast(r.ok?`renamed to ${label}`:((r.d&&r.d.error)||'could not rename it'));
 }
 function rowMenuClose(){$('#rowmenu').classList.remove('on')}
 $('#rowmenu-x').onclick=rowMenuClose;
@@ -1915,6 +1923,14 @@ $('#rowmenu').addEventListener('click',e=>{
   if(e.target.id==='rowmenu'){rowMenuClose();return}
   const b=e.target.closest('[data-rm]');if(!b)return;
   const id=$('#rowmenu').dataset.id,a=agentOf(id),what=b.dataset.rm;
+  if(what==='rename'&&a){
+    haptic();
+    $('#rowmenu-b').innerHTML=`<div class="rmn">A name for this session, on every device and in gv.</div>
+      <input id="rowmenu-n" type="text" maxlength="60" autocapitalize="sentences" aria-label="new name" style="width:100%;font:inherit;font-size:16px;padding:10px;background:transparent;color:inherit;border:1px solid currentColor;border-radius:6px">
+      <button type="button" data-rm="name">save</button>`;
+    const i=$('#rowmenu-n');i.value=nameOf(a);i.focus();i.select();return;
+  }
+  if(what==='name'&&a){const label=$('#rowmenu-n').value.trim();rowMenuClose();if(label)renameAgent(a,label);return}
   haptic();rowMenuClose();
   if(!a)return;
   if(what==='open')openAgent(id,'read');

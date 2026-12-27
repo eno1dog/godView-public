@@ -700,7 +700,16 @@ function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clea
 
 /* ---------- data ---------- */
 const info=p=>{const sid=S.sessIds[p.pane_id];return sid?S.sess[sid]:null};
-function nameOf(p){const s=info(p);return (s&&s.title)||clean(p.terminal_title_stripped)||p.pane_id}
+// <given>
+/* the name a person gave a session: its workspace's label, unless that only repeats the folder (manager.given_name says the same) */
+function givenName(label,cwd,machine){
+  label=String(label||'').trim();const folder=String(cwd||'').replace(/\/+$/,'').split('/').pop().toLowerCase();
+  if(machine&&label.startsWith(machine+' / '))label=label.slice(machine.length+3).trim();
+  const plain=label.replace(/(\s+(claude|codex|opencode|shell))+$/i,'').trim().toLowerCase();
+  return ['','~','discovered',folder].includes(plain)||/^w\w{1,3}$/.test(plain)&&/\d/.test(plain)?'':label;
+}
+// </given>
+function nameOf(p){const s=info(p),g=p.discovered?'':givenName((S.wsInfo[p.workspace_id]||{}).label,p.cwd,p.machine);return g||(s&&s.title)||clean(p.terminal_title_stripped)||p.pane_id}
 function tokOf(p){const s=info(p);return s&&s.tokens?(s.tokens.in||0)+(s.tokens.out||0)+(s.tokens.reasoning||0):0}
 function activeKids(p){
   const sid=S.sessIds[p.pane_id];if(!sid)return 0;
@@ -873,6 +882,17 @@ function renderPast(){
   }
   if(!h)h='<div class="usub">no session matches the filter</div>';
   if(el.dataset.h!==h){el.innerHTML=h;el.dataset.h=h}
+}
+async function renameAgent(paneId){
+  if(SPEC)return;
+  const p=S.panes.find(x=>x.pane_id===paneId);if(!p)return;
+  if(p.discovered){toast('this terminal runs outside herdr: it has no name to change');return}
+  if(viewOnly(p)){toast(viewMsg(p));return}
+  let label=await ask({title:'Rename this session',who:nameOf(p)+' · '+p.pane_id,label:'Rename',input:true,ph:'new name, shown in gv, here and in the app'});
+  if(!label)return;
+  label=String(label).replace(/\s+/g,' ').slice(0,60);
+  const r=p.machine?await post('rename_session',{pane:p.pane_id,label}):await post('workspace_rename',{workspace:p.workspace_id,label});
+  toast(r.ok?'renamed to '+short(label,30):(r.d.error||'could not rename it'));setTimeout(poll,700);
 }
 async function removeAgent(paneId){
   if(SPEC)return;
@@ -1422,7 +1442,7 @@ async function refreshDrawer(force){
   if(sh&&refreshDrawer.shp!==p.pane_id){$('#d-conf').checked=false}
   if(!sh&&refreshDrawer.shp&&refreshDrawer.shp!==p.pane_id&&refreshDrawer.shs){$('#d-conf').checked=true}
   refreshDrawer.shp=p.pane_id;refreshDrawer.shs=sh;
-  $('#d-head').innerHTML=`<button class="x" id="d-close">esc</button>${isShell(p)?'':'<button class="x" id="d-chatv" style="margin-right:6px" title="open the chat view: read and reply like in its terminal (c)">chat</button>'}${viewOnly(p)?'':'<button class="x" id="d-jump" data-ctl style="margin-right:6px" title="bring this terminal window to the front (j)">jump</button><button class="x" id="d-int" data-ctl style="margin-right:6px" title="send Esc to this agent">interrupt</button><button class="x" id="d-term" data-ctl style="margin-right:6px" title="type directly into this terminal">terminal</button><button class="x" id="d-rm" data-ctl style="margin-right:6px" title="close this terminal">remove</button>'}<h3><span style="color:rgb(${COL[st]})">${GLY[st]}</span> ${esc(nameOf(p))}</h3><div class="meta"><span style="color:rgb(${COL[st]})">${st}</span><span>${esc(p.pane_id)}</span>${viewOnly(p)?`<span style="color:var(--blocked)">view-only · ${esc(p.machine||'outside herdr')}</span>`:p.remote?`<span style="color:var(--working)">via ${esc(p.machine)}</span>`:''}${s.model?`<span>${esc(s.model)}</span>`:''}${tokOf(p)?`<span>${kfmt(tokOf(p))} tok</span>`:''}</div><div class="meta" style="margin-top:2px">${esc((p.cwd||'').replace(/^\/Users\/[^/]+/,'~'))}</div>`;
+  $('#d-head').innerHTML=`<button class="x" id="d-close">esc</button>${isShell(p)?'':'<button class="x" id="d-chatv" style="margin-right:6px" title="open the chat view: read and reply like in its terminal (c)">chat</button>'}${viewOnly(p)?'':'<button class="x" id="d-jump" data-ctl style="margin-right:6px" title="bring this terminal window to the front (j)">jump</button><button class="x" id="d-int" data-ctl style="margin-right:6px" title="send Esc to this agent">interrupt</button><button class="x" id="d-term" data-ctl style="margin-right:6px" title="type directly into this terminal">terminal</button><button class="x" id="d-ren" data-ctl style="margin-right:6px" title="give this session a name, everywhere">rename</button><button class="x" id="d-rm" data-ctl style="margin-right:6px" title="close this terminal">remove</button>'}<h3><span style="color:rgb(${COL[st]})">${GLY[st]}</span> ${esc(nameOf(p))}</h3><div class="meta"><span style="color:rgb(${COL[st]})">${st}</span><span>${esc(p.pane_id)}</span>${viewOnly(p)?`<span style="color:var(--blocked)">view-only · ${esc(p.machine||'outside herdr')}</span>`:p.remote?`<span style="color:var(--working)">via ${esc(p.machine)}</span>`:''}${s.model?`<span>${esc(s.model)}</span>`:''}${tokOf(p)?`<span>${kfmt(tokOf(p))} tok</span>`:''}</div><div class="meta" style="margin-top:2px">${esc((p.cwd||'').replace(/^\/Users\/[^/]+/,'~'))}</div>`;
   $('#d-chat').href='/#/';
   const now=Date.now();
   if(force||!refreshDrawer.t||now-refreshDrawer.t>6000||refreshDrawer.p!==S.sel){
@@ -1533,6 +1553,7 @@ document.addEventListener('click',e=>{
   else if(e.target.id==='d-int')interrupt();
   else if(e.target.id==='d-jump')jumpTo(S.sel);
   else if(e.target.id==='d-rm')removeAgent(S.sel);
+  else if(e.target.id==='d-ren')renameAgent(S.sel);
   else if(e.target.id==='d-term')termOpen(S.sel);
   else if(e.target.id==='d-chatv')chatOpen(S.sel);
   else if(e.target.id==='m-rev')revoke();
@@ -3396,7 +3417,7 @@ function ncmdBody(p){
     b+=`<div class="need"><b>▲ needs approval</b> ${esc(short((pr.summary||[]).join(' · '),120))}${has('Allow once')||has('Reject')?`<div class="btns" data-ctl>${has('Allow once')?`<button class="btn-ok" data-perm="once" data-pane="${esc(p.pane_id)}" data-sig="${esc(pr.sig)}">Allow once</button>`:''}${has('Reject')?`<button data-perm="reject" data-pane="${esc(p.pane_id)}" data-sig="${esc(pr.sig)}">Reject</button>`:''}</div>`:''}</div>`;
   }
   if(ro)b+=`<div class="nm" style="white-space:normal">${esc(viewMsg(p))}</div>`;
-  else b+=`<div class="nr" data-ctl><input id="nc-in" maxlength="2000" placeholder="${st==='blocked'?'answer the request above first':isShell(p)?'run in this terminal…  ↵ run':'tell this agent…  ↵ send'}" ${st==='blocked'?'disabled':''}><button id="nc-go" class="btn-ok" ${st==='blocked'?'disabled':''}>send</button></div><div class="nb" data-ctl><button id="nc-int" title="send Esc to this agent">interrupt</button><button id="nc-term" title="type directly into this terminal">terminal</button><button id="nc-rm" title="close this terminal">remove</button><button id="nc-open">open</button></div>`;
+  else b+=`<div class="nr" data-ctl><input id="nc-in" maxlength="2000" placeholder="${st==='blocked'?'answer the request above first':isShell(p)?'run in this terminal…  ↵ run':'tell this agent…  ↵ send'}" ${st==='blocked'?'disabled':''}><button id="nc-go" class="btn-ok" ${st==='blocked'?'disabled':''}>send</button></div><div class="nb" data-ctl><button id="nc-int" title="send Esc to this agent">interrupt</button><button id="nc-term" title="type directly into this terminal">terminal</button><button id="nc-ren" title="give this session a name, everywhere">rename</button><button id="nc-rm" title="close this terminal">remove</button><button id="nc-open">open</button></div>`;
   return b;
 }
 function ncmdOpen(pane){
@@ -3433,6 +3454,7 @@ ncmd.addEventListener('click',e=>{
   else if(t.id==='nc-open'){const id=S.cmd;ncmdClose();select(id)}
   else if(t.id==='nc-int'){S.sel=S.cmd;interrupt()}
   else if(t.id==='nc-rm')removeAgent(S.cmd)
+  else if(t.id==='nc-ren')renameAgent(S.cmd)
   else if(t.id==='nc-term'){const id=S.cmd;ncmdClose();termOpen(id)}
 });
 ncmd.addEventListener('keydown',e=>{

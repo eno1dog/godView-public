@@ -122,14 +122,14 @@ class Shared:
                     "drafts": {k: {x: v[x] for x in ("text", "by", "rev")} for k, v in self._drafts.items()}}
 
 
-def signature(panes, prompts=None):
+def signature(panes, prompts=None, names=None):
     """What a list of agents shows that is worth telling a device about at once. Many agents put a moving spinner in
-    front of their title, so only its words count."""
-    out = []
+    front of their title, so only its words count. `names`: the workspaces, whose labels are the names people give."""
+    out, label = [], {w.get("workspace_id"): str(w.get("label") or "") for w in names or [] if isinstance(w, dict)}
     for p in panes or []:
         if isinstance(p, dict) and p.get("agent_status"):
             out.append((str(p.get("pane_id")), str(p.get("agent_status")), re.sub(r"^\W+", "", str(p.get("terminal_title") or p.get("title") or "")),
-                        p.get("revision") if p.get("agent_status") == "blocked" else None))
+                        p.get("revision") if p.get("agent_status") == "blocked" else None, label.get(p.get("workspace_id"), "")))
     return tuple(sorted(out, key=repr)), tuple(sorted((k, str(v.get("sig"))) for k, v in (prompts or {}).items()))
 
 

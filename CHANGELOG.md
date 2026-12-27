@@ -18,6 +18,7 @@
 - `GET /api/app/hello` tells an app that this is a God View hub, whether it takes sign-ins and, once signed in, what it can do.
 - `GET /api/app/sync` also says when each computer last spoke with the hub, for the lines on the app's globe.
 - A task left for later is never queued twice when the app has to ask again.
+- A name you give a session (its workspace's label) comes first in the app and on every page, and a rename shows everywhere at once. The phone page and the desktop page can rename too.
 
 ## 0.1.0
 

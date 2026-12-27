@@ -923,8 +923,9 @@ def live_signature():
     if not ok and not herdr_missing(d):
         return None
     now = time.time()
-    here = appsync.signature(d["result"]["snapshot"].get("panes")) if ok else ()
-    return here, tuple((name, now - rec["t"] <= STALE_S, appsync.signature(rec["data"].get("panes"))) for name, rec in sorted(MACHINES.items())), \
+    snap = d["result"]["snapshot"] if ok else {}
+    here = appsync.signature(snap.get("panes"), names=snap.get("workspaces")) if ok else ()
+    return here, tuple((name, now - rec["t"] <= STALE_S, appsync.signature(rec["data"].get("panes"), names=rec["data"].get("workspaces"))) for name, rec in sorted(MACHINES.items())), \
         appsync.signature([], remote_prompts())
 
 
@@ -1228,6 +1229,8 @@ LIVE_GAP_S = 4                        # at most one update in this many seconds
 
 
 def _live_name(a):
+    if a.get("given"):
+        return str(a["given"])[:40]
     name = str(a.get("name") or "")
     return re.sub(r"^\W+", "", name if name != a.get("id") and not re.fullmatch(r"(?i)\W*(claude( code)?|codex|opencode|oc)?", name) else str(a.get("workspace") or a.get("tool") or "agent"))[:40] or "agent"
 
