@@ -150,7 +150,7 @@ KEY_RE = re.compile(r"^(?:[a-z0-9]|enter|tab|esc|backspace|left|right|up|down|f(
                     r"(?:ctrl|alt|shift)\+[a-z0-9]|minus|plus|backtick)$")
 # Terminal UI chrome that is not "what the agent is doing" (OpenCode footer, borders, prompts).
 CHROME_RE = re.compile(r"^\s*\d{1,2}:\d{2}\s?[AaPp][Mm]\s*$|ctrl\+[a-z]|esc interrupt|^\s*(Build|Plan)\b.*·|▣|Parent up|^\S+ \(\d+ of \d+\)|^\s*[~/][^ ]*\s+[\d.]+K?\s|Allow once|^\s*[$%>]\s*$")
-LAST_CACHE = {}  # pane_id -> (revision, status, line)
+LAST_CACHE = {}  # pane_id -> (screen key, lines)
 POOL = ThreadPoolExecutor(max_workers=6)
 SOURCES = {"visible", "recent", "recent-unwrapped", "detection"}
 
@@ -340,13 +340,13 @@ def read_prompt(pane):
 
 
 def pane_last(p):
-    pid, rev, st = p["pane_id"], p.get("revision"), p.get("agent_status")
+    pid, key = p["pane_id"], beacon.screen_key(p, p.get("agent_status"), time.time())
     hit = LAST_CACHE.get(pid)
-    if hit and hit[0] == rev and hit[1] == st:
-        return pid, hit[2]
+    if hit and hit[0] == key:
+        return pid, hit[1]
     ok, d = herdr("pane", "read", pid, "--source", "recent-unwrapped", "--lines", "60", timeout=8)
     lines = tail_lines(d) if ok and isinstance(d, str) else []
-    LAST_CACHE[pid] = (rev, st, lines)
+    LAST_CACHE[pid] = (key, lines)
     return pid, lines
 
 
@@ -2293,7 +2293,7 @@ def wall_payload():
 
     def read(pid):
         p = panes[pid]
-        key = (p.get("revision"), p.get("agent_status")) if p.get("agent") else (int(time.time() // 2),)   # a plain terminal's revision never moves
+        key = beacon.screen_key(p, p.get("agent_status"), time.time()) if p.get("agent") else (int(time.time() // 2),)   # a plain terminal's revision never moves
         hit = SCREEN_CACHE.get(pid)
         if hit and hit[0] == key:
             return pid, hit[1]

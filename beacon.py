@@ -294,7 +294,7 @@ def collect(machine, st, snapshot=None, reader=None, now=None, control=False, se
         status = p.get("agent_status") if p.get("agent_status") in STATUSES else "unknown"
         if pid not in since or since[pid][0] != status:
             since[pid] = (status, now)
-        key = (p.get("revision"), status) if p.get("agent") else (int(now // 5),)          # a plain terminal's revision never moves: re-read it every few seconds
+        key = screen_key(p, status, now)
         if pid not in cache or cache[pid][0] != key:
             txt = reader(pid)
             cache[pid] = (key, tail_lines(txt), tail_lines(txt, SCREEN_LINES))
@@ -341,6 +341,14 @@ def collect(machine, st, snapshot=None, reader=None, now=None, control=False, se
 
 
 PROMPT_REREAD_S = 4
+
+
+def screen_key(p, status, now):
+    """While this stays the same, a pane's screen needn't be read again. herdr's revision alone won't do: some versions leave it at 0
+    for good, and the first line of a turn ("1s, 18 tokens") then stood there until the turn was over."""
+    if not p.get("agent"):
+        return (int(now // 5),)                                  # a plain terminal's revision never moves
+    return (p.get("revision"), status, int(now // (3 if status == "working" else 20)))
 
 
 def _clean_session(s):

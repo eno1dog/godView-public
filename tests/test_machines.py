@@ -41,12 +41,12 @@ def test_collect_tracks_state_age_and_caches_reads():
     st, reads = {}, []
     reader = lambda pid: reads.append(pid) or "line"   # noqa: E731
     beacon.collect("box", st, snapshot=SNAP, reader=reader, now=1000)
-    again = beacon.collect("box", st, snapshot=SNAP, reader=reader, now=1060)
-    assert len(reads) == 2 and again["panes"][0]["since_s"] == 60           # unchanged panes are not re-read
+    again = beacon.collect("box", st, snapshot=SNAP, reader=reader, now=1001)
+    assert len(reads) == 2 and again["panes"][0]["since_s"] == 1            # not re-read on every report
     changed = json.loads(json.dumps(SNAP))
     changed["panes"][0]["agent_status"] = "idle"
     third = beacon.collect("box", st, snapshot=changed, reader=reader, now=1100)
-    assert third["panes"][0]["since_s"] == 0 and third["panes"][1]["since_s"] == 100 and len(reads) == 3
+    assert third["panes"][0]["since_s"] == 0 and third["panes"][1]["since_s"] == 100 and len(reads) == 4      # both are, a while later
     gone = {"panes": [], "workspaces": []}
     beacon.collect("box", st, snapshot=gone, reader=reader, now=1200)
     assert st["since"] == {} and st["lines"] == {}
