@@ -1702,6 +1702,20 @@ def handoff_brief(row, messages, changes=None, screen=None, limit=3900):
     return text if len(text) <= limit else text[: limit - 20] + "\n… (cut short)"
 
 
+def switch_doubts(row, messages, home=False):
+    """Why gv should ask before another agent takes over a session: [] when nothing speaks against it."""
+    out, tool = [], row.get("tool", "agent")
+    if row.get("status") == "working":
+        out.append(f"{tool} is still working: both could edit the same files (s stops it)")
+    elif row.get("status") == "blocked":
+        out.append(f"{tool} is waiting on you: once answered, both could edit the same files")
+    if not any(_msg_text(m) for m in messages or []):
+        out.append("its conversation can't be read: the note would say little")
+    if home:
+        out.append("it works in your home folder, not in a project")
+    return out
+
+
 # ---------- the pet reacts to what happens: a commit, a failing test, a long quiet ----------
 FAIL_RE = re.compile(r"(\b\d+ failed\b|\bFAILED\b|Traceback \(most recent call last\)|AssertionError|\bTests?: .*\bfail|npm ERR!|error\[E\d+\])")
 

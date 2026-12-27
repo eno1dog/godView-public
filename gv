@@ -1337,30 +1337,48 @@ class App:
         self.msg = ""
         self.pager(f"timeline · {display_name(r)} ({short(self.cfg, r['machine'])}) · status for the last 3 hours, prompts and commits for the day", lines)
 
-    def do_handoff(self, r):
-        """Hand the session's task to another agent: pick it, read the brief, and a new session starts in the same folder with the brief."""
+    def do_handoff(self, r, tool=""):
+        """S: another agent takes over the session's task, in the same folder, with a note written for it. Pick the agent and it starts;
+        gv only asks when something could go wrong (switch_doubts). The old session stays open."""
         if r["view_only"]:
             self.msg = "view only"
             return
+        where = short(self.cfg, r["machine"])
         tools = self.machine_tools(r["machine"])
         coders = [t for t in AGENT_TOOLS if t != "hermes"]       # coding agents only (Hermes is a manager brain)
         ts = [t for t, v in tools.items() if v.get("installed") and t in coders] or coders
         ts = sorted(ts, key=lambda t: t == r["tool"])            # another agent first
-        tool, _ = self.pick(f"hand {display_name(r)}'s task to which agent on {short(self.cfg, r['machine'])}?", ts, lambda t: t + ("  (same agent, fresh context)" if t == r["tool"] else ""), query=False)
+        if tool and tool not in ts:
+            self.msg = f"{tool} isn't installed on {where}"
+            return
+        if not tool:
+            tool, _ = self.pick(f"switch {display_name(r)} to which agent on {where}? it starts right away with a handoff note", ts,
+                                lambda t: t + ("  (same agent, fresh context)" if t == r["tool"] else ""), query=False)
         if not tool:
             return
-        brief = gvtools.handoff_brief(r, self.chat_of(r), r.get("changes"), r.get("screen"))
         folder = (r.get("changes") or {}).get("top") or r.get("cwd") or ""
         if not folder:
             self.msg = "it doesn't say which folder it works in"
             return
-        lines = [f"{tool} starts in {folder} on {short(self.cfg, r['machine'])} with this brief:", ""] + \
-                [l[:72] for l in brief.splitlines()[:14]] + ["", "the old session stays (W wraps it up, x closes it)"]
-        if not self.confirm_card("hand-off", lines, yes="\n"):
+        self.msg = "writing the handoff note…"
+        self.draw()
+        self.scr.refresh()
+        messages = self.chat_of(r)
+        with self.lock:                                          # the list moved on while you chose and the chat was read
+            now_row = next((x for x in self.rows if x["id"] == r["id"]), None)
+        if not now_row or not self.same_session(r):
+            self.msg = "not switched: that session ended"
+            return
+        r = now_row
+        brief = gvtools.handoff_brief(r, messages, r.get("changes"), r.get("screen"))
+        doubts = gvtools.switch_doubts(r, messages, is_home_folder(folder))
+        if doubts and not self.confirm_card(f"switch to {tool}", doubts + ["", f"start {tool} in {folder[-50:]} anyway?"]):
+            self.msg = "not switched"
             return
         machine = r["machine"]
         body = {"machine": "" if machine == self.hub_name else machine, "mode": "existing", "path": folder, "tool": tool, "count": 1, "trust": True,
                 "prompt": brief}
+
         def then(agents, warn):
             if folder and not is_home_folder(folder):
                 gvtools.touch_recent(self.state, machine, folder)
@@ -2327,6 +2345,7 @@ class App:
                 ("h", "hide the session from the list (h again on it brings it back)"),
                 ("W", "wrap up: it logs progress, updates BACKLOG, commits (no push) and stops · asks first"),
                 ("l", "later: queue a task, sent when the session is free"), ("T", "timeline: its day in order (status, prompts, answers, commits)"),
+                ("S", "switch agent: another one takes over in the same folder, with a handoff note"),
                 ("V", "review: finished sessions you haven't looked at, oldest first (diff, push, send back, set aside)"),
                 ("F", "focus mode: only what needs you"), ("⌃\\", "inside a session: jump to the next one that needs you or is ready"),
                 ("tab", "show everything: hidden (◌), asleep and ⚙ background sessions; tab again goes back"), ("H", "health"), ("g", "God View in the browser"), ("q", "quit")]
@@ -4509,7 +4528,8 @@ class App:
             ("rules", "", "standing approvals: per project, exact prompt text, enforced by the hub · /rules · /rules add <project> <request>", lambda: self.do_rules(r)),
             ("later", "l", "queue a task for the highlighted session: sent when it's free · /later <task> · /later clear", lambda: r and self.do_later(r)),
             ("timeline", "T", "the highlighted session's day: status changes, your prompts, its answers, its commits", lambda: r and self.do_timeline(r)),
-            ("handoff", "", "hand its task to another agent (e.g. Claude out of limit → Codex): a brief is written for it", lambda: r and self.do_handoff(r)),
+            ("switch agent", "S", "another agent takes over (e.g. Claude out of limit → Codex), with a handoff note · /switch codex", lambda: r and self.do_handoff(r)),
+            ("handoff", "S", "the same as /switch: hand its task to another agent with a note", lambda: r and self.do_handoff(r)),
             ("focus", "F", "only what needs you and a big clock; F again leaves", lambda: (setattr(self, "focus_mode", not self.focus_mode), setattr(self, "sel", 0))),
             ("wrap up", "W", "ask the highlighted session to log progress, update its BACKLOG, commit (no push) and stop", lambda: r and self.do_wrap(r)),
             ("wrap all", "", "tick sessions and ask each to wrap up; each row then shows if it committed and what's left to push", self.do_wrap_all),
@@ -4584,6 +4604,10 @@ class App:
             return self.git_cmd(words[1], r)                      # /git commit <message>, /git log …
         if words and words[0].lower() == "later" and len(words) > 1 and r:
             return self.do_later(r, words[1])                     # /later <task>, /later clear
+        if words and words[0].lower() in ("switch", "handoff") and len(words) > 1 and r:
+            to = [t for t in AGENT_TOOLS if t != "hermes" and t.startswith(words[1].strip().lower())]
+            if to:
+                return self.do_handoff(r, to[0])                  # /switch codex
         if words and words[0].lower() == "pet" and len(words) > 1 and words[1].lower().startswith("name"):
             return self.name_pet(words[1][4:])                    # /pet name Biscuit
         if words and words[0].lower() == "pet" and len(words) > 1 and words[1].strip().lower() in list(gvtools.PET_NAMES) + ["off"]:
@@ -4774,6 +4798,8 @@ class App:
             self.do_later(r)
         elif k == "T" and r:
             self.do_timeline(r)
+        elif k == "S" and r:
+            self.do_handoff(r)
         elif k == "V":
             self.do_review()
         elif k == "F":
