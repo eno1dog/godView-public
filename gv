@@ -1692,13 +1692,27 @@ class App:
             time.sleep(1.5)                                       # the reporters push changes within ~1 s; keep up with them
 
     def load_limits(self):
-        """Plan limits: Claude (from the status line), Codex here and on the machines in codex_limits (from their own logs)."""
+        """Plan limits: Claude (from the status line), Codex here and on the machines in codex_limits (from their own logs).
+        A reading that can't be had right now (the computer is asleep, ssh is slow) shows the last one, older by the time since."""
         who = self.cfg.get("codex_owner") or {}
-        items = [("claude", gvtools.claude_limits()), (f"codex·{who['']}" if who.get("") else "codex", gvtools.codex_limits())]
+        kept = self.__dict__.setdefault("limits_kept", {})
+        now = time.time()
+
+        def keep(label, got):
+            if got:
+                kept[label] = (now, got)
+                return got
+            if label in kept:
+                t, old = kept[label]
+                return {**old, "age": (old.get("age") or 0) + (now - t)}
+            return None
+        items = [("claude", keep("claude", gvtools.claude_limits())),
+                 (f"codex·{who['']}" if who.get("") else "codex", keep("codex", gvtools.codex_limits()))]
         for m in self.cfg["codex_limits"]:
             host = self.cfg["ssh"].get(m)
             if host:
-                items.append((f"codex·{who.get(m) or short(self.cfg, m)}", gvtools.codex_limits_remote(host)))
+                label = f"codex·{who.get(m) or short(self.cfg, m)}"
+                items.append((label, keep(label, gvtools.codex_limits_remote(host))))
         self.limits = items
 
     def visible(self):

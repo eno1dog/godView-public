@@ -93,3 +93,19 @@ def test_codex_accounts_are_named_by_whose_they_are(monkeypatch):
     gv.App.load_limits(a)
     assert [n for n, _ in a.limits] == ["claude", "codex·Ann", "codex·Bo"]
     assert "weekly" in gv.limit_warning(a.limits, "codex")            # the warning still finds them by the tool's name
+
+
+def test_a_reading_that_cannot_be_had_shows_the_last_one_older(monkeypatch):
+    got = {"week": (40.0, "2d"), "age": 10.0}
+    monkeypatch.setattr(gvtools, "claude_limits", lambda: None)
+    monkeypatch.setattr(gvtools, "codex_limits", lambda: None)
+    box = [got]
+    monkeypatch.setattr(gvtools, "codex_limits_remote", lambda host: box[0])
+    a = app(codex_limits=["mac-studio"], ssh={"mac-studio": "st"}, codex_owner={"mac-studio": "Bo"})
+    clock = [1000.0]
+    monkeypatch.setattr(gv.time, "time", lambda: clock[0])
+    gv.App.load_limits(a)
+    box[0], clock[0] = None, 1300.0                                   # the next try fails five minutes later
+    gv.App.load_limits(a)
+    assert a.limits[2][0] == "codex·Bo" and a.limits[2][1]["week"] == (40.0, "2d") and a.limits[2][1]["age"] == 310.0
+    assert a.limits[0][1] is None                                      # never had one: still unread
