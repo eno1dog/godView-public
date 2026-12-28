@@ -108,6 +108,9 @@ def _app():
                 raise gv.HubError("404")
             sent.append((path, body["pet"]))
             return {"ok": True}
+
+        def get(self, path):
+            raise gv.HubError("404")                                          # no inbox: only asked for when no other gv runs here
     app.hub = H()
     return app, sent, H
 
