@@ -26,6 +26,8 @@ import transcripts
 import previews
 import pulls
 import projects
+import files
+import groups
 import servicestatus
 import sites
 import undo
@@ -323,6 +325,9 @@ def collect(machine, st, snapshot=None, reader=None, now=None, control=False, se
                 ch = None
             if ch:
                 pane["changes"] = ch
+        main = groups.main_folder(p.get("cwd")) if p.get("agent") else ""
+        if main:
+            pane["main"] = main
         sid = pane_sid(p)
         if sid:
             pane["session_id"] = str(sid)[:80]        # survives the trip so the hub can tell a pane from its view-only twin
@@ -534,6 +539,8 @@ def clean_machine(d):
                 panes[-1]["session_id"] = sid
             if _clean_prompt(p.get("prompt")):
                 panes[-1]["prompt"] = _clean_prompt(p["prompt"])
+            if isinstance(p.get("main"), str) and p["main"].startswith("/") and p["main"].isprintable():
+                panes[-1]["main"] = p["main"][:1000]                 # the checkout its git worktree belongs to
             if _clean_changes(p.get("changes")):
                 panes[-1]["changes"] = _clean_changes(p["changes"])
         ws = [{"workspace_id": str(w["workspace_id"])[:32], "label": str(w.get("label", ""))[:60], "number": int(w.get("number", 99))}
@@ -1031,6 +1038,13 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
             if not allow_create:
                 return False, "starting sessions is not enabled on that computer (start its reporter with --allow-create)"
             return resume_session(str((args or {}).get("session") or ""), herdr=herdr)
+        if op in files.LOOK | files.CHANGE:                                             # this computer's files, for the app (see files.py)
+            if not allow_control:
+                return False, "looking at files is not enabled on that computer (start its reporter with --allow-control)"
+            if op in files.CHANGE and not allow_create:
+                return False, "changing files is not enabled on that computer (start its reporter with --allow-create)"
+            ok, said = files.run(op, args if isinstance(args, dict) else {}, home)
+            return ok, json.dumps(said) if ok else said
         if op in ("list_dirs", "create_project", "add_session"):                        # making projects is its own permission, separate from controlling agents
             if not allow_create:
                 return False, "creating projects is not enabled on that computer (start its reporter with --allow-create)"

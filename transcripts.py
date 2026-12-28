@@ -195,6 +195,9 @@ def _claude_items(r):
         for s in texts:
             if isinstance(s, str) and not _skip_user_text(s):
                 out.append((r.get("uuid") or id(r), "user", tm, {"t": "text", "text": redact(s.strip())[:TEXT_MAX]}))
+        for x in c if isinstance(c, list) else []:           # only that a step failed, never what it printed
+            if isinstance(x, dict) and x.get("type") == "tool_result" and x.get("is_error") is True and x.get("tool_use_id"):
+                out.append((None, "failed", tm, {"t": "failed", "call": str(x["tool_use_id"])}))
         return out
     key = m.get("id") or r.get("uuid")
     for x in c or []:
@@ -203,7 +206,7 @@ def _claude_items(r):
         if x.get("type") == "text" and (x.get("text") or "").strip():
             out.append((key, "assistant", tm, {"t": "text", "text": redact(x["text"].strip())[:TEXT_MAX]}))
         elif x.get("type") == "tool_use":
-            out.append((key, "assistant", tm, {"t": "tool", "name": str(x.get("name", "tool"))[:40], "summary": _label(x.get("input"))}))
+            out.append((key, "assistant", tm, {"t": "tool", "name": str(x.get("name", "tool"))[:40], "summary": _label(x.get("input")), "_call": x.get("id")}))
     return out
 
 
@@ -221,7 +224,7 @@ def _codex_items(r):
         return out
     if pt in ("function_call", "custom_tool_call", "local_shell_call"):
         inp = p.get("arguments") if pt == "function_call" else p.get("input") if pt == "custom_tool_call" else p.get("action")
-        item = {"t": "tool", "name": str(p.get("name") or "shell")[:40], "summary": _label(inp)}
+        item = {"t": "tool", "name": str(p.get("name") or "shell")[:40], "summary": _label(inp), **({"_call": p["call_id"]} if p.get("call_id") else {})}
         try:
             where = json.loads(inp) if isinstance(inp, str) else inp
             where = (where.get("workdir") or where.get("working_directory")) if isinstance(where, dict) else None
@@ -230,6 +233,12 @@ def _codex_items(r):
         if isinstance(where, str) and where:
             item["dir"] = where[:300]                        # the folder it ran in: Codex says it apart from the command
         return [("turn", "assistant", tm, item)]
+    if pt in ("function_call_output", "custom_tool_call_output") and p.get("call_id"):
+        said = p.get("output")
+        said = said if isinstance(said, str) else json.dumps(said) if said else ""
+        code = re.search(r'(?:Process exited with code|"exit_code":|Exit code:)\s*(-?\d+)', said[:3000])
+        if code and code[1] != "0":
+            return [(None, "failed", tm, {"t": "failed", "call": str(p["call_id"])})]
     return []
 
 
@@ -238,8 +247,15 @@ PARSERS = {"claude": _claude_items, "codex": _codex_items}
 
 def _group(rows):
     """Consecutive items of one role become one message (a Claude reply is spread over many records)."""
-    msgs = []
+    msgs, calls = [], {}
     for key, role, tm, item, at in rows:
+        if role == "failed":                                 # marks the step it belongs to, if that is here too
+            if item["call"] in calls:
+                calls[item["call"]]["bad"] = True
+            continue
+        if "_call" in item:
+            item = dict(item)
+            calls[item.pop("_call")] = item
         last = msgs[-1] if msgs else None
         if last and last["role"] == role and (role == "assistant" or last["_k"] == key):
             last["items"].append(item)

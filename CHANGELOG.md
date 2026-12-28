@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Projects: a name, its folders on any computer, and the chats about it, kept by the hub so every screen shows the same (`GET`/`POST /api/groups`). A chat belongs to the project whose folder it works in, also from a git worktree of it, unless somebody put it elsewhere. Folders that look like one project are suggested.
+- Files on every computer that reports (`/api/files`): look, make a folder, move, rename, put in the computer's own bin, and copy to another computer. Only inside the home folder; hidden files, system folders and files that look like keys stay closed; nothing is overwritten. Looking needs a reporter with `--allow-control`, changing one with `--allow-create`, and both need the reporter to be updated.
+- An agent that may be stuck is marked, and announced once: the same step again and again, one failure after another, or nothing new for a long time. New alert event `stuck`.
+- Chats say which steps failed (`bad`), never what they printed.
 - 22 more themes for gv and the web page (45 in all), added after Synthwave 84. Ids are saved in settings, so they stay fixed.
 - gv: a plan-limit reading that can't be had right now (a computer asleep, a slow ssh) shows the last one, with its age growing, and not "?".
 - Plan limits: the hub counts the time left on from gv's last report, and a window that ended meanwhile reads 0%, so the app and other displays stay right while gv is closed.

@@ -520,7 +520,7 @@ def _conv_item(d):
         return {"t": "reasoning", "text": transcripts.redact(d["text"].strip())[:1500]}
     if t == "tool":
         return {"t": "tool", "name": str(d.get("tool") or d.get("name") or "tool")[:40],
-                "summary": transcripts.redact(_tool_label(d.get("state")))[:160]}
+                "summary": transcripts.redact(_tool_label(d.get("state")))[:160], **({"bad": True} if (d.get("state") or {}).get("status") == "error" else {})}
     if t == "patch":
         files = [os.path.basename(f) for f in (d.get("files") or []) if isinstance(f, str)]
         return {"t": "patch", "files": files[:8], "n": len(files)}

@@ -54,7 +54,10 @@ import projects  # noqa: E402
 import chatsearch  # noqa: E402
 import pulls  # noqa: E402
 import limits
+import files
+import groups
 import pictures
+import stuck
 import homecheck  # noqa: E402
 import sites
 import servicestatus  # noqa: E402
@@ -129,6 +132,7 @@ AUTH_RECORD = None
 SESSIONS = auth.Sessions()
 DEVICES = auth.Devices()           # phones and tablets signed in with the app
 NAMED = appsync.Named()
+GROUPS = groups.Groups()
 SHARED = appsync.Shared()          # what those devices keep the same: read, hidden, half-written messages
 LIMITER = auth.LoginLimiter()
 from urllib.parse import parse_qs as _pq  # noqa: E402
@@ -257,7 +261,7 @@ def release_action(rid):
 
 HEALTH_LOCK = threading.Lock()
 HEALTH = {"started": time.time(), "tasks": {}, "loop_errors": {}}
-HEALTH_MAX_AGE = {"sample": 45, "watch": 180, "loops": 90, "blocked": 180, "finished": 30, "ideas": 180, "ideas_daily": 90100}
+HEALTH_MAX_AGE = {"sample": 45, "watch": 180, "loops": 90, "blocked": 180, "stuck": 900, "finished": 30, "ideas": 180, "ideas_daily": 90100}
 
 
 def health_record(name, ok, error=None, now=None):
@@ -1195,6 +1199,50 @@ def finished_tick(now=None):
         PUSH.notify_event("finished", key, name=r["name"], workspace=r["workspace"], machine=r["machine"], now=now)
 
 
+STUCK = {}                            # agent id -> {"kind", "why", "t", "fine"}: working, but maybe not getting anywhere (see stuck.py)
+STUCK_LOOK = {}                       # agent id -> {"since", "at"}: when it began to work, and when it was last looked at
+STUCK_EVERY_S, STUCK_AT_ONCE = 150, 4
+
+
+def stuck_tick(now=None, rows=None, chat=None):
+    """Look at a few of the agents that have been working for a while. Tells the person once each time one seems stuck, and only that."""
+    now = now if now is not None else time.time()
+    rows = rows if rows is not None else later_rows()
+    for k in [k for k in STUCK_LOOK if (rows.get(k) or ("",))[0] != "working"]:
+        STUCK_LOOK.pop(k, None)
+        STUCK.pop(k, None)
+    for k, r in rows.items():
+        if r[0] == "working":
+            STUCK_LOOK.setdefault(k, {"since": now, "at": 0.0})
+    with LOOP_LOCK:
+        looping = {f"{x['machine']}/{x['pane']}" if x["machine"] else x["pane"] for x in LOOPS.values() if x["state"] == "running"}
+    due = sorted((k for k, v in STUCK_LOOK.items() if now - v["since"] >= stuck.AFTER_S and now - v["at"] >= STUCK_EVERY_S and k not in looping), key=lambda k: STUCK_LOOK[k]["at"])
+    for key in due[:STUCK_AT_ONCE]:
+        look = STUCK_LOOK.get(key)
+        if look is None:
+            continue
+        look["at"] = now
+        st, body = (chat or chat_view)({"pane": [key]})
+        if st != 200 or not isinstance(body, dict):
+            continue
+        up = body.get("updated")
+        found = stuck.look(body.get("messages"), now, up / 1000 if isinstance(up, (int, float)) else None, look["since"])
+        old = STUCK.get(key)
+        if not found:
+            if old:
+                STUCK.pop(key, None)
+                SHARED.touch()
+            continue
+        if old:
+            old.update(found)                              # the same trouble goes on: said once
+            continue
+        STUCK[key] = {**found, "t": now, "fine": False}
+        SHARED.touch()
+        if not SHARED.is_snoozed(key, now):
+            machine, _, pid = key.rpartition("/")
+            PUSH.notify_event("stuck", key, name=NAMED.view().get(key) or "", workspace=os.path.basename(rows[key][1]), machine=machine or gitview.machine_name(), now=now)
+
+
 HELD = {}                             # (event, agent id) -> an alert that only went to the device in use
 HELD_AFTER_S = 60                     # after you put that device down, this long to have dealt with it
 
@@ -1609,10 +1657,137 @@ ENDING = {}                        # pane id -> when an End was accepted: lists 
 ENDING_S = 600
 
 
+def group_panes():
+    """Every open session as groups.py wants it."""
+    me, ok_d = gitview.machine_name(), herdr("api", "snapshot")
+    here = ok_d[1]["result"]["snapshot"]["panes"] if ok_d[0] and isinstance(ok_d[1], dict) else []
+    out = [{"id": p["pane_id"], "machine": me, "cwd": p.get("cwd") or "", "main": groups.main_folder(p.get("cwd"))} for p in here if p.get("agent") and not p.get("restore_error")]
+    for m, rec in list(MACHINES.items()):
+        out += [{"id": f"{m}/{p['pane_id']}", "machine": m, "cwd": p.get("cwd") or "", "main": p.get("main") or ""} for p in rec["data"]["panes"] if p.get("agent") not in (None, "", "shell")]
+    return out
+
+
+def groups_view():
+    panes = group_panes()
+    out = GROUPS.view(panes)
+    known = [(p["machine"], p["main"] or p["cwd"]) for p in panes]
+    try:
+        known += [(p.get("machine") or gitview.machine_name(), p.get("path") or p.get("cwd") or "") for p in projects_now() if not p.get("build")]
+    except Exception:                                      # suggestions are an extra
+        pass
+    return {**out, "rev": SHARED.view()["rev"], "suggested": groups.suggest([k for k in known if k[1] and "/gv-worktrees/" not in k[1]], out["groups"])}
+
+
+def groups_change(b):
+    """(status, body) for one change to the projects: save, delete, or put a chat in one."""
+    try:
+        op = b.get("op")
+        if op == "save":
+            gid = GROUPS.save(b.get("id"), b.get("name"), b.get("folders"))
+            return 200, {"ok": True, "id": gid, **groups_view()}
+        if op == "delete":
+            GROUPS.delete(b.get("id"))
+            return 200, {"ok": True, **groups_view()}
+        if op == "put":
+            p = next((x for x in group_panes() if x["id"] == b.get("pane")), None)
+            if not p:
+                return 404, {"ok": False, "error": "that session is not open any more"}
+            GROUPS.put(p["id"], b.get("group"), p["cwd"])
+            return 200, {"ok": True, **groups_view()}
+        return 400, {"ok": False, "error": "op must be save, delete or put"}
+    except groups.GroupError as e:
+        return 400, {"ok": False, "error": str(e)}
+    except OSError:
+        return 500, {"ok": False, "error": "the hub could not save that"}
+
+
+# ---------- files on every computer (files.py does the work, on the computer they are on) ----------
+def file_op(machine, op, args, wait=20):
+    """(status, answer) of one request about the files of a computer."""
+    if not machine or machine == gitview.machine_name():
+        ok, said = files.run(op, args)
+        return (200, said) if ok else (409, {"error": said})
+    rec = MACHINES.get(machine)
+    if not rec:
+        return 404, {"error": "unknown computer"}
+    if not rec["data"].get("control"):
+        return 403, {"error": f"{machine} only shows its sessions: start its reporter with --allow-control to see its files"}
+    if time.time() - rec["t"] > STALE_S:
+        return 409, {"error": f"{machine} is not reporting right now"}
+    if machine in starts.RELAY_MACHINES and op in files.CHANGE:
+        return 403, {"error": starts.relay_why(machine)}
+    r, err, status = _remote_chat(machine, op, {"pane": "w0:p0", **args}, wait)
+    if err:
+        return (409, {"error": f"{machine}'s reporter is too old for this: update it"}) if "is not allowed" in err or "bad pane id" in err else (409 if status == 502 else status, {"error": err})
+    return 200, r
+
+
+def file_bytes(machine, path, ask=None):
+    """(bytes, None) of a whole file, or (None, why not)."""
+    ask = ask or file_op
+    st, first = ask(machine, "file_part", {"path": path, "at": 0})
+    if st != 200:
+        return None, first.get("error") or "that file can't be read"
+    try:
+        size, when, data = first["size"], first["time"], [base64.b64decode(first["data"])]
+        if not isinstance(size, int) or not 0 <= size <= files.SEND_MAX:
+            return None, "that computer sent something unreadable"
+        with ThreadPoolExecutor(4) as pool:
+            for st, r in pool.map(lambda at: ask(machine, "file_part", {"path": path, "at": at}), range(files.PART, size, files.PART)):
+                if st != 200:
+                    return None, r.get("error") or "that file can't be read"
+                if r.get("time") != when:
+                    return None, "that file changed while it was sent, try again"
+                data.append(base64.b64decode(r["data"]))
+    except (KeyError, TypeError, ValueError):
+        return None, "that computer sent something unreadable"
+    whole = b"".join(data)
+    return (whole, None) if len(whole) == size else (None, "that file changed while it was sent, try again")
+
+
+def file_send(machine, path, to, folder, ask=None):
+    """Copy a file to a folder on another computer. The original stays."""
+    ask = ask or file_op
+    data, why = file_bytes(machine, path, ask)
+    if data is None:
+        return 409, {"error": why}
+    fid, name = secrets.token_urlsafe(12), os.path.basename(path)
+    for at in range(0, max(1, len(data)), files.PART):
+        piece = data[at:at + files.PART]
+        st, r = ask(to, "file_put", {"id": fid, "at": at, "data": base64.b64encode(piece).decode(), "folder": folder, "name": name, "last": at + files.PART >= len(data)})
+        if st != 200:
+            return st, r
+    return 200, r
+
+
+def sessions_in(machine, path):
+    """Who works in this folder, or below it, right now."""
+    return [p["id"] for p in group_panes() if p["machine"] == (machine or gitview.machine_name()) and groups.inside(p["cwd"], path)]
+
+
+def file_change(b):
+    """(status, body): one change to files, asked for in the app."""
+    machine, op = str(b.get("machine") or ""), b.get("op")
+    args = {k: b[k] for k in ("path", "folder", "name") if isinstance(b.get(k), str)}
+    if op != "send" and any(starts.is_protected(x) for x in (args.get("path"), args.get("folder")) if x) or op == "send" and starts.is_protected(args.get("folder") or ""):
+        return 403, {"ok": False, "error": "that folder is protected: nothing is changed there from here"}
+    if op in ("move", "trash") and sessions_in(machine, args.get("path") or "\0"):
+        return 409, {"ok": False, "error": "a session works in that folder: end it first"}
+    if op == "send":
+        st, r = file_send(machine, args.get("path") or "", str(b.get("to") or ""), args.get("folder") or "")
+    elif op in ("mkdir", "move", "trash"):
+        st, r = file_op(machine, "file_" + op, args)
+    else:
+        return 400, {"ok": False, "error": "op must be mkdir, move, trash or send"}
+    return (200, {"ok": True, **r}) if st == 200 else (st, {"ok": False, "error": r.get("error") or "that didn't work"})
+
+
 def forget_pane(pane):
     """An agent is being ended. Forget what is kept about its pane id (hidden, snoozed, read, drafts, its name, tasks queued for it)."""
     SHARED.forget(pane)
     NAMED.forget(pane)
+    GROUPS.forget(pane)
+    STUCK.pop(pane, None)
     try:
         LATER.remove(pane)
     except Exception:
@@ -2320,7 +2495,7 @@ def ideas_tick():
 
 def watch_forever():
     while True:
-        for name, f in (("watch", watch_tick), ("blocked", blocked_tick), ("ideas", ideas_tick), ("ideas_daily", ideas_daily)):
+        for name, f in (("watch", watch_tick), ("blocked", blocked_tick), ("stuck", stuck_tick), ("ideas", ideas_tick), ("ideas_daily", ideas_daily)):
             try:
                 f()
                 health_record(name, True)
@@ -2423,6 +2598,8 @@ def wall_payload():
     for a in agents:
         a["screen"] = screens.get(a["id"], [])
         a["loop"] = active.get(a["id"])
+        if a["id"] in STUCK and a.get("status") == "working" and not STUCK[a["id"]]["fine"]:
+            a["stuck"] = {k: STUCK[a["id"]][k] for k in ("kind", "why", "t")}
         if "/" in a["id"]:
             a["changes"] = changes.get(a["id"])
         elif a.get("cwd") and a.get("tool") in ("claude", "codex", "opencode"):
@@ -3347,7 +3524,7 @@ def talk_view(now=None):
 
 
 APP_API = 1                           # goes up only when an older app could no longer work with this hub
-APP_FEATURES = ("sync", "push", "live", "later", "pet", "resume", "repos", "photo", "front", "talk", "shared", "later_handover", "commands", "sites", "search", "pulls", "undo", "end", "pane_names", "later_at", "carry_on", "pictures")
+APP_FEATURES = ("sync", "push", "live", "later", "pet", "resume", "repos", "photo", "front", "talk", "shared", "later_handover", "commands", "sites", "search", "pulls", "undo", "end", "pane_names", "later_at", "carry_on", "pictures", "groups", "files", "stuck")
 
 
 def enqueue_command(machine, op, args):
@@ -4193,6 +4370,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(*agent_repos(parse_qs(u.query).get("pane", [""])[0]))
         if u.path == "/api/app/pulls":                    # open pull requests and their checks
             return self._send(*all_pulls())
+        if u.path == "/api/groups":                       # projects: a name, its folders and its chats
+            return self._send(200, groups_view())
+        if u.path in ("/api/files", "/api/files/text", "/api/files/raw"):
+            q = parse_qs(u.query)
+            machine, path = q.get("machine", [""])[0], q.get("path", ["~"])[0]
+            if u.path.endswith("/raw"):
+                data, why = file_bytes(machine, path)
+                audit("file_get", {"machine": machine[:40], "path": path[:200], "ok": int(data is not None)}, self)
+                return self._send(200, data, "application/octet-stream") if data is not None else self._send(409, {"error": why})
+            return self._send(*file_op(machine, "file_text" if u.path.endswith("/text") else "file_list", {"path": path}))
         if u.path == "/api/app/pictures":                 # the pictures a session's agent made
             return self._send(*agent_pictures(parse_qs(u.query).get("pane", [""])[0]))
         if u.path == "/api/app/picture":                  # one of them
@@ -4704,6 +4891,28 @@ class Handler(BaseHTTPRequestHandler):
             st, body = merge_pull(b)
             audit("merge_pull", {"repo": str(b.get("repo") or "")[:140], "number": b.get("number"), "ok": int(st == 200)}, self)
             return self._send(st, body)
+        if self.path == "/api/groups":
+            b = self._read_json()
+            if not isinstance(b, dict):
+                return self._send(400, {"ok": False, "error": "bad request"})
+            st, body = groups_change(b)
+            audit("project_" + str(b.get("op"))[:8], {"name": str(b.get("name") or b.get("pane") or b.get("id") or "")[:80], "ok": int(st == 200)}, self)
+            return self._send(st, body)
+        if self.path == "/api/files":
+            b = self._read_json()
+            if not isinstance(b, dict):
+                return self._send(400, {"ok": False, "error": "bad request"})
+            st, body = file_change(b)
+            audit("file_" + str(b.get("op"))[:8], {"machine": str(b.get("machine") or "")[:40], "path": str(b.get("path") or b.get("folder") or "")[:200],
+                                                   "to": (str(b.get("to") or "") + ":" + str(b.get("folder") or b.get("name") or ""))[:200], "ok": int(st == 200)}, self)
+            return self._send(st, body)
+        if self.path == "/api/app/stuck":                 # "it's fine": say nothing more about it for this turn
+            b = self._read_json()
+            hit = STUCK.get(b.get("pane")) if isinstance(b, dict) and isinstance(b.get("pane"), str) else None
+            if hit:
+                hit["fine"] = True
+                SHARED.touch()
+            return self._send(200, {"ok": True})
         if self.path == "/api/app/site":
             return self._app_site()
         if self.path == "/api/app/resume":
@@ -5693,7 +5902,7 @@ def main():
     ap.add_argument("--auth", action="store_true", help="require the password even on loopback")
     ap.add_argument("--set-password", action="store_true", help="set the login password and exit")
     args = ap.parse_args()
-    global AUTH_ON, AUTH_RECORD, LOCAL_TRUSTED, SESSIONS, DEVICES, SHARED, LATER, NAMED
+    global AUTH_ON, AUTH_RECORD, LOCAL_TRUSTED, SESSIONS, DEVICES, GROUPS, SHARED, LATER, NAMED
     if args.set_password:
         sys.exit(auth.set_password_interactive())
     SESSIONS = auth.Sessions(path=auth.sessions_path())     # kept on disk: a remembered phone stays signed in across restarts
@@ -5701,6 +5910,7 @@ def main():
     DEVICES = auth.Devices(path=auth.devices_path(), record=AUTH_RECORD)
     SHARED = LIVE.shared = appsync.Shared(DATA / "app_shared.json")
     NAMED = appsync.Named(DATA / "app_names.json")
+    GROUPS = groups.Groups(DATA / "app_groups.json", SHARED.touch)
     LATER = later.Later(DATA / "app_later.json", SHARED.touch)
     problem = auth.check_bind(args.bind, args.auth, AUTH_RECORD is not None)
     if problem:

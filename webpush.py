@@ -32,12 +32,13 @@ BACKOFF_S = (0.5, 1.5)
 DEFAULT_SUBJECT = "mailto:godview@example.com"
 LEGACY_SUBJECTS = {"mailto:godview@localhost"}          # Apple rejects this with 403 BadJwtToken
 
-EVENTS = ("blocked", "finished", "loop", "computer", "service", "idea", "review")
-APP_DEFAULT_EVENTS = ("blocked", "finished")                       # a phone with the app chooses its own; this is what its switch promises
+EVENTS = ("blocked", "finished", "stuck", "loop", "computer", "service", "idea", "review")
+APP_DEFAULT_EVENTS = ("blocked", "finished", "stuck")                       # a phone with the app chooses its own; this is what its switch promises
 DEFAULT_EVENTS = ("blocked", "loop", "computer", "service", "review")   # ideas and finished work are opt-in: noisy as pushes
 EVENT_DELIVERY = {                                      # event -> (TTL seconds, Urgency)
     "blocked": (4 * 3600, "high"),
     "finished": (4 * 3600, "high"),
+    "stuck": (2 * 3600, "high"),
     "loop": (12 * 3600, "high"),
     "computer": (6 * 3600, "high"),
     "service": (12 * 3600, "high"),
@@ -186,6 +187,9 @@ def event_payload(event, key, name="", workspace="", detail="", machine="", gene
     if event == "finished":
         who = _join([name_s, ws_s, machine_s])
         out["title"], out["body"] = "Finished", who or "An agent finished"
+        out["url"], out["pane"] = url or "/godview#sel=" + urllib.parse.quote(key, safe=""), key
+    elif event == "stuck":
+        out["title"], out["body"] = "May be stuck", _join([name_s, ws_s, machine_s]) or "An agent may be stuck"
         out["url"], out["pane"] = url or "/godview#sel=" + urllib.parse.quote(key, safe=""), key
     elif event == "loop":
         low = detail_s.lower()
