@@ -18,6 +18,7 @@ import curses
 import json
 import os
 import plistlib
+import random
 import re
 import shlex
 import socket
@@ -1141,7 +1142,7 @@ class App:
             if ch.get("head"):
                 prev = self.prev_heads.get(key)
                 if prev and prev[0] != ch["head"] and (ch.get("commits_today") or 0) >= prev[1]:
-                    self.pet_event = ("dance", now + 8)
+                    self.pet_play(random.choice(gvtools.petmoves.PARTY), quiet=True)
                 self.prev_heads[key] = (ch["head"], ch.get("commits_today") or 0)
             fl = gvtools.failure_lines(r.get("screen") or [])
             sig = hash(tuple(fl[-3:])) if fl else None
@@ -1462,6 +1463,7 @@ class App:
         self.cheer_until = time.time() + 12
         self.sparkle_until = time.time() + 12
         gvtools.save_state(self.state)
+        self.pet_play("party", quiet=True)
 
     def pet_sync(self, now):
         """Tell the hub about the pet, the plan limits and the theme when any of them changes (and every 10 minutes), so a
@@ -1499,6 +1501,38 @@ class App:
         if ms:
             self.level_up(ms)
         return took
+
+    def pet_play(self, name, quiet=False):
+        """The pet does a move, here and (through the hub) in the app at the same time. `quiet`: not asked for, so it isn't announced."""
+        moves = gvtools.petmoves.MOVES
+        if name not in moves:
+            name = random.choice(list(moves))
+        self.pet_show = {"move": name, "t": time.time(), "own": False}
+        if not quiet:
+            self.msg = f"{self.state.get('pet_name') or self.state.get('pet', 'cat')}: {moves[name][1]}"
+        self.pet_told = time.time()
+
+        def tell():
+            try:
+                self.hub.post("/api/pet/move", {"move": name}, timeout=10)
+            except HubError:                                  # an older hub: only here, then
+                pass
+        threading.Thread(target=tell, daemon=True).start()
+
+    def pet_watch(self, show):
+        """What the hub says the pet is up to, on this computer's clock. Its own start stands for one started here."""
+        if show and show.get("move") in gvtools.petmoves.MOVES and time.time() - self.__dict__.get("pet_told", 0) > 3:
+            t = time.time() - show["ago"]
+            cur = self.__dict__.get("pet_show") or {}
+            if cur.get("move") != show["move"] or abs(cur.get("t", 0) - t) > 1.5:
+                self.pet_show = {"move": show["move"], "t": t, "own": bool(show.get("own"))}
+
+    def pet_moving(self, now, idle):
+        """(move, seconds into it) while one is on. What it does by itself only shows while it has nothing else to do."""
+        s = self.__dict__.get("pet_show")
+        if s and 0 <= now - s["t"] < gvtools.petmoves.MOVES[s["move"]][0] and (idle or not s["own"]):
+            return s["move"], now - s["t"]
+        return None
 
     def show_pet(self):
         look = {"head": self.C["accent"], "bar": self.C["ok"], "accent": self.C["warn"], "meta": self.C["dim"], "plain": 0}
@@ -1558,6 +1592,7 @@ class App:
             self.hub_name = mach.get("local_name") or self.hub_name
             hub_is_here(self.cfg, self.hub_name)
             self.rows = session_rows(wall.get("agents", []), self.hub_name, self.cfg)
+            self.pet_watch(wall.get("pet_show"))
             now = time.time()
             for r in self.rows:                                   # a rename shows at once; until the hub has it, keep showing the new name
                 nick = self.renamed.get(r["id"])
@@ -2126,10 +2161,17 @@ class App:
                 raw = gvtools.PETS[pet]["cheer" if ev == "dance" else "idle"]
                 lines = gvtools.react(raw, ev, now)
                 col = {"dance": self.C["ok"], "hide": self.C["bad"], "sleep": self.C["dim"]}[ev]
-            for i, line in enumerate(lines):
-                self.put(bottom - 3 + i, x0 + 1, line, col)
             lvl = gvtools.pet_level(gvtools.petlife(self.state)["xp"])[0]
             hat = gvtools.pet_hat(lvl)
+            doing = self.pet_moving(now, st == "idle" and not ev)
+            if doing:                                             # a move brings its own hat, and room above it
+                lines, hat, col = gvtools.petmoves.move(pet, *doing, hat), None, self.C["ok"]
+            for i, line in enumerate(lines):
+                if not doing:
+                    self.put(bottom - 3 + i, x0 + 1, line, col)
+                elif line.strip():                                # the planet stays visible beside and above it
+                    lead = len(line) - len(line.lstrip())
+                    self.put(bottom - len(lines) + i, x0 + 1 + lead, line.strip(), col)
             head = lines[0]
             mid = x0 + 1 + (len(head) - len(head.lstrip())) + len(head.strip()) // 2
             if hat:                                               # its hat sits on its head
@@ -4665,6 +4707,13 @@ class App:
         elif it:
             self.set_pet(it)
 
+    def do_dance(self):
+        """/dance: pick a move, or a surprise."""
+        moves = gvtools.petmoves.MOVES
+        it, _ = self.pick("your pet's moves", ["surprise"] + list(moves), lambda m: f"{m:<10} {moves[m][1] if m in moves else 'any of them'}", query=False)
+        if it:
+            self.pet_play(it)
+
     def do_ssh(self, word):
         """/ssh <machine>: a shell on it in a new iTerm window, through the same route gv uses (pick one when no word is given)."""
         names = [m["machine"] for m in self.machine_choices()]
@@ -4732,6 +4781,7 @@ class App:
             ("back", "-", "reopen the session you were last in", self.go_back),
             ("theme", "", "color theme: the same ones as the God View web page; moving through the list previews each", self.do_theme),
             ("pet", "", "your pet: its card, pick another, or none · /pet <kind> · /pet name <word>", self.do_pet),
+            ("dance", "", "your pet dances, here and in the app · /dance <move>: " + ", ".join(gvtools.petmoves.MOVES), self.do_dance),
             ("settings", "", "the on/off switches: session note, nudges, aurora, globe, banner, autosnap, follow, login", self.do_settings),
             ("rules", "", "standing approvals: per project, exact prompt text, enforced by the hub · /rules · /rules add <project> <request>", lambda: self.do_rules(r)),
             ("later", "l", "queue a task for the highlighted session: sent when it's free · /later <task> · /later clear", lambda: r and self.do_later(r)),
@@ -4820,6 +4870,8 @@ class App:
                 return self.do_handoff(r, to[0])                  # /switch codex
         if words and words[0].lower() == "pet" and len(words) > 1 and words[1].lower().startswith("name"):
             return self.name_pet(words[1][4:])                    # /pet name Biscuit
+        if words and words[0].lower() in ("dance", "pet") and len(words) > 1 and words[1].strip().lower() in (*gvtools.petmoves.MOVES, "surprise"):
+            return self.pet_play(words[1].strip().lower())        # /dance disco, /pet spin
         if words and words[0].lower() == "pet" and len(words) > 1 and words[1].strip().lower() in list(gvtools.PET_NAMES) + ["off"]:
             return self.set_pet(words[1].strip().lower())         # /pet cat
         typed_cmd = not it or it[0] == "cmd"                       # a highlighted session or project wins over a bare word

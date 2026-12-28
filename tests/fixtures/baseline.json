@@ -44,6 +44,7 @@
    "manifest.webmanifest",
    "models.example.json",
    "opencode_scan.py",
+   "petmoves.py",
    "pictures.py",
    "pocket.html",
    "previews.py",

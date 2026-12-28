@@ -688,6 +688,9 @@ def test_gv_load_does_not_prune_sessions_when_the_wall_is_unavailable(monkeypatc
 
         def pet_award(self, *a, **k):
             pass
+
+        def pet_watch(self, show):
+            pass
     app = App()
     app.lock, app.rows, app.machines, app.controllers, app.err = threading.Lock(), [], {}, None, ""
     app.hub_name, app.cfg = "box", {**gv.DEFAULTS, "local": "box", "short": {}}

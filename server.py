@@ -58,6 +58,7 @@ import files
 import groups
 import pictures
 import stuck
+import petmoves
 import homecheck  # noqa: E402
 import sites
 import servicestatus  # noqa: E402
@@ -2114,7 +2115,44 @@ def pet_wish():
         return {x["kind"]: x["value"] for x in _pet_inbox_locked() if x["kind"] != "xp"}
 
 
-def pet_digest(d, now=None):
+PET_SHOW = {"move": None, "t": 0.0}                       # the move the pet was last told to do, and when it began
+
+
+def pet_play(name, now=None):
+    """Someone, on any screen, or gv for something good, has the pet do a move: every screen plays it from the same moment."""
+    if name not in petmoves.MOVES:
+        raise ValueError("the pet doesn't know that one")
+    PET_SHOW.update(move=name, t=now or time.time())
+    if SHARED is not None:
+        SHARED.touch()                                      # the apps hear of it at once
+    return pet_show(now)
+
+
+def pet_show(now=None):
+    """What the pet is up to: {move, t, ago, secs, say, own}, or None. `ago`: seconds since it began, so no two clocks need to agree. `own`: something it does by itself, which only shows while it is idle;
+    that is told a little ahead, so every screen can begin on time."""
+    now = now or time.time()
+    name, t, own = PET_SHOW["move"], PET_SHOW["t"], False
+    if not name or not now < t + petmoves.MOVES[name][0]:
+        name, t = petmoves.alone(now, ahead=15) or (None, 0)
+        if not name:
+            return None
+        own = True
+    secs, say = petmoves.MOVES[name]
+    return {"move": name, "t": round(t, 2), "ago": round(now - t, 2), "secs": secs, "say": say, "own": own}
+
+
+def pet_moves():
+    """Every move of the pet as it is now, ready drawn; `key` changes with the pet and its hat."""
+    prof = pet_profile()
+    if not prof or prof.get("pet") not in petmoves.PETS:
+        return {"key": "", "fps": petmoves.FPS, "moves": []}
+    hat = petmoves.hat_named(prof.get("hat"))
+    return {"key": f"{prof['pet']}/{prof.get('hat') or ''}", "fps": petmoves.FPS,
+            "moves": [{"id": n, "secs": secs, "say": say, "frames": petmoves.frames(prof["pet"], n, hat)} for n, (secs, say) in petmoves.MOVES.items()]}
+
+
+def pet_digest(d, now=None, moving=False):
     """The digest's `pet`: the pet picked on gv (name, level, hat...), its mood from the digest itself (the same rules as gv:
     a flag when something needs you, typing while agents work, a reaction gv saw, asleep after an hour of quiet, a yawn late at
     night on gv's clock) and that mood's frames, to loop at `fps`. None until gv has sent a pet, or when the pet is off."""
@@ -2146,6 +2184,9 @@ def pet_digest(d, now=None):
         out["name"] = wish.pop("name")
     out["wish"] = wish or None
     out.update(mood=mood, frames=frames)
+    show = pet_show(now) if moving else None                  # for a display that only loops frames
+    if show and show["t"] <= now and prof["pet"] in petmoves.PETS and (mood == "idle" or not show["own"]):
+        out.update(mood="dance", fps=petmoves.FPS, frames=petmoves.frames(prof["pet"], show["move"], petmoves.hat_named(prof.get("hat"))))
     return out
 
 
@@ -2604,7 +2645,7 @@ def wall_payload():
             a["changes"] = changes.get(a["id"])
         elif a.get("cwd") and a.get("tool") in ("claude", "codex", "opencode"):
             a["changes"] = gitview.changes_cached(a["cwd"], now)      # what the session's folder has changed (cached, computed in the background)
-    return {"agents": agents, "counts": d["counts"], "now": now, "available": available}
+    return {"agents": agents, "counts": d["counts"], "now": now, "available": available, "pet_show": pet_show(now)}
 
 
 def build_id():
@@ -3524,7 +3565,7 @@ def talk_view(now=None):
 
 
 APP_API = 1                           # goes up only when an older app could no longer work with this hub
-APP_FEATURES = ("sync", "push", "live", "later", "pet", "resume", "repos", "photo", "front", "talk", "shared", "later_handover", "commands", "sites", "search", "pulls", "undo", "end", "pane_names", "later_at", "carry_on", "pictures", "groups", "files", "stuck")
+APP_FEATURES = ("sync", "push", "live", "later", "pet", "resume", "repos", "photo", "front", "talk", "shared", "later_handover", "commands", "sites", "search", "pulls", "undo", "end", "pane_names", "later_at", "carry_on", "pictures", "groups", "files", "stuck", "moves")
 
 
 def enqueue_command(machine, op, args):
@@ -4287,6 +4328,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"devices": [{**d, "this": d["id"] == me} for d in DEVICES.list(time.time())]})
         if u.path == "/api/gv/inbox":                     # what the app did for gv's pet: gv takes it over, and says so in its next report
             return self._send(200, {"items": pet_inbox_view()})
+        if u.path == "/api/app/moves":                    # the pet's moves, drawn: the app asks once per pet and hat
+            return self._send(200, pet_moves())
         if u.path == "/api/app/home":                     # what the app and its widget show at a glance: the pet, plan limits, counts
             d = digest_now()
             if d is None:
@@ -4312,7 +4355,7 @@ class Handler(BaseHTTPRequestHandler):
             agents, rev = LIVE.wait(q.get("agents", [""])[0], q.get("rev", [""])[0], wait)
             if not self._authed():                        # signed out while it waited
                 return self._send(401, {"error": "sign in required"})
-            out = {"agents": agents, "rev": rev, "device": me, "talk": talk_view()}
+            out = {"agents": agents, "rev": rev, "device": me, "talk": talk_view(), "pet_show": pet_show()}
             try:
                 return self._send(200, out if rev == q.get("rev", [""])[0] else {**out, "shared": {**SHARED.view(), "later": LATER.view()}})
             except (BrokenPipeError, ConnectionResetError):      # the app was put away while it waited
@@ -4870,6 +4913,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._later(app=True)
         if self.path == "/api/later":                         # the same for gv and the pages
             return self._later(app=False)
+        if self.path in ("/api/app/move", "/api/pet/move"):   # the pet does a move, on every screen (the second is for gv and the pages)
+            try:
+                return self._send(200, {"ok": True, "now": time.time(), "show": pet_play(str((self._read_json() or {}).get("move") or ""))})
+            except (ValueError, AttributeError) as e:
+                return self._send(400, {"ok": False, "error": str(e) if isinstance(e, ValueError) else "bad request"})
         if self.path == "/api/app/pet":
             return self._app_pet()
         if self.path == "/api/app/undo":
@@ -5596,7 +5644,7 @@ def _agent_get(self, u):
         d["tokens"] = token_stats(d.get("agents") or [])
         d["hardware"] = hardware_digest()
         d["text_channel"] = text_channel_state()
-        d["pet"] = pet_digest(d)                            # added fields: counts/attention/agents/lease are unchanged (the Pi reads them)
+        d["pet"] = pet_digest(d, moving=True)                            # added fields: counts/attention/agents/lease are unchanged (the Pi reads them)
         d["plan_limits"] = plan_limits_digest()
         d["theme"] = gv_report().get("theme")
         d["display"] = display_digest()

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The pet has twelve moves (dance, disco, moonwalk, spin, flip, juggle, magic, party, love, wave, sneeze, look), for every pet and hat (`petmoves.py`). `/dance` in gv or a button in the app starts one, and gv, the app and displays play it from the same moment (`POST /api/pet/move`, `pet_show`). It dances for a commit and a new level, and an idle pet does something small by itself every few minutes.
 - gv: projects (several chats and folders under one name, kept by the hub, the same in the app). The list shows a heading per project and keeps its chats together; `/project` puts the highlighted session in one, starts one or takes it out; `N` offers the highlighted session's project folders first. An older hub without projects is left as it was.
 - Projects: a name, its folders on any computer, and the chats about it, kept by the hub so every screen shows the same (`GET`/`POST /api/groups`). A chat belongs to the project whose folder it works in, also from a git worktree of it, unless somebody put it elsewhere. Folders that look like one project are suggested.
 - Files on every computer that reports (`/api/files`): look, make a folder, move, rename, put in the computer's own bin, and copy to another computer. Only inside the home folder; hidden files, system folders and files that look like keys stay closed; nothing is overwritten. Looking needs a reporter with `--allow-control`, changing one with `--allow-create`, and both need the reporter to be updated.

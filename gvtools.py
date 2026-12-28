@@ -13,6 +13,8 @@ import sys
 import time
 
 import ending
+import petmoves
+from petmoves import HATS, PET_NAMES, PET_UNLOCKS, PETS
 
 HOME = os.path.expanduser("~")
 STATE_FILE = os.path.join(HOME, ".config", "gv", "state.json")
@@ -948,41 +950,6 @@ def hm(secs):
 
 
 # Pets: three lines each, per mood. working has two last lines (paws typing); a "|>" flag blinks when something needs you.
-PETS = {
-    "cat": {"idle": [" /\\_/\\ ", "( -.- )", ' (")(")'], "working": [" /\\_/\\ ", "( o.o )", " o[==] o", "  o[==]o"],
-            "blocked": [" /\\_/\\   |>", "( O.O )  |", ' (")(") /'], "cheer": [" /\\_/\\ ", "( ^o^ )", '\\(")(")/'],
-            "yawn": [" /\\_/\\ ", "( -o- ) ~", ' (")(")']},
-    "dog": {"idle": ["  ___  ", "U(-.-)U", "  (  ) "], "working": ["  ___  ", "U(o.o)U", " o[==] o", "  o[==]o"],
-            "blocked": ["  ___   |>", "U(O.O)U |", "  (  ) /"], "cheer": [" \\___/ ", "U(^o^)U", "  (  ) "],
-            "yawn": ["  ___  ", "U(-o-)U ~", "  (  ) "]},
-    "owl": {"idle": ["  ,_,  ", " {-,-} ", ' -"-"- '], "working": ["  ,_,  ", " {o,o} ", " o[==] o", "  o[==]o"],
-            "blocked": ["  ,_,   |>", " {O,O}  |", ' -"-"- /'], "cheer": [" \\,_,/ ", " {^,^} ", ' -"-"- '],
-            "yawn": ["  ,_,  ", " {-o-} ~", ' -"-"- ']},
-    "robot": {"idle": ["  _|_  ", " [-_-] ", " /| |\\ "], "working": ["  _|_  ", " [o_o] ", " o[==] o", "  o[==]o"],
-              "blocked": ["  _|_   |>", " [O_O]  |", " /| |\\ /"], "cheer": ["  _|_  ", "\\[^_^]/", "  | |  "],
-              "yawn": ["  _|_  ", " [-o-] ~", " /| |\\ "]},
-    "ghost": {"idle": ["  .-.  ", " (-.-) ", " '~~~' "], "working": ["  .-.  ", " (o.o) ", " o[==] o", "  o[==]o"],
-              "blocked": ["  .-.   |>", " (O.O)  |", " '~~~' /"], "cheer": ["  .-.  ", "\\(^o^)/", " '~~~' "],
-              "yawn": ["  .-.  ", " (-o-) ~", " '~~~' "]},
-    "frog": {"idle": ["  @..@  ", " (----) ", "( >__< )"], "working": ["  @..@  ", " (----) ", " o[==] o", "  o[==]o"],
-             "blocked": ["  O..O   |>", " (----)  |", "( >__< ) /"], "cheer": [" \\@..@/ ", " (----) ", "( >__< )"],
-             "yawn": ["  -..-  ", " (-oo-) ~", "( >__< )"]},
-}
-PETS.update({   # earned by levelling up (PET_UNLOCKS)
-    "fox": {"idle": [" /\\ /\\ ", "( -.- )", "  >^< ~"], "working": [" /\\ /\\ ", "( o.o )", " o[==] o", "  o[==]o"],
-            "blocked": [" /\\ /\\   |>", "( O.O )  |", "  >^< ~ /"], "cheer": [" /\\ /\\ ", "( ^o^ )", "\\ >^< /~"],
-            "yawn": [" /\\ /\\ ", "( -o- ) ~", "  >^< ~"]},
-    "axolotl": {"idle": ["≈(\\_/)≈", " (-.-) ", " (\")(\") "], "working": ["≈(\\_/)≈", " (o.o) ", " o[==] o", "  o[==]o"],
-                "blocked": ["≈(\\_/)≈  |>", " (O.O)   |", ' (")(")  /'], "cheer": ["≈(\\_/)≈", "\\(^o^)/", ' (")(") '],
-                "yawn": ["≈(\\_/)≈", " (-o-) ~", ' (")(") ']},
-    "dragon": {"idle": [" <\\_/>~", " (-.-)>", " /|  |\\"], "working": [" <\\_/>~", " (o.o)>", " o[==] o", "  o[==]o"],
-               "blocked": [" <\\_/>~  |>", " (O.O)>  |", " /|  |\\ /"], "cheer": [" <\\_/>~*", "\\(^o^)>", "  |  | "],
-               "yawn": [" <\\_/>~", " (-o-)> ~", " /|  |\\"]},
-})
-PET_NAMES = list(PETS)
-PET_UNLOCKS = {"fox": 5, "axolotl": 10, "dragon": 20}          # level that unlocks them; every other pet is there from the start
-
-
 def mascot(need, working, t, pet="cat", cheer=False, night=False):
     """The pet says how things are: asleep when all is quiet (yawning late at night), typing while agents work, a cheer
     when a session just finished, waving a flag when one needs you. Returns (three lines, mood)."""
@@ -1497,7 +1464,6 @@ def runs_open_script(tty, ps_text=None):
 XP = {"finished": 5, "answered": 3, "quick": 2, "reply": 2, "wrap": 10, "new_project": 15, "day": 10}
 STREAK_BONUS, STREAK_CAP = 2, 20                # +2 per day of streak on the first open of a day, at most +20
 TITLES = [(1, "hatchling"), (3, "apprentice"), (5, "helper"), (8, "shift lead"), (12, "foreman"), (16, "overseer"), (20, "legend"), (30, "mythic")]
-HATS = [(3, "party hat", "▲"), (7, "top hat", "▄█▄"), (12, "crown", "♛"), (20, "halo", "◯"), (30, "star crown", "✦♛✦")]
 STAT_NAMES = {"finished": "sessions finished while gv watched", "answered": "requests answered", "quick": "answered within 2 minutes",
               "reply": "replies sent", "wrap": "wrap-ups", "new_project": "projects started", "day": "days with gv"}
 
@@ -1756,15 +1722,6 @@ def react(lines, event, t):
 PET_FPS, PET_FRAMES = 5, 30          # six seconds of animation per mood, looped by the display
 
 
-def _with_hat(lines, hat):
-    """The hat drawn above the pet's head, the same place gv puts it."""
-    if not hat:
-        return list(lines)
-    head = lines[0]
-    mid = (len(head) - len(head.lstrip())) + len(head.strip()) // 2
-    return [" " * max(0, mid - len(hat[1]) // 2) + hat[1]] + list(lines)
-
-
 def pet_frames(pet, hat=None, fps=PET_FPS, n=PET_FRAMES):
     """Every mood (and reaction) of one pet as ready-drawn frames: {mood: [[line, ...], ...]}. A display only loops them."""
     if pet not in PETS:
@@ -1773,9 +1730,9 @@ def pet_frames(pet, hat=None, fps=PET_FPS, n=PET_FRAMES):
     for mood, args in (("idle", (0, 0, False, False)), ("working", (0, 1, False, False)), ("blocked", (1, 0, False, False)),
                        ("cheer", (0, 0, True, False)), ("yawn", (0, 0, False, True))):
         need, work, cheer, night = args
-        out[mood] = [_with_hat(mascot(need, work, i / fps, pet=pet, cheer=cheer, night=night)[0], hat) for i in range(n)]
+        out[mood] = [petmoves.with_hat(mascot(need, work, i / fps, pet=pet, cheer=cheer, night=night)[0], hat) for i in range(n)]
     for ev, base in (("dance", "cheer"), ("hide", "idle"), ("sleep", "idle")):
-        out[ev] = [_with_hat(react(PETS[pet][base], ev, i / fps), hat) for i in range(n)]
+        out[ev] = [petmoves.with_hat(react(PETS[pet][base], ev, i / fps), hat) for i in range(n)]
     return out
 
 
