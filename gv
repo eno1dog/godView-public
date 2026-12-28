@@ -2050,7 +2050,8 @@ class App:
                 if c is not None:
                     self.put(y, 21 + pw, f"ctx {c:>3}%", self.C["bad"] if c >= 85 else self.C["warn"] if c >= 70 else self.C["dim"])
             ch = r.get("changes")
-            if ch and lw - (30 + pw) > 5 and (ch.get("files") or ch.get("commits_today")):
+            told = st == "blocked" or r.get("rule") or r["id"] in wraps       # its words reach over the place of the count
+            if ch and not told and lw - (30 + pw) > 5 and (ch.get("files") or ch.get("commits_today")):
                 new = self.changes_new(r)
                 self.put(y, 30 + pw, gvtools.delta_badge(ch), (self.C["accent"] | curses.A_BOLD) if new else self.C["dim"])
             if sw and st != "blocked":
