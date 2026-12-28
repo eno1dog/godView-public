@@ -96,7 +96,7 @@ def test_a_reporter_can_say_it_in_one_answer_and_only_does_what_it_was_started_f
     h = Path(home)
     (h / "work/lib/long.txt").write_text("\u4e16\n" * 30_000)
     for i in range(500):
-        (h / f"work/lib/{i:03d}{'\u4e16' * 60}").write_text("")
+        (h / "work/lib" / (f"{i:03d}" + "\u4e16" * 60)).write_text("")
     run = lambda op, a, **k: beacon.execute({"op": op, "args": {"pane": "w0:p0", **a}}, home=home, **k)      # noqa: E731
     ok, said = run("file_text", {"path": "~/work/lib/long.txt"})
     assert ok and len(said) < 60_000 and json.loads(said)["cut"]

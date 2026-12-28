@@ -1,5 +1,6 @@
 """A photo sent from the app, and the live status on its Lock Screen."""
 import base64
+import http.client
 import json
 import os
 import stat
@@ -21,6 +22,18 @@ def send(port, pane, data, token=None):
     h = {"Content-Type": "image/jpeg", **({"Authorization": "Bearer " + token} if token else {})}
     st, _, d = req(port, "POST", "/api/app/photo?pane=" + pane, data, h)
     return st, json.loads(d)
+
+
+def offer(port, pane, size, token=None):
+    """Only says a photo of this size is coming: the hub refuses one without reading it, and may hang up on a sender still busy."""
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    c.putrequest("POST", "/api/app/photo?pane=" + pane)
+    for k, v in {"Content-Type": "image/jpeg", "Content-Length": str(size), **({"Authorization": "Bearer " + token} if token else {})}.items():
+        c.putheader(k, v)
+    c.endheaders()
+    st = c.getresponse().status
+    c.close()
+    return st
 
 
 def test_a_photo_lands_where_the_hubs_own_agents_can_read_it(hub, tmp_path, monkeypatch):  # noqa: F811
@@ -49,11 +62,11 @@ def test_a_photo_for_another_computer_goes_there_in_parts_and_stays_nowhere_else
 def test_who_and_what_is_refused(hub, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setenv("HOME", str(tmp_path))
     tok, _ = sign_in(hub)
-    assert send(hub, "w1:p1", JPG)[0] == 401
+    assert offer(hub, "w1:p1", len(JPG)) == 401
     assert send(hub, "w1:p1", b"#!/bin/sh\nrm -rf /", tok)[0] == 400
-    assert send(hub, "w1%3Brm", JPG, tok)[0] == 400
+    assert offer(hub, "w1%3Brm", len(JPG), tok) == 400
     monkeypatch.setattr(beacon, "PHOTO_MAX", 1000)
-    assert send(hub, "w1:p1", JPG, tok)[0] == 413
+    assert offer(hub, "w1:p1", len(JPG), tok) == 413
     assert not (tmp_path / ".cache").exists()
 
 
