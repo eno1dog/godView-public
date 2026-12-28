@@ -73,6 +73,7 @@ DEFAULTS = {
     "skip": [],                                 # machines to leave out (e.g. one that only reports its disks)
     "order": [],                                # machines in the order to list them, after this computer
     "codex_limits": [],                         # other machines whose Codex plan limits to read (needs an ssh entry)
+    "codex_owner": {},                          # whose Codex account is where: {"": "this computer's owner", "machine": "their name"}
     "connect": [],                              # words in / that open a window running that shell command
     "autostart_label": "com.godview.gv-autostart",   # the login item /settings -> login writes
     "tabnamer_label": "",                       # a LaunchAgent that names iTerm tabs, restarted by /tabs ("": none)
@@ -1692,11 +1693,12 @@ class App:
 
     def load_limits(self):
         """Plan limits: Claude (from the status line), Codex here and on the machines in codex_limits (from their own logs)."""
-        items = [("claude", gvtools.claude_limits()), ("codex", gvtools.codex_limits())]
+        who = self.cfg.get("codex_owner") or {}
+        items = [("claude", gvtools.claude_limits()), (f"codex·{who['']}" if who.get("") else "codex", gvtools.codex_limits())]
         for m in self.cfg["codex_limits"]:
             host = self.cfg["ssh"].get(m)
             if host:
-                items.append((f"codex·{short(self.cfg, m)}", gvtools.codex_limits_remote(host)))
+                items.append((f"codex·{who.get(m) or short(self.cfg, m)}", gvtools.codex_limits_remote(host)))
         self.limits = items
 
     def visible(self):

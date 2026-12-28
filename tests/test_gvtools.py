@@ -51,6 +51,9 @@ def test_limits_from_claude_status_line_and_codex_logs(tmp_path):
                                                            "seven_day": {"used_percentage": 55, "resets_at": now + 3 * 86400}}}))
     cl = gvtools.claude_limits(str(c), now)
     assert cl["5h"] == (8.0, "1h00") and cl["week"] == (55.0, "3.0d")
+    c.write_text(json.dumps({"t": now - 5, "rate_limits": {"five_hour": {"used_percentage": 97, "resets_at": now - 60},
+                                                           "seven_day": {"used_percentage": 55, "resets_at": now + 86400}}}))
+    assert gvtools.claude_limits(str(c), now)["5h"] == (0.0, "reset")          # an old 5-hour reading is not shown as still full
     ev = {"type": "event_msg", "payload": {"type": "token_count", "rate_limits": {"primary": {"used_percent": 91.0, "window_minutes": 300, "resets_at": now + 60},
                                                                                   "secondary": {"used_percent": 8.0, "window_minutes": 10080, "resets_at": now - 1}}}}
     cx = gvtools.codex_limits_from(["{}", json.dumps(ev), "not json"], now)

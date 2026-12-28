@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Plan limits: gv's `codex_owner` setting names whose Codex account each reading is (`codex·Ann`, `codex·Bo`), so two accounts are never mixed up. A Claude 5-hour or weekly reading whose window has already reset now shows 0% and not its old value.
 - Sites: opening one no longer says "only a device on your Tailscale network can open it" when the app reaches the hub through Tailscale Serve. The hub now takes the device's own address from the proxy's `X-Forwarded-For` (only on a loopback connection), and a service without `tailscale` on its PATH finds it in the usual install folders.
 - The live status names each agent's id too, so a tap on its row opens it.
 - Tasks for a set time: `/api/app/later` takes `at` (seconds since 1970). The task goes at that time or as soon as the session is free after it.

@@ -83,3 +83,13 @@ def test_launch_agent_names_come_from_the_config(tmp_path, monkeypatch):
     assert ran[0][-1].endswith("/com.me.tabs")
     gvtools.LABELS["tabnamer"] = ""
     assert gvtools.reset_tabs(run=lambda *a, **k: pytest.fail("nothing to restart")) is False
+
+
+def test_codex_accounts_are_named_by_whose_they_are(monkeypatch):
+    monkeypatch.setattr(gvtools, "claude_limits", lambda: None)
+    monkeypatch.setattr(gvtools, "codex_limits", lambda: {"week": (5.0, "6d")})
+    monkeypatch.setattr(gvtools, "codex_limits_remote", lambda host: {"week": (91.0, "2d")})
+    a = app(codex_limits=["mac-studio"], ssh={"mac-studio": "st"}, short={"mac-studio": "studio"}, codex_owner={"": "Ann", "mac-studio": "Bo"})
+    gv.App.load_limits(a)
+    assert [n for n, _ in a.limits] == ["claude", "codex·Ann", "codex·Bo"]
+    assert "weekly" in gv.limit_warning(a.limits, "codex")            # the warning still finds them by the tool's name

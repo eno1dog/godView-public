@@ -259,7 +259,9 @@ def claude_limits(path=os.path.join(CACHE, "claude-limits.json"), now=None):
         out = {"age": now - d.get("t", now)}
         for k, name in (("five_hour", "5h"), ("seven_day", "week")):
             if isinstance(rl.get(k), dict) and rl[k].get("used_percentage") is not None:
-                out[name] = (float(rl[k]["used_percentage"]), _fmt_reset(rl[k].get("resets_at"), now))
+                reset = rl[k].get("resets_at") or 0
+                # a window that already reset reads 0 (the status line only keeps the last numbers it was given)
+                out[name] = (0.0, "reset") if reset and reset <= now else (float(rl[k]["used_percentage"]), _fmt_reset(reset, now))
         return out if len(out) > 1 else None
     except (OSError, ValueError, KeyError, TypeError):
         return None
