@@ -4064,7 +4064,7 @@ class App:
                 name = " ".join(name.split())[:60]
                 folders = [{"machine": r["machine"], "path": r["cwd"]}] if r.get("cwd") else []
                 view = self.hub.post("/api/groups", {"op": "save", "name": name, "folders": folders})
-                gid = next((g["id"] for g in reversed(view.get("groups") or []) if g["name"] == name), None)
+                gid = view.get("id") or next((g["id"] for g in reversed(view.get("groups") or []) if g["name"] == name), None)
             else:
                 gid, name = pick["id"], pick["name"]
             view = self.hub.post("/api/groups", {"op": "put", "pane": r["id"], "group": gid})
