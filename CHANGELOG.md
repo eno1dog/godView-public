@@ -3,6 +3,7 @@
 ## Unreleased
 
 - gv: a plan-limit reading that can't be had right now (a computer asleep, a slow ssh) shows the last one, with its age growing, and not "?".
+- Plan limits: the hub counts the time left on from gv's last report, and a window that ended meanwhile reads 0%, so the app and other displays stay right while gv is closed.
 - Plan limits: gv's `codex_owner` setting names whose Codex account each reading is (`codex·Ann`, `codex·Bo`), so two accounts are never mixed up. A Claude 5-hour or weekly reading whose window has already reset now shows 0% and not its old value.
 - Sites: opening one no longer says "only a device on your Tailscale network can open it" when the app reaches the hub through Tailscale Serve. The hub now takes the device's own address from the proxy's `X-Forwarded-For` (only on a loopback connection), and a service without `tailscale` on its PATH finds it in the usual install folders.
 - The live status names each agent's id too, so a tap on its row opens it.

@@ -2026,9 +2026,23 @@ def gv_report():
     return GV_REPORT["data"]
 
 
+_RESETS = re.compile(r"^(?:(\d+)h(\d\d)|(\d+(?:\.\d+)?)d)$")
+
+
+def _counted_down(part, since):
+    """A limit's window with the time left counted on from when gv sent it. Once it is over, nothing is used as far as we know."""
+    m = _RESETS.match(part.get("resets") or "")
+    if not m or since < 60:
+        return part
+    left = (int(m[1]) * 3600 + int(m[2]) * 60 if m[1] else float(m[3]) * 86400) - since
+    if left <= 0:
+        return {"pct": 0.0, "resets": "reset"}
+    return {**part, "resets": f"{int(left // 3600)}h{int(left % 3600 // 60):02d}" if left < 86400 else f"{left / 86400:.1f}d"}
+
+
 def plan_limits_digest(now=None):
     """The digest's `plan_limits`: Claude's and Codex's 5-hour and weekly use as gv on the laptop reads them, each with how old
-    the reading is (age_s, counted to now). [] until gv has sent them."""
+    the reading is (age_s) and the time left, both counted to now. [] until gv has sent them."""
     now = now or time.time()
     d = gv_report()
     since = max(0.0, now - (d.get("updated") or now))
@@ -2036,6 +2050,9 @@ def plan_limits_digest(now=None):
     for r in d.get("limits") or []:
         r = dict(r)
         r["age_s"] = round(r["age_s"] + since) if isinstance(r.get("age_s"), (int, float)) else None
+        for k in ("5h", "week"):
+            if isinstance(r.get(k), dict):
+                r[k] = _counted_down(r[k], since)
         out.append(r)
     return out
 

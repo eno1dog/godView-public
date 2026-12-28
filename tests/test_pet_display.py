@@ -171,3 +171,15 @@ def test_gv_resends_when_a_limit_or_the_theme_changes():
     app.state["theme"] = gvtools.load_themes()[1]["id"]                # another real theme
     app.pet_sync(1006)
     assert len(sent) == 3
+
+
+def test_time_left_counts_on_while_gv_is_closed(tmp_path, monkeypatch):
+    server = _hub(tmp_path, monkeypatch)
+    row = {"pct": 42.0, "resets": "2h10"}
+    assert server._counted_down(row, 30) == row
+    assert server._counted_down(row, 3600) == {"pct": 42.0, "resets": "1h10"}
+    assert server._counted_down(row, 8000) == {"pct": 0.0, "resets": "reset"}
+    assert server._counted_down({"pct": 7.0, "resets": "3.1d"}, 86400)["resets"] == "2.1d"
+    assert server._counted_down({"pct": 7.0, "resets": "1.1d"}, 43200)["resets"] == "14h24"
+    for said in ("", "reset", "now"):
+        assert server._counted_down({"pct": 0.0, "resets": said}, 9e5)["resets"] == said
