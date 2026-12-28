@@ -350,7 +350,7 @@ def read_prompt(pane):
     ok2, ansi = herdr("pane", "read", pane, "--source", "visible", "--lines", "40", "--ansi", timeout=8)
     if not (ok1 and ok2 and isinstance(plain, str) and isinstance(ansi, str)):
         return None
-    return parse_prompt(plain, ansi)
+    return parse_prompt(plain, ansi, lambda: beacon.codex_waiting(pane))
 
 
 def pane_last(p):
@@ -3420,7 +3420,7 @@ def local_pane(pane):
     if time.time() - PANE_META["t"] > 3:
         ok, d = herdr("api", "snapshot", timeout=10)
         snap = ((d.get("result") or {}).get("snapshot") or d) if ok and isinstance(d, dict) else {}
-        PANE_META["panes"] = {x.get("pane_id"): x for x in snap.get("panes", []) if isinstance(x, dict)}
+        PANE_META["panes"] = {x.get("pane_id"): x for x in transcripts.codex_names([x for x in snap.get("panes", []) if isinstance(x, dict)])}
         PANE_META["t"] = time.time()
     return PANE_META["panes"].get(pane)
 
@@ -5360,11 +5360,8 @@ def _permission(self, a):
     if pr["sig"] != sig:
         return self._send(409, {"ok": False, "error": "The prompt changed since you looked. Review it and try again."})
     if choice in ("option", "text"):
-        steps, why = prompts_mod.keys_for_answer(pr, choice, a.get("index"), a.get("text"))
-        if not steps:
-            return self._send(409, {"ok": False, "error": why})
-        ok, d = beacon.run_steps(lambda *argv: herdr(*argv), pane, steps)
-        return self._send(200 if ok else 502, {"ok": ok, "result": d})
+        ok, d = beacon.answer_question(lambda *argv: herdr(*argv), pane, pr, a)
+        return self._send(200, {"ok": True, "result": d}) if ok else self._send(409, {"ok": False, "error": d if isinstance(d, str) else "herdr failed"})
     keys, why = keys_for_choice(pr, choice)
     if not keys:
         return self._send(409, {"ok": False, "error": why})

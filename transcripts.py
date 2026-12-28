@@ -143,6 +143,98 @@ def codex_file(session_id, cwd, home=None, limit=80):
     return None
 
 
+def codex_names(panes, home=None):
+    """Say which chat each Codex terminal shows, when herdr can't. Several can run in one folder, and one Codex server may hold
+    them all, but Codex puts the chat's name in the terminal's title and keeps the names in its own index. Two chats with
+    one name in one folder: the one named last. No name yet: left as it was."""
+    left = [p for p in panes if p.get("agent") == "codex" and not (p.get("agent_session") or {}).get("value")]
+    if not left:
+        return panes
+    names = {}
+    try:
+        with open((Path(home) if home else Path.home()) / ".codex" / "session_index.jsonl", errors="ignore") as fh:
+            for line in fh:
+                try:
+                    r = json.loads(line)
+                    names.pop(r["id"], None)                    # the last line about a chat counts
+                    names[r["id"]] = str(r["thread_name"]).strip()
+                except (ValueError, KeyError, TypeError):
+                    continue
+    except OSError:
+        return panes
+    for p in left:
+        parts = {x.strip() for x in re.sub(r"^\W+ (?=\w)", "", str(p.get("terminal_title") or "")).split(" | ")}
+        for sid in reversed([i for i, n in names.items() if n and n in parts and SAFE_ID.match(i)]):
+            f = codex_file(sid, None, home)
+            if f and sid in f.name and _codex_cwd(f) == p.get("cwd"):
+                p["agent_session"] = {"value": sid}
+                break
+    return panes
+
+
+def _codex_cwd(f):
+    try:
+        with open(f, errors="ignore") as fh:
+            meta = json.loads(fh.readline())
+        return (meta.get("payload") or meta).get("cwd")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+ASKED, ANSWERED = "request_user_input_async", "<send_user_message_question_reply>"
+
+
+def _asked(p):
+    """The questions in one of Codex's calls to ask while it works: [{"title", "options"}]."""
+    try:
+        got = json.loads(p.get("arguments") or "")["questions"]
+        return [{"title": q["title"], "options": [o for o in q.get("options") or [] if isinstance(o, str)]} for q in got if isinstance(q.get("title"), str)]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return []
+
+
+def _answered(text):
+    """The answers in one of the messages Codex writes when such a question is answered: [{"answer", "question", "call", "n"}]."""
+    s = text.strip()
+    try:
+        out = []
+        for a in json.loads(s[len(ANSWERED):].split("</send_user", 1)[0]):
+            tool, call, n = json.loads(a["questionItemId"])
+            out.append({"answer": str(a["answer"]), "question": str(a.get("question") or ""), "call": call, "n": n})
+        return out
+    except (ValueError, KeyError, TypeError):
+        return []
+
+
+def codex_waiting(session_id, cwd, home=None, tail=4_000_000):
+    """The questions Codex asked and still has no answer to, oldest first."""
+    f = codex_file(session_id, cwd, home)
+    if not f:
+        return []
+    asked, done = [], set()
+    try:
+        with open(f, "rb") as fh:
+            fh.seek(0, 2)
+            fh.seek(max(0, fh.tell() - tail))
+            for raw in fh:
+                if ASKED.encode() not in raw and ANSWERED.encode() not in raw:
+                    continue
+                try:
+                    r = json.loads(raw)
+                except ValueError:
+                    continue
+                p = r.get("payload") or {}
+                if r.get("type") != "response_item":
+                    continue
+                if p.get("name") == ASKED:
+                    asked += [dict(q, call=p.get("call_id"), n=n) for n, q in enumerate(_asked(p))]
+                elif p.get("role") == "user":
+                    done |= {(a["call"], a["n"]) for x in p.get("content") or [] if (x.get("text") or "").startswith(ANSWERED) for a in _answered(x["text"])}
+    except OSError:
+        return []
+    return [q for q in asked if (q["call"], q["n"]) not in done]
+
+
 # ---------- parsers: one JSON record -> list of (msg_key, role, time, item) ----------
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -219,9 +311,14 @@ def _codex_items(r):
         out = []
         for x in p.get("content") or []:
             s = x.get("text") if isinstance(x, dict) else None
+            if p["role"] == "user" and isinstance(s, str) and s.startswith(ANSWERED):
+                s = "\n".join(a["answer"] for a in _answered(s))
             if isinstance(s, str) and s.strip() and not (p["role"] == "user" and _skip_user_text(s)):
                 out.append((p.get("id") or id(r), p["role"], tm, {"t": "text", "text": redact(s.strip())[:TEXT_MAX]}))
         return out
+    if p.get("name") == ASKED and _asked(p):                 # shown as what it is: something it says to you
+        said = "\n\n".join("\n".join([q["title"]] + ["- " + o for o in q["options"]]) for q in _asked(p))
+        return [("turn", "assistant", tm, {"t": "text", "text": redact(said)[:TEXT_MAX]})]
     if pt in ("function_call", "custom_tool_call", "local_shell_call"):
         inp = p.get("arguments") if pt == "function_call" else p.get("input") if pt == "custom_tool_call" else p.get("action")
         item = {"t": "tool", "name": str(p.get("name") or "shell")[:40], "summary": _label(inp), **({"_call": p["call_id"]} if p.get("call_id") else {})}

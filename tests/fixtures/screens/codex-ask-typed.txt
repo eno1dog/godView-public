@@ -1,0 +1,34 @@
+ you like? with
+  options Apple, Banana, Cherry. 2. Any other wishes?
+  without options. Then, without waiting, run the shell
+  command: sleep 100. After that stop.
+
+
+• I’ll ask both questions together, then start sleep 100
+  immediately.
+
+? Which fruit do you like?
+
+  • Apple
+  • Banana
+  • Cherry
+
+? Any other wishes?
+    ▸ Running sleep 100
+
+
+↪ Re: Which fruit do you like?
+
+  Banana
+
+
+• Working (32s • esc to interrupt) · 1 background terminal …
+
+• Queued follow-up inputs
+
+
+  Any other wishes?
+
+  Type your answer
+
+  enter submit   ⌃] skip   ⇧→ main prompt

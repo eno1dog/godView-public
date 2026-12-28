@@ -280,9 +280,87 @@ def parse_question(plain):
             "free": free, "sig": sig, "axis": "v", "agent": "question"}
 
 
-def parse_prompt(plain, ansi):
+# Codex can ask while it goes on working. The question then waits folded up under this line, and shift+left opens it.
+CODEX_WAITS_RE = re.compile(r"^\s*• Queued follow-up inputs\s*$")
+CODEX_FOLDED_RE = re.compile(r"^\s*\? (\d+) questions?\b")
+CODEX_OPEN_FOOT_RE = re.compile(r"enter submit\b.*\bskip\b")
+CODEX_UNFOLD, CODEX_BACK = ["shift+left"], ["shift+right"]
+
+
+def _bare(s):
+    """Words without any spaces, so a wrapped line on a screen equals the same line in a record."""
+    return re.sub(r"\s+", "", s or "")
+
+
+def codex_ask(title, options):
+    """One of those questions as a prompt. Codex always takes a typed answer too, as its last option."""
+    labels = [str(o)[:300] for o in options][:8] + ["Other"]
+    title = str(title).strip()
+    sig = hashlib.sha1("\n".join(_bare(x) for x in [title] + labels).encode()).hexdigest()[:12]
+    return {"kind": "question", "summary": [title[:LINE_MAX]], "options": labels, "labels": list(labels), "descs": [""] * len(labels),
+            "selected": 0, "free": len(labels) - 1, "sig": sig, "axis": "v", "agent": "codex", "folded": True}
+
+
+def codex_asking(plain):
+    """What of such questions is on screen: how many wait folded up, the opened one as a prompt, or None if there are none."""
+    lines = plain.splitlines()
+    top = max((i for i, l in enumerate(lines) if CODEX_WAITS_RE.match(l)), default=None)
+    if top is None:
+        return None
+    foot = next((i for i in range(top + 1, len(lines)) if CODEX_OPEN_FOOT_RE.search(lines[i])), None)
+    if foot is None:
+        return next((int(m[1]) for m in map(CODEX_FOLDED_RE.match, lines[top + 1:]) if m), None)
+    body = [l for l in lines[top + 1:foot] if not re.match(r"^\s*\d+ of \d+\s*$", l)]
+    first = next((i for i, l in enumerate(body) if CODEX_OPT_RE.match(l)), None)
+    if first is None:                                           # only a typed answer: the last line is where it goes
+        words = [l.strip() for l in body if l.strip()]
+        return codex_ask(" ".join(words[:-1]), []) if len(words) >= 2 else None
+    got = _numbered(body, first, "›")
+    title = " ".join(l.strip() for l in body[:first] if l.strip())
+    if not got or got[1] is None or not title:
+        return None
+    return dict(codex_ask(title, got[0][:-1]), selected=got[1])
+
+
+def codex_prompt(plain, waiting):
+    """The question Codex is waiting on, or None. `waiting` gives the unanswered ones from its own record, oldest first:
+    folded up, the screen only says how many there are."""
+    seen = codex_asking(plain)
+    if not isinstance(seen, int):
+        return seen
+    asked = waiting()[-seen:]                                   # one that was skipped stays in the record, but the screen doesn't count it
+    return codex_ask(asked[0]["title"], asked[0]["options"]) if asked else None
+
+
+def answer_codex(pr, choice, index, text, press, look):
+    """Open the question, make sure it is the one that was answered, answer it, and go back to the message box.
+    press(steps) -> (ok, said); look() -> the screen. Returns (ok, said)."""
+    if keys_for_answer(pr, choice, index, text)[0] is None:
+        return False, keys_for_answer(pr, choice, index, text)[1]
+    now, ours = codex_asking(look()), False
+    for _ in range(6):                                          # several can wait: go on to the right one
+        if isinstance(now, dict) and now["sig"] == pr["sig"]:
+            break
+        ok, said = press([("keys", CODEX_UNFOLD)])
+        if not ok:
+            return ok, said
+        ours, now = True, codex_asking(look())
+        if now is None:
+            break
+    if not isinstance(now, dict) or now["sig"] != pr["sig"]:
+        if ours and isinstance(now, dict):
+            press([("keys", CODEX_BACK)])
+        return False, "Couldn't open that question on its screen. Answer it in the pane."
+    ok, said = press(keys_for_answer(now, choice, index, text)[0])
+    if ok and isinstance(codex_asking(look()), dict):           # the next question opened: a message must not end up in it
+        press([("keys", CODEX_BACK)])
+    return ok, said
+
+
+def parse_prompt(plain, ansi, waiting=None):
     """Detect a permission prompt or a question from any supported agent. None if the pane isn't showing one."""
-    return parse_opencode_prompt(plain, ansi) or parse_claude_prompt(plain) or parse_codex_prompt(plain) or parse_question(plain)
+    return (parse_opencode_prompt(plain, ansi) or parse_claude_prompt(plain) or parse_codex_prompt(plain)
+            or codex_prompt(plain, waiting or (lambda: [])) or parse_question(plain))
 
 
 TEXT_MAX = 500

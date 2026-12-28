@@ -1,0 +1,36 @@
+cribes best what
+  you want me to do next with the little test folder?
+  Options: Leave the folder exactly as it is and stop
+  working on it now, please | Write a file | Ask me again
+  later. Then run the shell command: sleep 45. Then stop.
+
+
+• I’ll ask the one question, then run sleep 45 and stop.
+
+? Which of these long example options describes best what
+  you want me to do next with the little test folder?
+
+  • Leave the folder exactly as it is and stop working on it
+    now, please
+
+  • Write a file
+
+  • Ask me again later.
+
+    ▸ Running sleep 45
+
+• Working (25s • esc to interrupt) · 2 background terminals…
+
+• Queued follow-up inputs
+
+
+  Which of these long example options describes best what
+  you want me to do next with the little test folder?
+
+    1. Leave the folder exactly as it is and stop working
+       on it now, please
+    2. Write a file
+    3. Ask me again later.
+  › 4. my own words
+
+  enter submit   ⌃] skip   ⇧→ main prompt

@@ -83,9 +83,11 @@ def herdr_windows(ps_lines=None):
 def snapshot_from_herdr():
     out = _herdr("api", "snapshot")
     try:
-        return json.loads(out)["result"]["snapshot"]
+        snap = json.loads(out)["result"]["snapshot"]
     except (TypeError, ValueError, KeyError):
         return None
+    transcripts.codex_names(snap.get("panes") or [])
+    return snap
 
 
 def read_pane(pane_id):
@@ -578,10 +580,31 @@ TERM_KEYS = TERM_KEYS | {f"{m}+{c}" for m in ("ctrl", "alt") for c in "abcdefghi
 TERM_TEXT_MAX = 2000
 
 
+def codex_waiting(pane):
+    """The questions the Codex in this pane has open, from its own record. Only looked up when its screen says there are some."""
+    p = next((x for x in (snapshot_from_herdr() or {}).get("panes", []) if x.get("pane_id") == pane), None)
+    return transcripts.codex_waiting((p.get("agent_session") or {}).get("value"), p.get("cwd") or "") if p and p.get("agent") == "codex" else []
+
+
+def answer_question(runner, pane, pr, args, look=None):
+    """Answer a question with one of its options or typed words. Returns (ok, message)."""
+    choice, index, text = args.get("choice"), args.get("index"), args.get("text")
+    if pr.get("folded"):
+        look = look or (lambda: _herdr("pane", "read", pane, "--source", "visible", "--lines", "60", timeout=8) or "")
+
+        def press(steps):
+            got = run_steps(runner, pane, steps)
+            time.sleep(0.35)                                    # it draws a moment later
+            return got
+        return prompts.answer_codex(pr, choice, index, text, press, look)
+    steps, why = prompts.keys_for_answer(pr, choice, index, text)
+    return run_steps(runner, pane, steps) if steps else (False, why)
+
+
 def _prompt_of(pane):
     plain = _herdr("pane", "read", pane, "--source", "visible", "--lines", "40", timeout=8)
     ansi = _herdr("pane", "read", pane, "--source", "visible", "--lines", "40", "--ansi", timeout=8)
-    return prompts.parse_prompt(plain, ansi) if isinstance(plain, str) and isinstance(ansi, str) else None
+    return prompts.parse_prompt(plain, ansi, lambda: codex_waiting(pane)) if isinstance(plain, str) and isinstance(ansi, str) else None
 
 
 def change_signature():
@@ -1111,10 +1134,7 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
         if pr["sig"] != sig:
             return False, "The prompt changed since you looked. Review it and try again."
         if choice in ("option", "text"):
-            steps, why = prompts.keys_for_answer(pr, choice, args.get("index"), args.get("text"))
-            if not steps:
-                return False, why
-            return run_steps(runner, pane, steps)
+            return answer_question(runner, pane, pr, args)
         keys, why = prompts.keys_for_choice(pr, choice)
         return runner("pane", "send-keys", pane, *keys) if keys else (False, why)
     if op == "undo_turn":                                           # what taking back its last turn would do; with the `sign` of that answer, do it

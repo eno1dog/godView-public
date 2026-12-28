@@ -120,7 +120,7 @@ Type a few letters and Enter. Commands whose names start with what you typed com
 
 - Highlight a waiting session. The whole request is shown before you press anything. v gives the full text and its screen, scrolling.
 - Approvals (Claude, Codex, OpenCode, including Codex's "trust this folder"): y yes, n no, a for the other choices (e.g. always allow).
-- Questions (Claude's multiple-choice questions): 1–9 picks an option; t types your own answer.
+- Questions (Claude's multiple-choice questions, and the ones Codex asks while it keeps working): 1–9 picks an option; t types your own answer.
 - gv sends the answer only if the request is still the one shown. If the agent moved on, nothing is typed.
 - Typed answers are limited to 500 characters and sent as text, never as keys.
 - **Standing approvals (/rules):** per-project rules you create yourself. Each rule names a project folder and the exact request text (the prompt's own summary, e.g. `pytest -q` for a Bash prompt; never a generic label, a question or a folder-trust screen). `/rules` lists them and ⏎ removes the chosen one; `/rules add PROJECT REQUEST` adds one (with no arguments it asks for both); `/rules remove <id|project request>` removes one, or picks from the list. The **hub** checks each rule against the exact prompt text before auto-answering, never gv alone, and only ever answers **Allow once** (never "Allow always"). Every firing is in the audit log (`rule_fired`), and a row names the rule that fired for five minutes after. There are no default rules: nothing is auto-approved until you add one. Rules live in `rules.json` on the hub, and the same list is on the phone page.
