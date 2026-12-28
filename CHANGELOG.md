@@ -4,6 +4,7 @@
 
 - Questions Codex asks while it goes on working can be read and answered everywhere: with one of its options or your own words. Before, they only said "waiting". The hub opens the question, checks it is the one you answered, and goes back to the message box. The chat shows the question and your answer as words.
 - Several Codex chats in one folder are told apart by their names, so each shows its own conversation.
+- The hub no longer logs an error each time a phone hangs up.
 - README with pictures, all of made-up projects.
 - The pet has twelve moves (dance, disco, moonwalk, spin, flip, juggle, magic, party, love, wave, sneeze, look), for every pet and hat (`petmoves.py`). `/dance` in gv or a button in the app starts one, and gv, the app and displays play it from the same moment (`POST /api/pet/move`, `pet_show`). It dances for a commit and a new level, and an idle pet does something small by itself every few minutes.
 - gv: projects (several chats and folders under one name, kept by the hub, the same in the app). The list shows a heading per project and keeps its chats together; `/project` puts the highlighted session in one, starts one or takes it out; `N` offers the highlighted session's project folders first. An older hub without projects is left as it was.

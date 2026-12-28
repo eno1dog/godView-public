@@ -349,17 +349,17 @@ def test_bind_and_network_listener_report_clear_errors(monkeypatch, capsys):
         def __init__(self, *a, **k):
             raise OSError(errno.EADDRNOTAVAIL, "Can't assign requested address")
 
-    monkeypatch.setattr(server, "ThreadingHTTPServer", InUse)
+    monkeypatch.setattr(server, "HubServer", InUse)
     with pytest.raises(SystemExit) as e:
         server.bind_http("127.0.0.1", 8787)
     assert e.value.code == 1 and "already in use" in capsys.readouterr().err
 
-    monkeypatch.setattr(server, "ThreadingHTTPServer", NoAddr)
+    monkeypatch.setattr(server, "HubServer", NoAddr)
     with pytest.raises(SystemExit) as e:
         server.bind_http("100.64.0.9", 8787)
     assert e.value.code == 1 and "not an address" in capsys.readouterr().err
 
-    monkeypatch.setattr(server, "ThreadingHTTPServer", InUse)
+    monkeypatch.setattr(server, "HubServer", InUse)
     server.serve_network("100.64.0.9", 8787, retry_s=0.01)
     err = capsys.readouterr().err
     assert "already in use" in err and "Local access is unaffected" in err
@@ -725,7 +725,7 @@ def test_network_listener_waits_for_tailscale_after_a_reboot(monkeypatch, capsys
 
         def serve_forever(self):
             pass
-    monkeypatch.setattr(server, "ThreadingHTTPServer", LateAddr)
+    monkeypatch.setattr(server, "HubServer", LateAddr)
     server.serve_network("100.64.0.9", 8787, retry_s=0.01)
     err = capsys.readouterr().err
     assert len(tries) == 3 and "waiting for 100.64.0.9" in err and "password required" in err

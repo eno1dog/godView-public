@@ -5866,12 +5866,19 @@ Handler._agent_post = _agent_post
 Handler._manager_ui = _manager_ui
 
 
+class HubServer(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        """Someone who hangs up before the answer is there is no error: a phone does it each time its app is put away."""
+        if not isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+            super().handle_error(request, client_address)
+
+
 def serve_network(bind, port, retry_s=15):
     """Serve the password-protected network listener, waiting for the address to exist (for example Tailscale coming up)."""
     announced = False
     while True:
         try:
-            srv = ThreadingHTTPServer((bind, port), Handler)
+            srv = HubServer((bind, port), Handler)
         except OSError as e:
             if e.errno == errno.EADDRINUSE:
                 print(f"error: {bind}:{port} is already in use by another process; the network listener is off. Local access is unaffected.", file=sys.stderr)
@@ -5929,7 +5936,7 @@ def data_problem():
 def bind_http(bind, port):
     """Create the HTTP listener with a clear message for a port already in use or an address not on this computer."""
     try:
-        return ThreadingHTTPServer((bind, port), Handler)
+        return HubServer((bind, port), Handler)
     except OSError as e:
         if e.errno == errno.EADDRINUSE:
             print(f"error: {bind}:{port} is already in use by another process (is another herdr-web or hub running?)", file=sys.stderr)

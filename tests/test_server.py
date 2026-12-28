@@ -627,7 +627,7 @@ def test_main_startup_calls_resolve(monkeypatch, tmp_path):
     class FakeSrv:
         def __init__(self, *a, **k): pass
         def serve_forever(self): raise KeyboardInterrupt
-    monkeypatch.setattr(server, "ThreadingHTTPServer", FakeSrv)
+    monkeypatch.setattr(server, "HubServer", FakeSrv)
     monkeypatch.setattr(server.threading, "Thread", lambda *a, **k: type("T", (), {"start": lambda self: None})())
     server.main()                                  # must not raise
 
