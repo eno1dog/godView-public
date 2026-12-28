@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Sites: opening one no longer says "only a device on your Tailscale network can open it" when the app reaches the hub through Tailscale Serve. The hub now takes the device's own address from the proxy's `X-Forwarded-For` (only on a loopback connection), and a service without `tailscale` on its PATH finds it in the usual install folders.
 - The live status names each agent's id too, so a tap on its row opens it.
 - Tasks for a set time: `/api/app/later` takes `at` (seconds since 1970). The task goes at that time or as soon as the session is free after it.
 - Plan limits (`limits.py`): the hub sees when Claude Code or Codex stopped at a plan limit and when it ends. If you turn it on in the app (off by default), a session that doesn't carry on by itself gets one message after the reset. Claude Code mostly waits by itself; then nothing is sent, and neither when you cancelled its wait.

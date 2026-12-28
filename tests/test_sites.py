@@ -114,3 +114,13 @@ def test_only_a_signed_in_device_gets_a_door(hub, monkeypatch):  # noqa: F811
     assert post(hub, "/api/app/site", {"machine": "", "port": 3000}, token)[2]["url"] == "http://100.64.0.2:1" and seen == [(3000, "127.0.0.1")]
     monkeypatch.setattr(server, "all_sites", lambda: (200, {"sites": []}))
     assert get(hub, "/api/app/sites", token) == (200, {"sites": []})
+
+
+def test_a_device_behind_tailscale_serve_is_let_in_by_its_own_address(hub, monkeypatch):  # noqa: F811
+    seen = []
+    monkeypatch.setattr(sites, "DOORS", type("D", (), {"open": staticmethod(lambda port, who: (seen.append(who) or True, "http://100.64.0.2:1"))}))
+    token = sign_in(hub)[0]
+    post(hub, "/api/app/site", {"machine": "", "port": 3000}, token, **{"X-Forwarded-For": "100.64.0.77"})
+    post(hub, "/api/app/site", {"machine": "", "port": 3000}, token, **{"X-Forwarded-For": "6.6.6.6, 100.64.0.77"})   # the proxy's entry is the last
+    post(hub, "/api/app/site", {"machine": "", "port": 3000}, token, **{"X-Forwarded-For": "not an address"})
+    assert seen == ["100.64.0.77", "100.64.0.77", "127.0.0.1"]

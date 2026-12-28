@@ -12,6 +12,7 @@ import base64
 import errno
 import gzip
 import hashlib
+import ipaddress
 import tempfile
 import shutil
 import sqlite3
@@ -3966,6 +3967,18 @@ class Handler(BaseHTTPRequestHandler):
                 return True
         return False
 
+    def _device_ip(self):
+        """The address of the device asking. Behind Tailscale Serve the connection comes from this computer itself, so the
+        device's own tailnet address is the one the proxy wrote last in X-Forwarded-For. Only believed on a loopback connection."""
+        peer = self.client_address[0]
+        if auth.is_loopback(peer):
+            last = (self.headers.get("X-Forwarded-For") or "").split(",")[-1].strip()
+            try:
+                return str(ipaddress.ip_address(last)) if last else peer
+            except ValueError:
+                pass
+        return peer
+
     def _https(self):
         """True when a reverse proxy says the browser reached it over HTTPS (so cookies get Secure)."""
         proto = (self.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
@@ -4589,7 +4602,7 @@ class Handler(BaseHTTPRequestHandler):
         b = self._read_json()
         if not isinstance(b, dict) or self._device() is None:
             return self._send(400, {"ok": False, "error": "only a device signed in with the app can do this"})
-        machine, who = str(b.get("machine") or ""), self.client_address[0]
+        machine, who = str(b.get("machine") or ""), self._device_ip()
         audit("site", {"machine": machine[:40], "port": b.get("port")}, self)
         return self._send(*open_site(machine, b.get("port"), who))
 

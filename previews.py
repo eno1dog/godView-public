@@ -136,11 +136,15 @@ def tailscale_ip():
     """This computer's Tailscale IPv4 address, or None. GODVIEW_PREVIEW_HOST overrides it (tests, unusual setups)."""
     if os.environ.get("GODVIEW_PREVIEW_HOST"):
         return os.environ["GODVIEW_PREVIEW_HOST"]
-    try:
-        out = subprocess.run(["tailscale", "ip", "-4"], capture_output=True, text=True, timeout=6).stdout.split()
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return out[0] if out else None
+    for exe in ("tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale", "/usr/bin/tailscale",
+                "/Applications/Tailscale.app/Contents/MacOS/Tailscale"):    # a service has a bare PATH, so look in the usual places too
+        try:
+            out = subprocess.run([exe, "ip", "-4"], capture_output=True, text=True, timeout=6).stdout.split()
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if out:
+            return out[0]
+    return None
 
 
 def _pump(a, b):
