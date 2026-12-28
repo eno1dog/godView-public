@@ -91,6 +91,26 @@ def test_files_are_listed_and_private_ones_stay_closed(home, tmp_path):
             assert files.run(op, {"path": p, "at": 0}, home)[0] is False, (op, p)
 
 
+def test_a_reporter_can_say_it_in_one_answer_and_only_does_what_it_was_started_for(home):
+    import beacon
+    h = Path(home)
+    (h / "work/lib/long.txt").write_text("\u4e16\n" * 30_000)
+    for i in range(500):
+        (h / f"work/lib/{i:03d}{'\u4e16' * 60}").write_text("")
+    run = lambda op, a, **k: beacon.execute({"op": op, "args": {"pane": "w0:p0", **a}}, home=home, **k)      # noqa: E731
+    ok, said = run("file_text", {"path": "~/work/lib/long.txt"})
+    assert ok and len(said) < 60_000 and json.loads(said)["cut"]
+    ok, said = run("file_list", {"path": "~/work/lib"})
+    d = json.loads(said)
+    assert ok and len(said) < 60_000 and d["items"] and len(d["items"]) + d["more"] == 501
+    ok, said = run("file_part", {"path": "~/work/lib/long.txt", "at": 0})
+    assert ok and len(said) < 60_000
+    assert not run("file_list", {"path": "~"}, allow_control=False)[0]
+    assert "--allow-create" in run("file_mkdir", {"folder": "~/work", "name": "n"})[1] and not (h / "work/n").exists()
+    assert run("file_mkdir", {"folder": "~/work", "name": "n"}, allow_create=True)[0] and (h / "work/n").is_dir()
+    assert not run("file_put", {"id": "abcdefgh9", "at": 0, "data": 5, "folder": "~/work", "name": "x"}, allow_create=True)[0]
+
+
 def test_files_move_and_never_overwrite(home):
     h = Path(home)
     assert files.run("file_mkdir", {"folder": "~/work", "name": "new"}, home)[0] and (h / "work/new").is_dir()

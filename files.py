@@ -3,10 +3,10 @@
 Everything stays inside the home folder. Hidden things, system folders and files that look like keys or passwords are not shown and can't be
 asked for, also not through a link. Nothing is ever overwritten and nothing is ever deleted: the bin is the computer's own. Standard library only."""
 import base64
+import json
 import os
 import re
 import secrets
-import shutil
 import stat
 import sys
 import time
@@ -14,6 +14,7 @@ import time
 import pictures
 import transcripts
 
+ANSWER_MAX = 56_000                                             # what a reporter can say at once, as JSON
 MOST, TEXT_MAX, SEND_MAX, PART = 400, 48_000, 20_000_000, pictures.PART
 CLOSED = {"library", "applications", "node_modules", "__pycache__", "venv", "site-packages"}
 SECRET = re.compile(r"(?i)(\.(key|pem|p8|p12|pfx|keychain(-db)?|kdbx|ovpn|strict|jks|asc|gpg)$|^(id_[a-z0-9_]+|credentials?|secrets?|passwords?|tokens?)(\.\w+)?$|^(push|auth|notify|app_devices|sessions|service[-_]?account)[\w-]*\.json$|\.env(\.|$)|^env\.)")
@@ -73,7 +74,10 @@ def listing(path, home=None):
         raise FileError(f"that folder can't be read: {e.strerror}") from None
     rows.sort(key=lambda r: (not r["dir"], r["name"].lower()))
     home_ = os.path.realpath(home or os.path.expanduser("~"))
-    return {"path": p, "shown": shown(p, home), "parent": os.path.dirname(p) if p != home_ else None, "items": rows[:MOST], "more": max(0, len(rows) - MOST),
+    n = min(len(rows), MOST)
+    while n and len(json.dumps(rows[:n])) > ANSWER_MAX - 5000:
+        n = n * 3 // 4
+    return {"path": p, "shown": shown(p, home), "parent": os.path.dirname(p) if p != home_ else None, "items": rows[:n], "more": len(rows) - n,
             "closed": closed, "is_repo": os.path.exists(os.path.join(p, ".git"))}
 
 
@@ -96,7 +100,10 @@ def text(path, home=None):
         return {"text": None, "size": os.path.getsize(p), "cut": False}
     cut = len(data) > TEXT_MAX
     words = data[:TEXT_MAX].decode("utf-8", "ignore" if cut else "replace")
-    return {"text": transcripts.redact(words), "size": os.path.getsize(p), "cut": cut}
+    words = transcripts.redact(words)
+    while len(json.dumps(words)) > ANSWER_MAX:                  # signs outside plain English take up to twelve times the room
+        words, cut = words[:len(words) * 3 // 4], True
+    return {"text": words, "size": os.path.getsize(p), "cut": cut}
 
 
 def part(path, at, home=None):
@@ -216,5 +223,5 @@ def run(op, a, home=None):
                       "file_put": lambda: receive(a.get("id"), a.get("at"), a.get("data"), a.get("folder"), a.get("name"), a.get("last") is True, home)}[op]()
     except FileError as e:
         return False, str(e)
-    except (OSError, ValueError, shutil.Error) as e:
+    except (OSError, ValueError, TypeError) as e:
         return False, f"that didn't work: {getattr(e, 'strerror', None) or 'unreadable request'}"
