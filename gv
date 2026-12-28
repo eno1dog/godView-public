@@ -138,7 +138,7 @@ def local_machine():
 
 # ------------------------------------------------------------------------------------------------ hub
 
-def project_of(groups, r):
+def group_for(groups, r):
     """The project (from the hub's /api/groups) a session is in, or None."""
     return ((groups or {}).get("of") or {}).get(r["id"])
 
@@ -149,12 +149,12 @@ def cluster_projects(groups, rows):
         return rows
     out, placed = [], set()
     for r in rows:
-        g = project_of(groups, r)
+        g = group_for(groups, r)
         if not g:
             out.append(r)
         elif g["id"] not in placed:
             placed.add(g["id"])
-            out += [x for x in rows if (project_of(groups, x) or {}).get("id") == g["id"]]
+            out += [x for x in rows if (group_for(groups, x) or {}).get("id") == g["id"]]
     return out
 
 
@@ -1750,7 +1750,7 @@ class App:
 
     def group_of(self, r):
         """{"id", "name", "folders", "by_hand"} of the project a session is in, or None."""
-        return project_of(self.__dict__.get("groups"), r)
+        return group_for(self.__dict__.get("groups"), r)
 
     def by_project(self, rows):
         return cluster_projects(self.__dict__.get("groups"), rows)

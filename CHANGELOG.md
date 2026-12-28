@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- gv: projects (several chats and folders under one name, kept by the hub, the same in the app). The list shows a heading per project and keeps its chats together; `/project` puts the highlighted session in one, starts one or takes it out; `N` offers the highlighted session's project folders first. An older hub without projects is left as it was.
 - Projects: a name, its folders on any computer, and the chats about it, kept by the hub so every screen shows the same (`GET`/`POST /api/groups`). A chat belongs to the project whose folder it works in, also from a git worktree of it, unless somebody put it elsewhere. Folders that look like one project are suggested.
 - Files on every computer that reports (`/api/files`): look, make a folder, move, rename, put in the computer's own bin, and copy to another computer. Only inside the home folder; hidden files, system folders and files that look like keys stay closed; nothing is overwritten. Looking needs a reporter with `--allow-control`, changing one with `--allow-create`, and both need the reporter to be updated.
 - An agent that may be stuck is marked, and announced once: the same step again and again, one failure after another, or nothing new for a long time. New alert event `stuck`.
