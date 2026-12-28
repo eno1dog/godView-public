@@ -1,54 +1,68 @@
-# godView
+<h1 align="center">godView</h1>
 
-**One screen for every coding agent on every machine.**
+<p align="center"><b>One screen for every coding agent on every machine.</b></p>
 
-godView watches every Claude Code, Codex and OpenCode session running across a handful of computers (a laptop, a Mac Studio, a home server, a GPU box behind a VPN). It shows what each one is doing and which ones need you, and it lets you answer, message, start, stop and review them without hunting for the right terminal.
+<p align="center">
+  <a href="../../actions/workflows/tests.yml"><img src="../../actions/workflows/tests.yml/badge.svg?branch=main" alt="tests"></a>
+  <img src="https://img.shields.io/badge/python-3.9%2B-blue" alt="Python 3.9 or newer">
+  <img src="https://img.shields.io/badge/dependencies-none-brightgreen" alt="No dependencies">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-lightgrey" alt="Apache 2.0"></a>
+</p>
 
-It has three faces on one hub:
+<p align="center"><img src="docs/images/gv.gif" width="900" alt="gv in a terminal: an agent on another computer asks to run a command, one key says yes and it carries on, then the pet dances"></p>
 
-- **gv**: a terminal dashboard (curses) with a live ASCII globe of your machines.
-- **God View**: a web page (`/godview`) that works on any device on your tailnet, including a phone.
-- **godctl**: a JSON command line, so AI managers can do everything a human can (and less, by design).
+godView watches every Claude Code, Codex and OpenCode session on all your computers. It shows what each one is doing and which ones need you, and lets you answer, message, start, stop and review them without hunting for the right terminal.
 
+[Quick start](#quick-start) · [What it does](#what-it-does) · [gv in thirty seconds](#gv-in-thirty-seconds) · [Security](#security-model) · [Manual](docs/gv-manual.md) · [Hosting](DEPLOY.md)
 
----
+## Three ways in, one hub
+
+| | |
+|---|---|
+| **gv** | A terminal dashboard with a live ASCII globe of your machines. |
+| **God View** | A web page (`/godview`) for any device on your private network, with a page made for phones (`/godview/pocket`). |
+| **godctl** | A JSON command line and an MCP server, so an AI manager can do what a person can (and less, by design). |
+
+<table><tr>
+<td width="76%"><img src="docs/images/web.png" alt="The web page: a globe with a computer on each orbit, what needs you with Allow once and Reject, and every agent by computer"></td>
+<td><img src="docs/images/web-phone.png" alt="The phone page: one agent waiting with Allow once, Reject and Read, then ready, working and idle ones"></td>
+</tr></table>
+
+<sub>Every picture here uses made-up projects and computers.</sub>
 
 ## Why
 
-Running five agents on three machines turns into tab archaeology:
-- Which one is waiting on a permission prompt?
-- Which one finished an hour ago?
-- What did that one change?
+Running five agents on three machines turns into tab archaeology. Which one is waiting on a permission prompt? Which one finished an hour ago? What did that one change?
 
-Most tools in this space manage agents on one machine, or for one vendor. godView is built for the mixed case: several machines, several agent CLIs, local models next to hosted ones, and you as the only human.
+Most tools manage agents on one machine, or for one vendor. godView is built for the mixed case: several machines, several agent CLIs, local models next to hosted ones, and you as the only human.
 
 ## What it does
 
 **See everything**
-- Every session on every machine in one list, needs-you first, with its status, machine, age and context-window use.
-- A preview of the highlighted session read from its chat: what you last asked, its latest answer (markdown cleaned up) and what it's doing now. Its project's BACKLOG and recent events below.
-- Per-machine CPU / GPU / memory graphs and loaded local models. Plan limits stay out of the way: the header names one only once it passes 70%.
-- `/usage` holds the numbers: plan-limit bars (Claude 5-hour and weekly, Codex), a "today" line (agents worked 4h · 6 finished · 3 needed you), a 7-day "busy by hour" heatmap, and tokens by machine and agent. A "since you left" card after a long break.
-- Quiet change counts per session: `Δ3` (3 files not committed) or `✓2` (2 commits today), bright only when something changed since you last looked.
+- Every session on every machine in one list, the ones that need you first, with status, age and what changed (`Δ3` files not committed, `✓2` commits today).
+- What you last asked the highlighted session, its latest answer, and what it's doing now.
+- CPU, GPU and memory graphs per machine, plan limits, and tokens by machine, agent, model and project (`/usage`).
+- A mark on an agent that may be stuck: the same step again and again, or one failure after another.
 
 **Act on it**
-- Answer permission prompts and questions from the list (`y`, `n`, `1-9`, `a`), with the full request one key away (`v`).
-- Reply without opening a session: a reply box keeps its screen in view so you watch it answer (`m`).
-- Open any session in place or in its own window (`Enter`, `o`), even on another machine; `⌃]` comes back.
-- Start a new project (folder + git + template + agent) or a new session in an existing one, on any machine (`+`, `N`).
-- `/review` (`V`) goes through finished work you haven't looked at, oldest first: what you asked, what it said, what changed, then diff, push, send back or set aside with one key.
-- Isolated sessions: `N` can start an agent in its own git worktree on a `gv/` branch, so parallel agents in one project never collide; `/review` merges it into main (`M`) or shelves it (`X`).
-- Resume past sessions, stop or redirect a running one, rename it everywhere, wrap it up (log progress, update BACKLOG, commit, stop) with one key (`W`).
-- `/git`: diff, history, commit, fast-forward pull, push (never forced, always asks), and review / merge / set aside agent branches.
-- `/usage`: tokens by machine and agent for today, 7 and 30 days, filterable (`/usage codex`, `/usage studio`, `/usage opus`).
-- `/tidy expand` lays every session out in its own read-only viewer window across your monitors (you keep typing in them from gv); `/tidy up` puts them away (sessions keep running).
-- Nudges: a beep and a Mac notification when something has waited 10 minutes.
+- Answer permission prompts and questions from the list with one key, with the full request one key away.
+- Reply without opening a session, or open any session in place, even on another machine.
+- Start a project or a session on any machine, in its own git worktree if you like.
+- `/review` walks through finished work, oldest first: what you asked, what it said, the diff, then push, send back or set aside.
+- Hand a session to another agent with a note (`S`), for example when Claude reaches its plan limit.
+- Queue tasks for when a session is free.
+
+**Keep it together**
+- Projects: several chats and folders under one name, across computers.
+- Standing approvals for one exact request in one project. Everything else waits for you.
+- 45 themes, and a pet that types while agents work and dances when you ask it to.
 
 **Let an AI help, safely**
-- A manager API with a single lease, capability-scoped keys, an audit log and a "brain test" that plants attacks before a model is trusted.
-- An optional controller that wakes a manager model (Hermes, Claude, a local Ollama model, ...) only when something needs attention.
-- Everything a session prints is treated as untrusted. Nothing is approved on its own unless you set it up.
+- A manager API with a single lease, keys limited to what they need, an audit log, and a test that plants attacks before a model is trusted.
+- An optional controller that wakes a manager model only when something needs attention.
+- Nothing is approved by itself unless you set it up.
 
+The whole list, key by key, is in the [manual](docs/gv-manual.md).
 
 ## How it fits together
 
@@ -121,6 +135,12 @@ The full walkthrough (keys, passwords, tunnels, phones) is in [DEPLOY.md](DEPLOY
 
 All of it is in the manual: [docs/gv-manual.md](docs/gv-manual.md).
 
+## The iPhone and iPad app
+
+<p align="center"><img src="docs/images/app.png" width="900" alt="The app: four chats side by side on an iPad, and the home screen on an iPhone"></p>
+
+There is also a native app that talks to the same hub: answer from a notification, read chats and diffs, browse files, and see up to four chats at once on an iPad. It isn't released. The hub's side of it (`/api/app/...`) is in this repository; [DEPLOY.md](DEPLOY.md) says how its notifications work. On a phone today, use the page at `/godview/pocket`.
+
 ## For AI managers
 
 [MANAGER.md](MANAGER.md) is written for a model that takes over as manager: how to take the lease, read the digest, message agents, and when to call a human. `godctl` mirrors the API for shells and small models (`godctl easy` is a plain-text interface for models that struggle with JSON). Every command prints JSON and exits with a meaningful code (0 ok, 3 refused, 4 conflict, 5 auth, 6 unreachable).
@@ -152,8 +172,10 @@ godctl watch                    # a JSON line whenever something needs attention
 | `prompts.py`, `projects.py`, `spinup.py` | prompt detection, project creation, starting sessions |
 | `controller.py`, `manager.py`, `router.py`, `loops.py` | the optional AI manager, its router and long-running loops |
 | `deploy/` | systemd units and LaunchAgents |
-| `docs/` | the gv manual |
-| `tests/` | about 1,000 tests (`python3 -m pytest -q`) |
+| `groups.py`, `files.py`, `later.py`, `limits.py`, `stuck.py` | projects, files, queued tasks, plan limits, agents that may be stuck |
+| `appsync.py`, `apns.py`, `webpush.py` | what the app and the web pages share, and notifications |
+| `docs/` | the gv manual and the pictures |
+| `tests/` | about 1,300 tests (`python3 -m pytest -q`) |
 | `CHANGELOG.md` | what changed |
 
 ## Status

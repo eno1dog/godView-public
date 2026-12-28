@@ -1,6 +1,6 @@
 # gv: the central manager
 
-Updated 2026-12-21. One screen for every coding agent on every machine: see what each is doing, answer what's waiting, start new work, and jump into any session. This manual covers everything gv does, how it fits together.
+Updated 2026-12-28. One screen for every coding agent on every machine: see what each is doing, answer what's waiting, start new work, and jump into any session. This manual covers everything gv does, how it fits together.
 
 ## 1. What gv is
 
