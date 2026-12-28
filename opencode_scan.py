@@ -520,11 +520,18 @@ def _conv_item(d):
         return {"t": "reasoning", "text": transcripts.redact(d["text"].strip())[:1500]}
     if t == "tool":
         return {"t": "tool", "name": str(d.get("tool") or d.get("name") or "tool")[:40],
-                "summary": transcripts.redact(_tool_label(d.get("state")))[:160], **({"bad": True} if (d.get("state") or {}).get("status") == "error" else {})}
+                "summary": transcripts.redact(_tool_label(d.get("state")))[:160], **_ended(d.get("state"))}
     if t == "patch":
         files = [os.path.basename(f) for f in (d.get("files") or []) if isinstance(f, str)]
         return {"t": "patch", "files": files[:8], "n": len(files)}
     return None
+
+
+def _ended(st):
+    """{"bad": whether a step failed}, or nothing when that isn't known."""
+    st = st if isinstance(st, dict) else {}
+    code = (st.get("metadata") or {}).get("exit") if isinstance(st.get("metadata"), dict) else None
+    return {"bad": True} if st.get("status") == "error" else {"bad": code != 0} if isinstance(code, int) else {}
 
 
 def _conv_model(md):

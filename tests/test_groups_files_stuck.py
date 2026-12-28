@@ -155,10 +155,10 @@ def test_a_failed_step_is_marked_and_its_output_is_not_sent():
     done = lambda i, bad: {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": i, "is_error": bad, "content": "private output"}]}}        # noqa: E731
     recs = [use("a"), done("a", True), use("b"), done("b", False), done("gone", True)]
     msgs = transcripts._group(transcripts._parse("\n".join(map(json.dumps, recs)).encode(), transcripts._claude_items))
-    assert [(x["summary"], x.get("bad")) for x in msgs[0]["items"]] == [("make a", True), ("make b", None)] and len(msgs) == 1 and "private" not in json.dumps(msgs) and "_call" not in json.dumps(msgs)
+    assert [(x["summary"], x.get("bad")) for x in msgs[0]["items"]] == [("make a", True), ("make b", False)] and len(msgs) == 1 and "private" not in json.dumps(msgs) and "_call" not in json.dumps(msgs)
     call = {"type": "response_item", "payload": {"type": "function_call", "name": "shell", "call_id": "c1", "arguments": "{\"cmd\":\"make\"}"}}
     out = lambda n: {"type": "response_item", "payload": {"type": "function_call_output", "call_id": "c1", "output": f"Process exited with code {n}\nprivate output"}}      # noqa: E731
-    for n, bad in ((2, True), (0, None)):
+    for n, bad in ((2, True), (0, False)):
         msgs = transcripts._group(transcripts._parse("\n".join(map(json.dumps, [call, out(n)])).encode(), transcripts._codex_items))
         assert msgs[0]["items"][0].get("bad") is bad and "private" not in json.dumps(msgs)
 

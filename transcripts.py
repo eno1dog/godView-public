@@ -195,9 +195,9 @@ def _claude_items(r):
         for s in texts:
             if isinstance(s, str) and not _skip_user_text(s):
                 out.append((r.get("uuid") or id(r), "user", tm, {"t": "text", "text": redact(s.strip())[:TEXT_MAX]}))
-        for x in c if isinstance(c, list) else []:           # only that a step failed, never what it printed
-            if isinstance(x, dict) and x.get("type") == "tool_result" and x.get("is_error") is True and x.get("tool_use_id"):
-                out.append((None, "failed", tm, {"t": "failed", "call": str(x["tool_use_id"])}))
+        for x in c if isinstance(c, list) else []:           # only how a step ended, where that is written down, never what it printed
+            if isinstance(x, dict) and x.get("type") == "tool_result" and isinstance(x.get("is_error"), bool) and x.get("tool_use_id"):
+                out.append((None, "ended", tm, {"t": "ended", "call": str(x["tool_use_id"]), "bad": x["is_error"]}))
         return out
     key = m.get("id") or r.get("uuid")
     for x in c or []:
@@ -237,8 +237,8 @@ def _codex_items(r):
         said = p.get("output")
         said = said if isinstance(said, str) else json.dumps(said) if said else ""
         code = re.search(r'(?:Process exited with code|"exit_code":|Exit code:)\s*(-?\d+)', said[:3000])
-        if code and code[1] != "0":
-            return [(None, "failed", tm, {"t": "failed", "call": str(p["call_id"])})]
+        if code:
+            return [(None, "ended", tm, {"t": "ended", "call": str(p["call_id"]), "bad": code[1] != "0"})]
     return []
 
 
@@ -249,9 +249,9 @@ def _group(rows):
     """Consecutive items of one role become one message (a Claude reply is spread over many records)."""
     msgs, calls = [], {}
     for key, role, tm, item, at in rows:
-        if role == "failed":                                 # marks the step it belongs to, if that is here too
+        if role == "ended":                                  # marks the step it belongs to, if that is here too
             if item["call"] in calls:
-                calls[item["call"]]["bad"] = True
+                calls[item["call"]]["bad"] = item["bad"]
             continue
         if "_call" in item:
             item = dict(item)

@@ -138,6 +138,26 @@ def local_machine():
 
 # ------------------------------------------------------------------------------------------------ hub
 
+def project_of(groups, r):
+    """The project (from the hub's /api/groups) a session is in, or None."""
+    return ((groups or {}).get("of") or {}).get(r["id"])
+
+
+def cluster_projects(groups, rows):
+    """Sessions of one project next to each other, the project standing where its most urgent session was."""
+    if not (groups or {}).get("of"):
+        return rows
+    out, placed = [], set()
+    for r in rows:
+        g = project_of(groups, r)
+        if not g:
+            out.append(r)
+        elif g["id"] not in placed:
+            placed.add(g["id"])
+            out += [x for x in rows if (project_of(groups, x) or {}).get("id") == g["id"]]
+    return out
+
+
 class HubError(Exception):
     """not_sent: certain the hub did nothing with the request (couldn't reach it, token or request refused before running,
     or the machine never picked it up and it was cancelled), so trying again is safe. False: it may have happened."""
@@ -1670,6 +1690,7 @@ class App:
                         self.timeline = self.hub.get("/api/timeline")
                     except HubError:
                         pass
+                    self.load_groups()
                     if not self.welcome_done and self.timeline and self.last_load:
                         self.welcome_done = True
                         if gvtools.away_long_enough(self.last_seen0, time.time()):
@@ -1715,6 +1736,25 @@ class App:
                 items.append((label, keep(label, gvtools.codex_limits_remote(host))))
         self.limits = items
 
+    def load_groups(self):
+        """The projects (several chats and folders under one name) as the hub works them out; none when the hub is older."""
+        if self.__dict__.get("groups_off"):
+            return
+        try:
+            self.groups = self.hub.get("/api/groups")
+        except HubError as e:
+            if e.code in (404, 405):
+                self.groups_off = True                       # an older hub: no projects
+        except Exception:
+            pass
+
+    def group_of(self, r):
+        """{"id", "name", "folders", "by_hand"} of the project a session is in, or None."""
+        return project_of(self.__dict__.get("groups"), r)
+
+    def by_project(self, rows):
+        return cluster_projects(self.__dict__.get("groups"), rows)
+
     def visible(self):
         with self.lock:
             rows = list(self.rows)
@@ -1739,8 +1779,8 @@ class App:
         opened, now = (getattr(self, "state", None) or {}).get("opened") or {}, time.time()
         rows = sorted(rows, key=lambda r: 0 if r["status"] == "blocked" else 1 if is_ready(r, opened, now) else 2)   # ready ones right under the waiting
         if getattr(self, "focus_mode", False):                         # focus mode: only what needs you
-            rows = [r for r in rows if r["status"] == "blocked"]
-        return rows
+            return [r for r in rows if r["status"] == "blocked"]
+        return cluster_projects(self.__dict__.get("groups"), rows)
 
     def toggle_hidden(self, r):
         """h: hide the highlighted session from the list (tab shows everything; h on a hidden one brings it back)."""
@@ -1911,7 +1951,13 @@ class App:
         mlines = [] if req else self.machine_lines(allrows)
         mroom = len(mlines) + 2 if mlines and h - 6 - gh - len(mlines) - 2 >= 6 else 0
         top, room = 2, h - 6 - gh - mroom - (rroom + 1 if rroom else 0)
-        start = max(0, self.sel - room + 1)
+        heads = {i: (self.group_of(r) or {}).get("name") for i, r in enumerate(rows)
+                 if self.group_of(r) and (i == 0 or (self.group_of(rows[i - 1]) or {}).get("id") != self.group_of(r)["id"])}
+        start = min(self.sel, max(0, len(rows) - 1))
+        used = 1 + (1 if start in heads else 0)
+        while start > 0 and used + 1 + (1 if start - 1 in heads else 0) <= room:      # as many rows above the highlight as fit, headings included
+            start -= 1
+            used += 1 + (1 if start in heads else 0)
         pw = max(10, min(40, lw - 32))
         sx = 21 + pw + 15                                          # the timeline strip: after ctx and the change count, when the list is wide enough
         sw = min(36, lw - sx - 2) if lw - sx - 2 >= 12 else 0
@@ -1927,8 +1973,17 @@ class App:
                 names[r["id"]] = "◌ " + names[r["id"]]
             elif is_background(r) and r["id"] not in set(self.state.get("unhidden") or []):
                 names[r["id"]] = "⚙ " + names[r["id"]]
-        for i, r in enumerate(rows[start:start + room]):
-            y, me = top + i, start + i == self.sel
+        y = top - 1
+        for i, r in enumerate(rows[start:]):
+            if start + i in heads:
+                y += 1
+                if y >= top + room:
+                    break
+                self.put(y, 1, f"── {heads[start + i]} ".ljust(max(10, min(lw - 3, 40)), "─"), self.C["accent"] | curses.A_BOLD)
+            y += 1
+            if y >= top + room:
+                break
+            me = start + i == self.sel
             if i == 0:
                 wraps = {w["id"]: res for _, w, res, _ in self.wraps_now(now)} if self.state.get("wraps") else {}
             st = r["status"]
@@ -1965,7 +2020,7 @@ class App:
                 self.put(y, 30 + pw, gvtools.delta_badge(ch), (self.C["accent"] | curses.A_BOLD) if new else self.C["dim"])
             if sw and st != "blocked":
                 self.draw_strip(y, sx, sw, r)
-        y = top + min(len(rows) - start, room)
+        y = min(y + 1, top + room)
         folded = [t for t in (f"{self.quiet} asleep" if self.quiet else "", f"{self.n_background} background" if getattr(self, "n_background", 0) else "",
                               f"{self.n_hidden} hidden" if self.n_hidden else "") if t]
         if folded and y < top + room:
@@ -2981,7 +3036,7 @@ class App:
         self.arrive(row, [f"{tool} asks something first, so it has no note yet"], ask=True)
         self.msg = f"{tool} has no note yet: answer its question, then m on it has the note ready"
 
-    def do_new(self, isolated=None):
+    def do_new(self, isolated=None, near=None):
         """N: a new session in a project. isolated (or the /settings default): in its own worktree on a gv/ branch, so it
         cannot step on other sessions in the same folder; /git branches (or /review M) merges or sets it aside."""
         try:
@@ -2995,10 +3050,20 @@ class App:
         except HubError:
             git = None
         projs = gvtools.order_projects(self.projects, self.state)
+        mine = self.group_of(near) if near else None
+        if mine:                                                   # the highlighted session's project: its folders come first
+            first = []
+            for f in mine.get("folders") or []:
+                p = next((x for x in projs if x["machine"] == f["machine"] and x.get("path") == f["path"]), None) or \
+                    {"name": os.path.basename(f["path"].rstrip("/")) or f["path"], "machine": f["machine"], "path": f["path"], "also": []}
+                first.append(dict(p, in_project=mine["name"]))
+            projs = first + [p for p in projs if not any(p["machine"] == x["machine"] and p.get("path") == x["path"] for x in first)]
 
         def label(p):
             if p["name"] is None:
                 return "+ new project…"
+            if p.get("in_project"):
+                return f"◆ {p['name'][:28]:<28} {short(self.cfg, p['machine']):<8} in {p['in_project'][:20]}"
             mark = "★ " if p.get("pinned") else "· " if p.get("recent_i") is not None else "  "
             g = gvtools.git_marks(git, p["machine"], p.get("path", ""))
             return (f"{mark}{p['name'][:28]:<28} {short(self.cfg, p['machine']):<8}" + (f" {g}" if g else "")
@@ -3971,6 +4036,44 @@ class App:
                     x["project"] = label
         self.msg = f"renamed to {label}"
 
+    def do_project(self, r):
+        """/project: put the highlighted session in a project (several chats and folders under one name), start one, or take it out.
+        The hub keeps the list, so the God View app shows the same."""
+        if self.__dict__.get("groups_off"):
+            self.msg = "this hub doesn't have projects yet: it needs updating"
+            return
+        self.load_groups()
+        now = self.group_of(r)
+        have = [{"id": g["id"], "name": g["name"], "n": len(g.get("chats") or [])} for g in (self.__dict__.get("groups") or {}).get("groups") or []]
+        items = [{"new": True}] + have + ([{"id": None, "name": None}] if now else [])
+
+        def label(x):
+            if x.get("new"):
+                return "+ new project…  (this session's folder goes in it)"
+            if x["name"] is None:
+                return f"– take it out of {now['name']}"
+            return f"{'✓ ' if now and now['id'] == x['id'] else '  '}{x['name'][:30]:<30} {x['n']} chat{'s' if x['n'] != 1 else ''}"
+        pick, typed = self.pick(f"Project for {display_name(r)} ({short(self.cfg, r['machine'])})", items, label, query=False)
+        if pick is None:
+            return
+        try:
+            if pick.get("new"):
+                name = self.ask_line("name for the new project: ", r["project"] if r["project"] not in ("~", "?") else "")
+                if not name or not name.strip():
+                    return
+                name = " ".join(name.split())[:60]
+                folders = [{"machine": r["machine"], "path": r["cwd"]}] if r.get("cwd") else []
+                view = self.hub.post("/api/groups", {"op": "save", "name": name, "folders": folders})
+                gid = next((g["id"] for g in reversed(view.get("groups") or []) if g["name"] == name), None)
+            else:
+                gid, name = pick["id"], pick["name"]
+            view = self.hub.post("/api/groups", {"op": "put", "pane": r["id"], "group": gid})
+        except HubError as e:
+            self.msg = f"not changed: {e}"
+            return
+        self.groups = view
+        self.msg = f"{display_name(r)} is in {name}" if gid else f"{display_name(r)} is out of its project"
+
     def do_wrap(self, r):
         """W: end of the day for one session. It logs what it did, updates BACKLOG, commits (no push) and stops. Asks first."""
         if r["view_only"]:
@@ -4623,7 +4726,7 @@ class App:
         who = f" · for {display_name(r)} ({short(self.cfg, r['machine'])})" if r else ""
         cmds = [
             ("new project", "+", "a folder, git and an agent, opened here", lambda: self.quick_new()),
-            ("new session", "N", "pick a project, machine, agent and brain", self.do_new),
+            ("new session", "N", "pick a project, machine, agent and brain (the highlighted session's project folders first)", lambda: self.do_new(near=r)),
             ("new isolated session", "", "N in its own git worktree (a gv/ branch off main): merge or set aside from /review or /git", lambda: self.do_new(isolated=True)),
             ("next", "w", "the next thing that needs you: oldest waiting request, then anything new", self.go_next),
             ("back", "-", "reopen the session you were last in", self.go_back),
@@ -4641,6 +4744,7 @@ class App:
             ("wrap all", "", "tick sessions and ask each to wrap up (they stay open); each row then shows if it committed and what's left to push", self.do_wrap_all),
             ("wrap status", "", "how each wrap-up went (committed? to push?) · p pushes those repos, after asking", self.do_wrap_status),
             ("project template", "", "the files every new project starts with: opens the folder to edit them", self.open_template),
+            ("project", "", "put the highlighted session in a project (several chats and folders under one name, the same in the app), start one, or take it out", lambda: r and self.do_project(r)),
             ("rename", "r", "give the highlighted session a real name (everywhere: gv, God View, tabs)", lambda: r and self.do_rename(r)),
             ("open", "⏎", "open the highlighted session here (⌃] back)", lambda: r and self.do_open(r)),
             ("window", "o", "open it in its own window", lambda: r and self.do_open(r, window=True)),
@@ -4857,7 +4961,7 @@ class App:
         elif k == "n":
             self.msg = "n only ever means no · N starts a new session · + a new project"
         elif k == "N":
-            self.do_new()
+            self.do_new(near=r)
         elif k == "w":
             self.go_next()
         elif k == "-":

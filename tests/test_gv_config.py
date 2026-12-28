@@ -109,3 +109,51 @@ def test_a_reading_that_cannot_be_had_shows_the_last_one_older(monkeypatch):
     gv.App.load_limits(a)
     assert a.limits[2][0] == "codex·Bo" and a.limits[2][1]["week"] == (40.0, "2d") and a.limits[2][1]["age"] == 310.0
     assert a.limits[0][1] is None                                      # never had one: still unread
+
+
+def _rows():
+    return [{"id": "a", "machine": "laptop", "status": "working", "project": "a", "cwd": "/p/a"},
+            {"id": "b", "machine": "laptop", "status": "idle", "project": "b", "cwd": "/p/b"},
+            {"id": "studio/c", "machine": "studio", "status": "idle", "project": "c", "cwd": "/q/c"}]
+
+
+def test_chats_of_one_project_sit_together_where_its_most_urgent_one_was():
+    a = app()
+    a.groups = {"of": {"a": {"id": "g1", "name": "God View", "folders": []}, "studio/c": {"id": "g1", "name": "God View", "folders": []}}, "groups": []}
+    assert [r["id"] for r in gv.App.by_project(a, _rows())] == ["a", "studio/c", "b"]
+    a.groups = {"of": {}, "groups": []}
+    assert [r["id"] for r in gv.App.by_project(a, _rows())] == ["a", "b", "studio/c"]
+
+
+def test_an_older_hub_without_projects_is_left_alone():
+    a = app()
+
+    class Old:
+        def get(self, path):
+            raise gv.HubError("no", code=404)
+    a.hub = Old()
+    gv.App.load_groups(a)
+    gv.App.load_groups(a)
+    assert a.groups_off and gv.App.by_project(a, _rows()) == _rows()
+
+
+def test_project_puts_a_session_in_one_or_starts_one(monkeypatch):
+    a = app()
+    posts = []
+
+    class Hub:
+        def get(self, path):
+            return {"groups": [{"id": "g1", "name": "God View", "chats": []}], "of": {}}
+
+        def post(self, path, body):
+            posts.append(body)
+            return {"groups": [{"id": "g1", "name": "God View", "chats": []}, {"id": "g2", "name": "Site", "chats": []}], "of": {}}
+    a.hub, a.msg = Hub(), ""
+    r = dict(_rows()[0], view_only=False, tool="claude", title="t")
+    answers = [{"new": True}]
+    monkeypatch.setattr(a, "pick", lambda *x, **k: (answers.pop(0), ""), raising=False)
+    monkeypatch.setattr(a, "ask_line", lambda *x, **k: "Site", raising=False)
+    monkeypatch.setattr(gv, "display_name", lambda r: "a")
+    gv.App.do_project(a, r)
+    assert posts == [{"op": "save", "name": "Site", "folders": [{"machine": "laptop", "path": "/p/a"}]}, {"op": "put", "pane": "a", "group": "g2"}]
+    assert a.msg == "a is in Site"
