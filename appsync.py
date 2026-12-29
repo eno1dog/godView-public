@@ -53,6 +53,7 @@ class Shared:
         self.path, self._lock = Path(path) if path else None, threading.Lock()
         self.rev = 0
         self._cleared, self._opened, self._hidden, self._drafts = 0.0, {}, {}, {}
+        self._away = 0.0                                 # up to when the news was last put away on any device
         self._undone = {}                                # session id -> [[from, to], ...] in ms: said, and then taken back
         self.carry_on = False                            # when a plan limit ends, agents that stopped at it go on by themselves
         self._snoozed = {}                               # agent id -> {"until", "folder"}: out of the list till then, unless it needs you
@@ -65,8 +66,9 @@ class Shared:
             self._cleared = float(d["cleared"])
             self._opened = {str(k): float(v) for k, v in d["opened"].items()}
             self._hidden = {str(k): str(v) for k, v in d["hidden"].items()}
+            self._away = float(d.get("away") or 0)
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            self._cleared, self._opened, self._hidden = 0.0, {}, {}
+            self._cleared, self._opened, self._hidden, self._away = 0.0, {}, {}, 0.0
             return
         self.carry_on = d.get("carry_on") is True
         try:                                             # not in a file from before snoozing
@@ -85,7 +87,7 @@ class Shared:
         try:
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w") as f:
-                json.dump({"cleared": self._cleared, "opened": self._opened, "hidden": self._hidden, "snoozed": self._snoozed, "undone": self._undone, "carry_on": self.carry_on}, f)
+                json.dump({"cleared": self._cleared, "opened": self._opened, "hidden": self._hidden, "snoozed": self._snoozed, "undone": self._undone, "carry_on": self.carry_on, "away": self._away}, f)
             os.replace(tmp, self.path)
         except OSError:
             tmp.unlink(missing_ok=True)
@@ -98,6 +100,7 @@ class Shared:
             raise SyncError("bad changes")
         opened = {_pane(k): _when(v, now) for k, v in _group(changes, "opened", MAX_ITEMS).items()}
         cleared = _when(changes.get("cleared") or 0, now)
+        away = _when(changes.get("away") or 0, now)
         hidden = {_pane(k): v for k, v in _group(changes, "hidden", MAX_ITEMS).items()}
         if not all(v is None or isinstance(v, str) and len(v) <= 1000 for v in hidden.values()):
             raise SyncError("bad hidden")
@@ -113,21 +116,22 @@ class Shared:
         if not all(isinstance(v, str) and len(v) <= DRAFT_MAX for v in drafts.values()):
             raise SyncError("bad drafts")
         with self._lock:
-            old = self._cleared, self._opened, self._hidden, self._snoozed, self.carry_on
+            old = self._cleared, self._opened, self._hidden, self._snoozed, self.carry_on, self._away
             self.carry_on = self.carry_on if carry is None else carry
             self._cleared = max(self._cleared, cleared)
+            self._away = max(self._away, away)
             self._opened = {k: v for k, v in {**self._opened, **{k: max(v, self._opened.get(k, 0)) for k, v in opened.items()}}.items() if now - v < OPENED_TTL}
             self._opened = _newest(self._opened, MAX_ITEMS, lambda kv: kv[1])
             rest = {k: v for k, v in self._hidden.items() if k not in hidden}
             self._hidden = dict(list({**rest, **{k: v for k, v in hidden.items() if v is not None}}.items())[-MAX_ITEMS:])
             naps = {**self._snoozed, **{k: v and {"until": float(v["until"]), "folder": v["folder"]} for k, v in snoozed.items()}}
             self._snoozed = _newest({k: v for k, v in naps.items() if v and v["until"] > now}, MAX_ITEMS, lambda kv: kv[1]["until"])
-            kept = old != (self._cleared, self._opened, self._hidden, self._snoozed, self.carry_on)
+            kept = old != (self._cleared, self._opened, self._hidden, self._snoozed, self.carry_on, self._away)
             if kept:
                 try:
                     self._save_locked()
                 except OSError:
-                    self._cleared, self._opened, self._hidden, self._snoozed, self.carry_on = old
+                    self._cleared, self._opened, self._hidden, self._snoozed, self.carry_on, self._away = old
                     raise
             new = {k: v for k, v in drafts.items() if v != (self._drafts.get(k) or {}).get("text", "")}
             if kept or new:
@@ -176,7 +180,7 @@ class Shared:
 
     def view(self):
         with self._lock:
-            return {"rev": self.rev, "cleared": self._cleared, "opened": dict(self._opened), "hidden": dict(self._hidden),
+            return {"rev": self.rev, "cleared": self._cleared, "away": self._away, "opened": dict(self._opened), "hidden": dict(self._hidden),
                     "snoozed": {k: dict(v) for k, v in self._snoozed.items()}, "carry_on": self.carry_on,
                     "drafts": {k: {x: v[x] for x in ("text", "by", "rev")} for k, v in self._drafts.items()}}
 

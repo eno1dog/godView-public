@@ -172,3 +172,19 @@ def test_apples_form(tmp_path, monkeypatch):
     url, h, body = sent[0]
     assert h["apns-topic"] == "com.example.godview.push-type.liveactivity" and h["apns-push-type"] == "liveactivity" and h["apns-priority"] == "10"
     assert json.loads(body)["aps"] == {"timestamp": 1000, "event": "end", "content-state": {"waiting": 1}, "stale-date": 1000 + apns.LIVE_STALE_S, "dismissal-date": 1000 + apns.LIVE_LINGER_S}
+
+
+def test_the_lock_screen_only_marks_ordinary_approvals_as_safe_to_allow():
+    def agent(text, options=("Allow once", "Allow always", "Reject"), **kw):
+        return {**A("w1:p1", "Docs", "blocked"), "needs_approval": {"summary": [text], "options": list(options), **kw}}
+    def safe(a):
+        return server.live_state([a], 100)["rows"][0].get("safe") is True
+    assert safe(agent("Run the tests"))
+    assert safe(agent("Read src/app.py", labels=["Run tests", "Always", "No"]))
+    for a in (agent("rm -rf build"), agent("git push origin main"), agent("npm publish"), agent("DELETE FROM users"),
+              agent("Trust this folder?", kind="question"), agent("Which one?", options=("A", "B"), kind="question"),
+              agent("Run the tests", options=("Allow always", "Reject")), {**agent("Run the tests"), "readonly": True},
+              {**A("w1:p1", "Docs", "blocked")}):
+        assert not safe(a)
+    working = server.live_state([A("w1:p1", "Docs", "working")], 100)["rows"][0]
+    assert "safe" not in working

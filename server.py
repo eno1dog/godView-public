@@ -1294,12 +1294,35 @@ def _live_name(a):
     return re.sub(r"^\W+", "", name if name != a.get("id") and not re.fullmatch(r"(?i)\W*(claude( code)?|codex|opencode|oc)?", name) else str(a.get("workspace") or a.get("tool") or "agent"))[:40] or "agent"
 
 
+LIVE_HARM_RE = re.compile(r"\b(rm|rmdir|unlink|shred|delete[sd]?|deleting|destroy|erase|wipe|prune|truncate|drop|push|publish|deploy\w*|release|merge|rebase|sudo|mkfs\w*|dd|chmod|chown|kill|killall|pkill|shutdown|reboot|systemctl|launchctl|ssh|scp|rsync|post|put|patch|e-?mail|pay|payment|purchase|transfer)\b|--force|--hard|\bgit\s+(clean|restore|checkout\s+(--|\.))|\bstash\s+(clear|pop)|\bbranch\s+-D|\|\s*(ba|z)?sh\b|>\s*/dev/", re.I)
+
+
+LIVE_TRUST_RE = re.compile(r"trust this folder|asks whether to trust|folder access", re.I)
+
+
+def _live_safe(a):
+    """True when the Lock Screen may offer Allow once: an ordinary approval (not a question, trust prompt or anything
+    that deletes, sends or changes something for good). The hub still re-checks the exact prompt when the button is tapped."""
+    pr = a.get("needs_approval")
+    if a.get("readonly") or not isinstance(pr, dict) or pr.get("kind") == "question":
+        return False
+    opts = [str(x) for x in (pr.get("options") or [])]
+    summary = [str(x).strip() for x in (pr.get("summary") or []) if str(x).strip()]
+    labels = [str(x) for x in (pr.get("labels") or [])]
+    if "Allow once" not in opts or "Reject" not in opts:
+        return False
+    if any(LIVE_TRUST_RE.search(x) for x in summary + labels) or any("trust" in x.lower() for x in labels):
+        return False
+    return not LIVE_HARM_RE.search(" ".join(summary + labels))
+
+
 def live_state(agents, now, last=None):
     """What the Lock Screen shows: how many wait and work, and the first few by name, as in the alerts. Never what they say."""
     rows = []
     for want in ("blocked", "working"):
         some = [a for a in agents if a.get("status") == want]
-        rows += [{"name": _live_name(a), "asks": want == "blocked", "since": int(now - (a.get("since_s") or 0)), "id": str(a.get("id") or "")[:120]}
+        rows += [{"name": _live_name(a), "asks": want == "blocked", "since": int(now - (a.get("since_s") or 0)), "id": str(a.get("id") or "")[:120],
+                  **({"safe": True} if want == "blocked" and _live_safe(a) else {})}
                  for a in sorted(some, key=lambda a: -(a.get("since_s") or 0))]
     return {"waiting": sum(r["asks"] for r in rows), "working": sum(not r["asks"] for r in rows), "rows": rows[:4], "finished": last, "at": int(now)}
 
@@ -1325,7 +1348,7 @@ class LiveBoard:
                 self.last = {"name": _live_name(a), "at": int(now)}
         self.was = {a["id"]: a.get("status") for a in found}
         state = live_state(found, now, self.last)
-        shows = (state["waiting"], state["working"], tuple((r["name"], r["asks"]) for r in state["rows"]), self.last and tuple(self.last.items()))
+        shows = (state["waiting"], state["working"], tuple((r["name"], r["asks"], r.get("safe", False)) for r in state["rows"]), self.last and tuple(self.last.items()))
         for dev, target in targets:
             s = self.sent.setdefault(dev, {"token": target["token"], "shows": None, "t": 0.0, "waiting": 0, "busy": now})
             if state["rows"]:

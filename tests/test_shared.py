@@ -235,3 +235,35 @@ def test_a_draft_typed_in_gv_survives_a_failed_post_and_is_sent_again(make):
     h.down = False
     a.share_sync(now + 6)
     assert h.view()["drafts"]["w1:p1"]["text"] == "still typing"
+
+
+def test_putting_the_news_away_is_shared_and_only_moves_forward(tmp_path):
+    """One device putting "While you were away" away puts it away on the others; an older clock never rewinds it."""
+    now = time.time()
+    sh = appsync.Shared(tmp_path / "shared.json")
+    assert sh.view()["away"] == 0
+    sh.merge({"away": now - 30}, "phone", now)
+    assert sh.view()["away"] == pytest.approx(now - 30)
+    sh.merge({"away": now - 90}, "tablet", now)                               # older: ignored
+    assert sh.view()["away"] == pytest.approx(now - 30)
+    assert appsync.Shared(tmp_path / "shared.json").view()["away"] == pytest.approx(now - 30)
+    sh.merge({"away": now + 5000}, "phone", now)                              # a fast clock is held to now
+    assert sh.view()["away"] == pytest.approx(now)
+    for bad in ("yesterday", True, -1):
+        with pytest.raises(appsync.SyncError):
+            sh.merge({"away": bad}, "phone", now)
+    old = tmp_path / "old.json"
+    old.write_text(json.dumps({"cleared": now - 10, "opened": {}, "hidden": {}, "snoozed": {}, "undone": {}, "carry_on": False}))
+    assert appsync.Shared(old).view()["away"] == 0                             # a file from before this keeps working
+
+
+def test_the_app_hears_about_a_put_away_time_from_any_device(hub, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(server, "SHARED", appsync.Shared())
+    t, now = sign_in(hub)[0], time.time()
+    assert post(hub, "/api/app/sync", {"away": now - 5}, t)[0] == 200
+    assert get(hub, "/api/app/sync", t)[1]["shared"]["away"] == pytest.approx(now - 5)
+    assert post(hub, "/api/app/sync", {"away": "soon"}, t)[0] == 400
+    assert post(hub, "/api/shared", {"cleared": now}, t)                        # pages and gv don't change it
+    code, _, out = post(hub, "/api/shared", {"away": now}, t)
+    assert code == 400 or out.get("away") in (None, pytest.approx(now - 5))     # never through the pages
+    assert get(hub, "/api/app/sync", t)[1]["shared"]["away"] == pytest.approx(now - 5)
