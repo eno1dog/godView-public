@@ -33,7 +33,8 @@ def test_only_tools_with_a_safe_command_name_are_offered_to_start():
 
 
 def test_nothing_new_is_called_checked_until_someone_has_run_it():
-    assert agents.checked("gemini") is None
+    assert agents.checked("gemini") is None and agents.checked("pi") is None
+    assert agents.checked("copilot")[1] == "2026-12-29"
     assert agents.checked("claude")[0].startswith("herdr")
 
 

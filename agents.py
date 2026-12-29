@@ -20,6 +20,8 @@ never answers for it.
 # id, name, badge, tier, top, exe, checked
 #   exe      the command that starts it, only where the name is unambiguous. None: listed when herdr sees it running, but not
 #            offered in the new-session picker, because a bare name like "pi" or "amp" on PATH can be some other program.
+#   Checked so far: copilot (working, then blocked on a command approval, then done, all seen in herdr). Gemini CLI 0.74.1 is NOT
+#   checked: herdr reads its folder-trust and sign-in questions as idle, so a waiting Gemini looks finished.
 #   checked  ("herdr version", "date") once someone has run the tool in godView and seen working, needs-you and finished
 #            all show up correctly. None: not yet. Do not call a tool supported in the docs until this is filled in.
 KINDS = [
@@ -28,7 +30,7 @@ KINDS = [
     ("opencode",   "OpenCode",        "O",  "full",  True,  "opencode",   ("herdr 0.9.3", "2026-12-29")),
     ("gemini",     "Gemini CLI",      "G",  "basic", True,  "gemini",     None),
     ("cursor",     "Cursor Agent",    "U", "basic", True,  None,         None),
-    ("copilot",    "GitHub Copilot",  "P", "basic", True,  "copilot",    None),
+    ("copilot",    "GitHub Copilot",  "P", "basic", True,  "copilot",    ("herdr 0.9.3 + Copilot CLI 1.0.129", "2026-12-29")),
     ("pi",         "Pi",              "π", "basic", True,  None,         None),
     ("amp",        "Amp",             "A",  "basic", True,  None,         None),
     ("droid",      "Droid",           "D",  "basic", True,  None,         None),
