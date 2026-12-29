@@ -28,13 +28,13 @@ def test_three_are_full_and_the_rest_basic():
 def test_only_tools_with_a_safe_command_name_are_offered_to_start():
     s = agents.startable()
     assert "gemini" in s and "claude" in s
-    for risky in ("pi", "amp", "droid", "kilo", "maki", "omp", "cursor", "agy"):
+    for risky in ("pi", "amp", "droid", "kilo", "maki", "omp", "cursor"):
         assert risky not in s and agents.exe(risky) is None
 
 
 def test_nothing_new_is_called_checked_until_someone_has_run_it():
     assert agents.checked("gemini") is None and agents.checked("pi") is None
-    assert agents.checked("copilot")[1] == "2026-12-29"
+    assert agents.checked("copilot")[1] == "2026-12-29" and agents.checked("agy")[1] == "2026-12-29"
     assert agents.checked("claude")[0].startswith("herdr")
 
 

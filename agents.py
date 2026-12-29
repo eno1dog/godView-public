@@ -20,15 +20,17 @@ never answers for it.
 # id, name, badge, tier, top, exe, checked
 #   exe      the command that starts it, only where the name is unambiguous. None: listed when herdr sees it running, but not
 #            offered in the new-session picker, because a bare name like "pi" or "amp" on PATH can be some other program.
-#   Checked so far: copilot (working, then blocked on a command approval, then done, all seen in herdr). Gemini CLI 0.74.1 is NOT
-#   checked: herdr reads its folder-trust and sign-in questions as idle, so a waiting Gemini looks finished.
+#   Checked so far: agy (Antigravity CLI, Google's successor to Gemini CLI: trust question blocked, then working, then done; no approval question
+#   came up because it ran in its default auto mode), copilot (working, then blocked on a command approval, then done, all seen in herdr). Gemini CLI 0.74.1 is NOT
+#   checked: herdr reads its folder-trust and sign-in questions as idle, so a waiting Gemini looks finished, and Google now refuses personal
+#   Google sign-in on it ("migrate to Antigravity"); only an API key or Vertex still works.
 #   checked  ("herdr version", "date") once someone has run the tool in godView and seen working, needs-you and finished
 #            all show up correctly. None: not yet. Do not call a tool supported in the docs until this is filled in.
 KINDS = [
     ("claude",     "Claude Code",     "C",  "full",  True,  "claude",     ("herdr 0.9.3", "2026-12-29")),
     ("codex",      "Codex",           "X",  "full",  True,  "codex",      ("herdr 0.9.3", "2026-12-29")),
     ("opencode",   "OpenCode",        "O",  "full",  True,  "opencode",   ("herdr 0.9.3", "2026-12-29")),
-    ("gemini",     "Gemini CLI",      "G",  "basic", True,  "gemini",     None),
+    ("gemini",     "Gemini CLI",      "G",  "basic", False, "gemini",     None),
     ("cursor",     "Cursor Agent",    "U", "basic", True,  None,         None),
     ("copilot",    "GitHub Copilot",  "P", "basic", True,  "copilot",    ("herdr 0.9.3 + Copilot CLI 1.0.129", "2026-12-29")),
     ("pi",         "Pi",              "π", "basic", True,  None,         None),
@@ -41,7 +43,7 @@ KINDS = [
     ("cline",      "Cline",           "L", "basic", False, "cline",      None),
     ("kilo",       "Kilo",            "B", "basic", False, None,         None),
     ("devin",      "Devin",           "V", "basic", False, "devin",      None),
-    ("agy",        "Antigravity",     "Y", "basic", False, None,         None),
+    ("agy",        "Antigravity",     "Y", "basic", True,  "agy",        ("herdr 0.9.3 + agy 1.5.26", "2026-12-29")),
     ("omp",        "Oh My Pi",        "Z", "basic", False, None,         None),
     ("mastracode", "Mastra Code",     "S", "basic", False, "mastracode", None),
     ("qodercli",   "Qoder",           "W", "basic", False, "qodercli",   None),
