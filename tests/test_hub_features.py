@@ -762,6 +762,7 @@ def test_hub_keeps_a_state_log_for_timelines(monkeypatch, tmp_path):
 
 def test_send_filter_can_hold_back_a_routine_text(tmp_path, monkeypatch):
     import beacon
+    import subprocess
     f = tmp_path / "filter.py"
     f.write_text("import sys\nmsg = sys.stdin.read()\nprint('paused' if 'routine' in msg else 'send')\n")
     patient = lambda cmd, **k: subprocess.run(cmd, **{**k, "timeout": 60})             # the first /usr/bin/python3 on a fresh Mac can take longer than the 3 s it gets
