@@ -311,7 +311,10 @@ ATTN_RE = re.compile(r"^\[\s*\S?\s*\]\s*Action Required\s*\|\s*")
 
 
 def project_of(a):
-    """The folder the agent works in, as you would call it: '~' for a home folder, the folder name otherwise."""
+    """The name you gave it if there is one, else the folder the agent works in as you would call it: '~' for a home folder, the folder name otherwise."""
+    given = " ".join(str(a.get("given") or "").split())
+    if given:
+        return given                                   # a name someone set, in gv, the app or the God View: it counts everywhere
     cwd = (a.get("cwd") or "").rstrip("/")
     ws = a.get("workspace") or ""
     label = ws.split(" / ", 1)[1] if " / " in ws else ws

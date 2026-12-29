@@ -48,3 +48,14 @@ def test_gv_lists_a_gemini_session_and_badges_it():
     rows = gv.session_rows([{"id": "w1:p1", "tool": "gemini", "status": "working", "cwd": "/home/a/shop"}], "laptop", cfg)
     assert [r["tool"] for r in rows] == ["gemini"]
     assert gv.session_rows([{"id": "w1:p2", "tool": "bash", "status": "idle", "cwd": "/home/a"}], "laptop", cfg) == []
+
+
+def test_gv_shows_the_name_given_in_the_app_not_the_workspace_label():
+    loader = importlib.machinery.SourceFileLoader("gvmod_names", os.path.join(ROOT, "gv"))
+    spec = importlib.util.spec_from_loader("gvmod_names", loader)
+    gv = importlib.util.module_from_spec(spec)
+    loader.exec_module(gv)
+    a = {"id": "mac/w1:p1", "workspace": "mac / shop", "cwd": "/work/shop", "given": "  Checkout   rewrite "}
+    assert gv.project_of(a) == "Checkout rewrite"
+    assert gv.project_of({**a, "given": ""}) == "shop"
+    assert gv.project_of({**a, "given": None}) == "shop"
