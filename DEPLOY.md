@@ -87,7 +87,7 @@ Copy `beacon.key` from the hub to the laptop (`scp you@homeserver:~/godview/beac
 ```
 GODVIEW_URL=http://<homeserver tailscale ip>:8787 GODVIEW_KEY=$(cat beacon.key) ./godctl beacon --machine laptop --allow-control
 ```
-- Without `--allow-control` the hub can only watch. With it, people at the hub can message or interrupt (esc / ctrl+c) agents on that computer: that is the same as typing into them, so only enable it on machines you control. Approving permission prompts is never remote.
+- Without `--allow-control` the hub can only watch. With it, people at the hub can message or interrupt (esc / ctrl+c) agents on that computer: that is the same as typing into them, so only enable it on machines you control. That includes answering what they ask: Allow once, Reject, a question's options, never Allow always.
 - It reports herdr agents (with OpenCode model, tokens and subagents), OpenCode terminals running **outside** herdr (found by scanning processes), and git history per project.
 - To keep it running on a Mac use `deploy/com.godview.beacon.plist`. For the Mac Studio: `./godctl bundle reporter`, copy the .tgz and `beacon.key` to it, and run the same command with `--machine mac-studio`. If it is somebody else's machine, its owner decides about `--allow-control`.
 
@@ -105,7 +105,8 @@ Reporters only push outward and are named by `--machine`, so a hardware swap nee
 
 ## Limits today
 
-- Permission prompts (Allow once / Reject) can only be answered on the machine running the hub; remote approvals are not built (the prompt text and its signature are parsed on the machine that has the screen).
+- On another machine a permission prompt can be answered with Allow once or Reject, never Allow always, and only with `--allow-control`. The reporter there reads its own screen again and does nothing if the request changed.
+- Buttons for approvals work for Claude Code, Codex and OpenCode. Other tools are listed and can be typed to; answer them on their screen.
 - Agent managers (the lease API) cannot act on remote agents or discovered sessions; humans can, via the God View.
 - OpenCode keeps sessions in `session` (older versions) or `session_v2` (newer); both are read. A machine that only runs `opencode serve` (no terminal windows, no herdr) is reported by recent activity: sessions updated in the last 30 minutes.
 - On a computer where you start agents by hand, `./godctl setup` also makes `claude`, `codex` and `opencode` start inside herdr, so they aren't view-only. It starts a hub there too; on a computer that only reports, source `deploy/herdr-auto.zsh` or `.bash` from the shell's startup file instead.

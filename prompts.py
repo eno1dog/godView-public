@@ -387,6 +387,8 @@ def parse_claude_blocked(plain):
             return None
         why = re.sub(r"^╭ Run anyway\?\s*(?:Auto mode blocked it:?\s*)?", "", lines[top])
         body = [l.lstrip("│").strip() for l in lines[top + 1:foot]]
+        said = next((i for i, l in enumerate(body) if l.startswith("Claude says:")), 0)
+        why, body = " ".join([why, *body[:said]]).strip(), body[said:]                 # a narrow terminal breaks the reason over two lines
         return _blocked(([f"Why: {why}"] if why else []) + body, chords)
     head = max((i for i, l in enumerate(lines) if BLOCKED_LIST_RE.match(l)), default=None)
     if head is None or "r to retry" not in lines[-1] or "esc to close" not in lines[-1]:

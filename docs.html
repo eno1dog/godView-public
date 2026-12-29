@@ -1,10 +1,10 @@
 <section id="quick-start">
 <h2>Quick start</h2>
 <p>herdr web is a browser view and remote control for your running <a href="https://herdr.dev/docs/" target="_blank" rel="noopener">herdr</a> session. It shows every workspace, pane and agent, lets you type to them, approve their permission requests, and start new projects, all without leaving the page.</p>
-<pre>cd ~/Desktop/AI\ Projects/01_Agents-and-Swarms/godView
+<pre>cd ~/.godview                       # or your clone
 ./herdr-up                          # start the web UI and open it
 ./herdr-up ~/my-project 2           # also start 2 OpenCode agents there</pre>
-<p>Or run <code>python3 server.py</code> and open <a href="http://127.0.0.1:8787">http://127.0.0.1:8787</a>. You need Python 3, <code>herdr</code> on your PATH, and a herdr session already running (start one by typing <code>herdr</code> in a terminal).</p>
+<p>Or run <code>python3 server.py</code> and open <a href="http://127.0.0.1:8787">http://127.0.0.1:8787</a>. You need Python 3 and <code>herdr</code>. <code>godctl setup</code> gets herdr if it is missing and keeps it and this page running from every login.</p>
 <div class="note"><b>First five minutes</b>
 <ol>
 <li>You land on <b>Chat</b>. The list on the left is your agents, with anything that <b>needs you</b> pinned at the top.</li>
@@ -191,7 +191,7 @@
 <tr><td><b>Reject</b></td><td>Denies it.</td></tr>
 </table>
 <h3 id="permissions-agents">Which agents</h3>
-<p>Approval buttons work for <b>OpenCode</b> and <b>Claude Code</b>. For Claude Code the request is its "Do you want to …?" list: <b>Allow once</b> picks <i>Yes</i>, <b>Allow always…</b> picks the "Yes, and always allow / don't ask again / accept edits" choice (it asks you to confirm first), and <b>Reject</b> picks <i>No</i>. Claude Code's other choice, <i>switch to auto mode</i>, is never offered as a button, because it changes how the agent behaves from then on rather than answering this request. Other agents, and Claude Code's one-off "Do you trust this folder?" screen, show as <b>Blocked</b>: use <b>Keys ▾</b>.</p>
+<p>Approval buttons work for <b>Claude Code</b>, <b>Codex</b> and <b>OpenCode</b>. For Claude Code the request is its "Do you want to …?" list: <b>Allow once</b> picks <i>Yes</i>, <b>Allow always…</b> picks the "Yes, and always allow / don't ask again / accept edits" choice (it asks you to confirm first), and <b>Reject</b> picks <i>No</i>. Claude Code's other choice, <i>switch to auto mode</i>, is never offered as a button, because it changes how the agent behaves from then on rather than answering this request. When Claude Code's auto mode blocked something, the request says so and why; allowing it lets Claude try once more, and only you can do that. Other agents show as <b>Blocked</b>: use <b>Keys ▾</b>.</p>
 <h3 id="permissions-safety">How it stays safe</h3>
 <ol>
 <li>Before pressing anything, the server re-reads the pane and checks it is still showing <i>the same prompt you looked at</i>. If it changed, nothing is sent and you're told.</li>
@@ -200,7 +200,6 @@
 <li>Every action the page performs is written to <code>actions.log</code> next to the server (time, what, which agent, from where, never message text), so you can always check what was approved and when.</li>
 </ol>
 <div class="warn"><b>Read before you approve.</b> A request to read <code>.env</code> or a credentials file usually means secrets are about to enter the model's context. When unsure, reject.</div>
-<p>This works for OpenCode-style prompts. Other agents' prompts show as <b>Blocked</b> with no buttons; answer them with the quick keys (<kbd>←</kbd>/<kbd>→</kbd> to choose, <kbd>Enter</kbd> to confirm).</p>
 </section>
 
 <section id="projects">

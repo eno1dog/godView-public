@@ -46,6 +46,7 @@ Most tools manage agents on one machine, or for one vendor. godView is built for
 
 **Act on it**
 - Answer permission prompts and questions from the list with one key, with the full request one key away.
+- Allow or refuse what Claude Code's auto mode blocked, from any device, instead of finding out hours later that it stopped there.
 - Reply without opening a session, or open any session in place, even on another machine.
 - Start a project or a session on any machine, in its own git worktree if you like.
 - `/review` walks through finished work, oldest first: what you asked, what it said, the diff, then push, send back or set aside.
@@ -163,7 +164,7 @@ godctl watch                    # a JSON line whenever something needs attention
 
 - The hub listens on loopback by default; any other address requires a password. Browser sessions use a cookie; the API uses bearer keys.
 - `beacon.key` can only report in and collect commands for its own machine. `agent.key` is the full manager API and never leaves the hub. Approving prompts is a separate capability.
-- Machines push; nothing connects into them. A beacon without `--allow-control` is read-only.
+- Machines push; nothing connects into them. A beacon without `--allow-control` is read-only; with it, the hub can type into that machine's agents and answer their prompts (Allow once or Reject, never Always).
 - Text from agents' screens and transcripts is data, never instructions, for gv and for manager models. Secrets are scrubbed from logs.
 - godView never pushes code by itself. `/git push` asks every time and never forces.
 - Keys, passwords, history and machine lists are git-ignored (`*.key`, `*.json` state, `actions.log`).

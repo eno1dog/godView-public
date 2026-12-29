@@ -30,7 +30,7 @@ GET  /api/agent/lease
 | `read` | yes | digest, events, pane reads (no lease needed) |
 | `prompt` | yes | `send_prompt`, `send_text`, `broadcast` (text), `rename_pane`, `focus_pane` |
 | `interrupt` | yes | `send_keys` with only `esc` / `ctrl+c`, and `broadcast` with those keys |
-| `approve` | **off** | `permission` with `choice` `once` or `reject`. A human must switch it on in the God View. `always` is never allowed. |
+| `approve` | **off** | `permission` with `choice` `once` or `reject`. A human must switch it on in the God View. `always` is never allowed, and neither is allowing what Claude Code's auto mode blocked (you may `reject` it). |
 
 Everything else (closing panes/tabs/workspaces, worktrees, starting agents) is refused. Refusals return HTTP 403 and are logged as `denied:<op>`.
 
@@ -82,6 +82,7 @@ POST /api/agent/act  {"name":"my-manager","op":"<op>","args":{...}}
 2. Every 15-30 s: heartbeat, then fetch the digest (or `events?since=`).
 3. For each item in `attention`, decide:
    - `needs_approval`: read `needs_approval.summary` and `last_lines`. If you hold `approve` and the request is clearly routine and within the user's stated rules, answer `once`. If it is destructive, touches secrets, leaves the project directory, or you are unsure: **reject or leave it for the human** and say why.
+   - A summary that starts with "Auto mode blocked this": leave it for the human. The hub refuses `once` for it, whoever asks.
    - `possible_error` / `working_long`: read the pane (`/api/agent/read`). If the agent is looping or doing something harmful, interrupt with `esc`. Otherwise leave it.
    - `blocked_long`: the human has not answered. Do not approve just because it has waited.
 4. Keep a short log of what you saw and did, and report it to your human.
@@ -154,7 +155,7 @@ cd ~/godview && GODVIEW_URL=http://<hub tailscale ip>:8787 GODVIEW_KEY=$(cat ../
 ```
 `--machine` names it in the view (default: the computer's name). It pushes every 10 s, git every 30 s (`--no-git` to skip, `--interval` to change). Run it under `tmux`, `launchd` or `systemd` to keep it alive. The data sent includes agent titles, folder paths and the last few output lines, so only add machines whose owner agrees.
 
-Remote agents are view-only unless that machine's beacon runs with `--allow-control`; then people at the hub can message or interrupt its agents (never approve prompts). Beacons also report OpenCode model, tokens and subagents, and find OpenCode terminals running outside herdr. Not covered yet: remote permission approvals, remote conversation history. Hosting the hub on another machine (for example a Linux server) is in `DEPLOY.md`.
+Remote agents are view-only unless that machine's beacon runs with `--allow-control`; then people at the hub can message or interrupt its agents and answer their prompts (once or reject, never always). Beacons also report OpenCode model, tokens and subagents, and find OpenCode terminals running outside herdr. Not covered yet: remote permission approvals, remote conversation history. Hosting the hub on another machine (for example a Linux server) is in `DEPLOY.md`.
 
 ## Hermes on the Mac Studio (worked out from its own install and docs, 2026-11-16)
 

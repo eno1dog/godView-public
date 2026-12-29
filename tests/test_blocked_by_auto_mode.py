@@ -20,6 +20,12 @@ def test_the_card_is_read_whole_and_counts_as_waiting():
     beacon._WAITS.clear()
 
 
+def test_a_reason_over_two_lines_is_one():
+    narrow = CARD.replace("Destructive or Unwanted Actions\n│", "Destructive or Unwanted\n│ Actions\n│", 1)
+    assert "│ Actions" in narrow
+    assert prompts.parse_claude_blocked(narrow)["summary"] == prompts.parse_claude_blocked(CARD)["summary"]
+
+
 def test_each_answer_is_its_own_keys():
     pressed = []
     for screen, want in ((CARD, {"once": ["ctrl+x", "o"], "always": ["ctrl+x", "y"], "reject": ["ctrl+x", "d"]}), (LIST, {"once": ["r", "esc"], "reject": ["esc"]})):
@@ -54,6 +60,9 @@ def test_only_the_person_may_allow_it():
     may = lambda choice: server.manager_guard("ctl-a", "permission", {"pane": "w1:p1", "choice": choice}, handoffs={"w1:p1": 1}, prompt=lambda t: pr)[0]      # noqa: E731
     assert not may("once") and not may("always") and may("reject")
     assert server.manager_guard("ctl-a", "permission", {"pane": "w1:p1", "choice": "once"}, handoffs={"w1:p1": 1}, prompt=lambda t: None)[0]
+    for name in ("hermes-text", "someone", None):                                                             # whatever it calls itself
+        assert not server.manager_guard(name, "permission", {"pane": "w1:p1", "choice": "once"}, prompt=lambda t: pr)[0]
+        assert server.manager_guard(name, "permission", {"pane": "w1:p1", "choice": "reject"}, prompt=lambda t: pr)[0]
 
 
 def test_it_survives_the_way_from_another_computer():

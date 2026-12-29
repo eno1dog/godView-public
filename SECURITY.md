@@ -8,7 +8,9 @@ God View can type into your coding agents, answer their permission prompts and s
 - **Any other address needs a password.** The hub refuses to start on a network address without one. Use a private network such as Tailscale. The hub itself speaks plain HTTP.
 - **Never put a hub on the open internet,** not even behind a password.
 - **Keys.** `agent.key` is full control and stays on the hub. `brain.key` is for an AI manager. `beacon.key` only lets a computer report in and collect its own commands: it is the only one you copy elsewhere.
-- **`--allow-control` on a reporter** lets the hub type into agents on that computer. Leave it out on a computer you only want to watch.
+- **`--allow-control` on a reporter** lets the hub type into agents on that computer and answer their permission prompts (once, never always). Leave it out on a computer you only want to watch.
+- **What Claude Code's auto mode blocked** can only be allowed by you: not by a standing rule, "allow all once" or an AI manager. Read the command before you allow it.
+- **`godctl setup`** gets herdr with herdr's own installer, adds login items for herdr and the hub, and adds a marked block to your shell's startup file. It shows this and asks first; `godctl setup --undo` takes it back.
 - **What agents print is data, not instructions,** for God View and for AI managers. An AI manager can still be fooled: run `godctl brain-test` first, and leave approvals to yourself.
 
 ## Reporting a problem
