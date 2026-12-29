@@ -5483,9 +5483,10 @@ def next_open(hub, cfg, current_json):
 
 
 def offer_hub(hub, cfg, ask=input):
-    """gv on a computer without a hub: offer to start one and keep it running. True when it runs now."""
+    """gv on a computer without a hub: offer to start one and keep it running. True when it runs now, False when it doesn't
+    (and why was said), None when there was nothing to ask."""
     if cfg["hub_ssh"] or "--wait" in sys.argv or "--check" in sys.argv or hub._open() or not (sys.stdin.isatty() and sys.stdout.isatty()):
-        return False
+        return None
     print("No hub is running on this computer yet. The hub is what gv and the web page read from.")
     print(f"(Is yours on another computer? Then say n, and set hub_ssh in {home_rel(CFG_FILE)}.)")
     try:
@@ -5514,7 +5515,8 @@ def main():
         return 0
     cfg = load_cfg()
     hub = Hub(cfg)
-    offer_hub(hub, cfg)
+    if offer_hub(hub, cfg) is False:
+        return 6
     tries = 18 if "--wait" in sys.argv else 1            # at login the network may not be up yet: try for 3 minutes
     for i in range(tries):
         try:

@@ -89,6 +89,8 @@ gv                                                   # offers to start the hub a
 ```
 In a browser it's http://127.0.0.1:8787/godview. Start your agents inside `herdr` and they show up by themselves.
 
+**Which sessions it finds:** every agent inside herdr, by itself and without a restart, also ones that ran before the hub did. Those you can answer, message and stop. Claude Code, Codex and OpenCode sessions in an ordinary terminal are found too, but only to look at: start them again inside herdr to control them from here.
+
 The installer needs only Python 3.9+ and git, writes only inside your home folder (code in `~/.godview`; `gv`, `godctl` and `godview-hub` in `~/.local/bin`) and ends with what to do next. From a clone, `sh install.sh` does the same; `--dry-run` shows what it would do and `--uninstall` removes it. macOS and Linux; Windows only through WSL, untested.
 
 **The hub** is what gv and the web page read from. `godctl install hub` starts it now and at every login (on Linux: at boot) without gv asking, `godctl install hub --uninstall` stops that, and `godview-hub` runs it by hand in a window.

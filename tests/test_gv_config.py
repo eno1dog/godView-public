@@ -215,8 +215,8 @@ def test_gv_offers_to_start_the_hub_only_where_there_is_none(monkeypatch):
     monkeypatch.setattr(sys, "stdin", tty); monkeypatch.setattr(sys, "stdout", tty); monkeypatch.setattr(sys, "argv", ["gv"])
     no_hub, a_hub = types.SimpleNamespace(_open=lambda: False), types.SimpleNamespace(_open=lambda: True)
     never = lambda q: pytest.fail("asked")
-    assert not gv.offer_hub(a_hub, {"hub_ssh": ""}, never) and not gv.offer_hub(no_hub, {"hub_ssh": "server"}, never)
-    assert not gv.offer_hub(no_hub, {"hub_ssh": ""}, lambda q: "n") and not made
+    assert gv.offer_hub(a_hub, {"hub_ssh": ""}, never) is None and gv.offer_hub(no_hub, {"hub_ssh": "server"}, never) is None
+    assert gv.offer_hub(no_hub, {"hub_ssh": ""}, lambda q: "n") is False and not made
     assert gv.offer_hub(no_hub, {"hub_ssh": ""}, lambda q: "") and made
     monkeypatch.setattr(sys, "argv", ["gv", "--wait"])
-    assert not gv.offer_hub(no_hub, {"hub_ssh": ""}, never)
+    assert gv.offer_hub(no_hub, {"hub_ssh": ""}, never) is None

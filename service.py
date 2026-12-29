@@ -208,7 +208,7 @@ def install_hub(*, port=None, bind=None, auth=False, uninstall=False, print_only
             _run("systemctl", "--user", "restart", "godview-hub.service")
     except RuntimeError as e:
         unload("hub", kind, str(path))
-        raise RuntimeError(f"{e}. This computer can't keep it running by itself: run godview-hub in a window instead") from None
+        raise RuntimeError(f"{e}. This computer can't keep the hub running by itself. Run godview-hub in another window and leave it open") from None
     if not _wait(port):
         log = "~/Library/Logs/godview-hub.log" if kind == "launchd" else "journalctl --user -u godview-hub"
         raise RuntimeError(f"the hub was started but doesn't answer on port {port}. See {log}")

@@ -109,6 +109,6 @@ def test_a_computer_that_cannot_keep_it_running_says_so_and_leaves_nothing(home,
     def no(*a):
         raise RuntimeError("systemctl enable failed: systemctl is not on this computer")
     monkeypatch.setattr(service, "load", no)
-    with pytest.raises(RuntimeError, match="run godview-hub in a window"):
+    with pytest.raises(RuntimeError, match="Run godview-hub in another window"):
         service.install_hub()
     assert not service._hub_file()[0].exists()
