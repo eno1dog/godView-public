@@ -2,7 +2,8 @@
 
 Shared: which agents you have looked at and when, which you hid or snoozed, and messages you have half written. What you read,
 hid and snoozed is kept in one owner-only file. Half-written messages stay in memory: they are gone after a hub restart, and never logged,
-and are kept the same for the app, the pages and gv.
+and are kept the same for the app, the pages and gv. Only that one was emptied is kept in the file, so a device that slept through
+a restart still hears that its words were sent.
 """
 import json
 import os
@@ -15,7 +16,8 @@ from pathlib import Path
 MAX_ITEMS = 500
 MAX_DRAFTS = 50
 DRAFT_MAX = 20_000
-DRAFT_TTL = 86400
+DRAFT_TTL = 7 * 86400
+EMPTIED_TTL = 30 * 86400
 OPENED_TTL = 7 * 86400
 SNOOZE_MAX = 60 * 86400
 
@@ -53,6 +55,7 @@ class Shared:
         self.path, self._lock = Path(path) if path else None, threading.Lock()
         self.rev = 0
         self._cleared, self._opened, self._hidden, self._drafts = 0.0, {}, {}, {}
+        self._sent = {}                                  # agent id -> {"text", "t"}: the last message that reached it, in memory only
         self._away = 0.0                                 # up to when the news was last put away on any device
         self._undone = {}                                # session id -> [[from, to], ...] in ms: said, and then taken back
         self.carry_on = False                            # when a plan limit ends, agents that stopped at it go on by themselves
@@ -71,6 +74,11 @@ class Shared:
             self._cleared, self._opened, self._hidden, self._away = 0.0, {}, {}, 0.0
             return
         self.carry_on = d.get("carry_on") is True
+        try:
+            gone = {str(k): {"text": "", "by": v["by"] and str(v["by"]), "rev": 1, "t": float(v["t"])} for k, v in d.get("emptied", {}).items()}
+        except (ValueError, KeyError, TypeError, AttributeError):
+            gone = {}
+        self._drafts, self.rev = gone, 1 if gone else 0
         try:                                             # not in a file from before snoozing
             self._snoozed = {str(k): {"until": float(v["until"]), "folder": str(v["folder"])} for k, v in d.get("snoozed", {}).items()}
         except (ValueError, KeyError, TypeError, AttributeError):
@@ -87,7 +95,8 @@ class Shared:
         try:
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w") as f:
-                json.dump({"cleared": self._cleared, "opened": self._opened, "hidden": self._hidden, "snoozed": self._snoozed, "undone": self._undone, "carry_on": self.carry_on, "away": self._away}, f)
+                json.dump({"cleared": self._cleared, "opened": self._opened, "hidden": self._hidden, "snoozed": self._snoozed, "undone": self._undone, "carry_on": self.carry_on, "away": self._away,
+                           "emptied": {k: {"by": v["by"], "t": v["t"]} for k, v in self._drafts.items() if not v["text"]}}, f)
             os.replace(tmp, self.path)
         except OSError:
             tmp.unlink(missing_ok=True)
@@ -115,7 +124,13 @@ class Shared:
         drafts = {_pane(k): v for k, v in _group(changes, "drafts", MAX_DRAFTS).items()}
         if not all(isinstance(v, str) and len(v) <= DRAFT_MAX for v in drafts.values()):
             raise SyncError("bad drafts")
+        typed = changes.get("typed") if isinstance(changes.get("typed"), dict) else {}      # agent id -> when its words were last changed there
         with self._lock:
+            late = {}
+            for k, v in drafts.items():                  # words a sleeping device still had to pass on, but that were sent since
+                sent, at = self._sent.get(k), typed.get(k)
+                if v and sent and isinstance(at, (int, float)) and at <= sent["t"] and sent["text"].startswith(v.strip()):
+                    late[k] = ""                         # said again, to that device too
             old = self._cleared, self._opened, self._hidden, self._snoozed, self.carry_on, self._away
             self.carry_on = self.carry_on if carry is None else carry
             self._cleared = max(self._cleared, cleared)
@@ -133,13 +148,38 @@ class Shared:
                 except OSError:
                     self._cleared, self._opened, self._hidden, self._snoozed, self.carry_on, self._away = old
                     raise
-            new = {k: v for k, v in drafts.items() if v != (self._drafts.get(k) or {}).get("text", "")}
-            if kept or new:
+            # one that was emptied counts even if nothing was known of it: another device may have the words from before a restart
+            new = {k: v for k, v in drafts.items() if k not in late and (k not in self._drafts or v != self._drafts[k]["text"])}
+            if kept or new or late:
                 self.rev += 1
-            for k, v in new.items():
-                self._drafts[k] = {"text": v, "by": device, "rev": self.rev, "t": now}      # an emptied one is kept too, so it empties elsewhere
-            self._drafts = _newest({k: v for k, v in self._drafts.items() if now - v["t"] < DRAFT_TTL}, MAX_DRAFTS, lambda kv: kv[1]["rev"])
+            self._write_locked(late, None, now)
+            self._write_locked(new, device, now)
             return self.rev
+
+    def _write_locked(self, new, device, now):
+        was = {k for k, v in self._drafts.items() if not v["text"]}
+        for k, v in new.items():
+            self._drafts[k] = {"text": v, "by": device, "rev": self.rev, "t": now}      # an emptied one is kept too, so it empties elsewhere
+        self._drafts = _newest({k: v for k, v in self._drafts.items() if now - v["t"] < (DRAFT_TTL if v["text"] else EMPTIED_TTL)}, MAX_DRAFTS, lambda kv: (kv[1]["rev"], kv[1]["t"]))
+        if was != {k for k, v in self._drafts.items() if not v["text"]}:
+            try:
+                self._save_locked()
+            except OSError:
+                pass                                     # it still holds until the next restart
+
+    def sent(self, pane, text, began, now):
+        """A message reached an agent, from wherever. Its half-written copy goes on every device, also if the one that sent it was put
+        away before it could say so. Not what was begun after it was sent, and not words that are something else."""
+        text = str(text or "").strip()
+        with self._lock:
+            self._sent[pane] = {"text": text, "t": began}
+            self._sent = _newest(self._sent, MAX_DRAFTS, lambda kv: kv[1]["t"])
+            d = self._drafts.get(pane)
+            if not d or not d["text"].strip() or d["t"] > began or not text.startswith(d["text"].strip()):
+                return False
+            self.rev += 1
+            self._write_locked({pane: ""}, None, now)
+            return True
 
     def take_back(self, session, start, end):
         """What was said in a session between these times (ms) doesn't count any more."""

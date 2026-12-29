@@ -689,7 +689,7 @@ function draftPick(id,local,drafts,out){
 }
 function draftByLabel(by){return by==='phone'?'the phone':by==='gv'?'gv':by==='web'?'the web page':'the app'}
 // </draftpick>
-const DRAFT={out:{},sending:false,again:false,timer:0,prev:{}};
+const DRAFT={out:{},sending:false,again:false,timer:0,prev:{},rev:0};
 try{DRAFT.out=JSON.parse(localStorage.getItem('gv.draftOut')||'{}')||{}}catch{DRAFT.out={}}
 const draftStore={
   get:id=>{try{return localStorage.getItem('gv.draft.'+id)||''}catch{return''}},
@@ -720,14 +720,14 @@ function draftSyncInput(id){
 }
 function applyHubDrafts(sh){
   const hd=(sh&&sh.drafts)||{};S.drafts=hd;
+  if(sh&&sh.rev<DRAFT.rev)DRAFT.prev={};                                      // the hub restarted, and counts from the start
+  if(sh&&sh.rev!=null)DRAFT.rev=sh.rev;
   for(const[id,d]of Object.entries(hd)){
     if(!d||typeof d.text!=='string')continue;
     if(Object.prototype.hasOwnProperty.call(DRAFT.out,id))continue;           // words typed here are still on their way
     const prev=DRAFT.prev[id];
     if(prev&&prev.rev>=d.rev)continue;
-    const cur=draftStore.get(id),prevText=(prev&&prev.text)||'';
-    if(cur===prevText||cur==='')draftStore.set(id,d.text);
-    else if(cur!==d.text){DRAFT.out[id]=cur;draftSave()}
+    draftStore.set(id,d.text);                                               // what was typed here has reached the hub, so this is newer
     DRAFT.prev[id]={text:d.text,rev:d.rev};
     draftSyncInput(id);
   }

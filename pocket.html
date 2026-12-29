@@ -617,7 +617,7 @@ const P={
   opened:OPENED,cleared:CLEARED,sel:null,tab:'read',
   hidden:(()=>{try{return JSON.parse(LS.get('pocket.hidden','{}'))||{}}catch{return{}}})(),showHidden:false,
   chat:{pane:null,next:null,msgs:[],pend:[],more:false,err:'',loaded:false,busy:false,at:0,shown:null},
-  drafts:{},draftT:0,
+  drafts:{},draftT:0,draftRev:0,
   term:{pane:null,shown:'',readonly:false,err:'',unlock:null,unlockSig:null,at:0,busy:false},
   qs:{tool:LS.get('gv.qstool','claude')||'claude',rows:[],order:[],sel:0,r:null,routed:null,busy:false,timer:0,seq:0,seqGo:0,mode:'new',agent:null,newOpen:false,open:false},
   rules:{open:false,rules:[],projects:[]},
@@ -1324,15 +1324,15 @@ function chatDraftIdle(inp,d){
   inp.placeholder=(!d.local&&!d.pending&&d.by)?('draft from '+(d.by==='gv'?'gv':'the app')+' · message the agent…'):'message the agent…';
 }
 function adoptDrafts(hub){
-  const hd=(hub&&hub.drafts)||{};
+  const hd=(hub&&hub.drafts)||{},again=!!hub&&hub.rev<P.draftRev;            // the hub restarted, and counts from the start
+  if(hub&&hub.rev!=null)P.draftRev=hub.rev;
   for(const[id,d]of Object.entries(hd)){
     if(!d||typeof d.text!=='string')continue;
     if(Object.prototype.hasOwnProperty.call(OUT.drafts||{},id))continue;      // words typed here are still on their way
     const prev=P.drafts[id];
-    if(prev&&prev.rev>=d.rev)continue;
-    const cur=draftGet('chat',id),prevText=prev&&typeof prev.text==='string'?prev.text:'';
-    if(cur===prevText||cur==='')draftSet('chat',id,d.text);
-    else if(cur!==d.text){OUT=sharedBack({drafts:{[id]:cur}},OUT);LS.set('pocket.out',JSON.stringify(OUT))}
+    if(!again&&prev&&prev.rev>=d.rev)continue;
+    draftSet('chat',id,d.text);                                              // what was typed here has reached the hub, so this is newer
+    P.drafts[id]=d;
     if(P.chat.pane===id){
       const inp=$('#v-chatin');if(inp){
         const want=draftGet('chat',id)||'';

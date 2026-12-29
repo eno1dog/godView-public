@@ -155,3 +155,28 @@ def test_allow_all_remote_failure_is_reported_per_pane(hub, monkeypatch):
     st, d = act(hub, "permission_all", {"items": [{"pane": "box/w1:p1", "sig": "r1"}, {"pane": "box/w1:p2", "sig": "r2"}]})
     assert st == 409 and d["result"]["answered"] == [] and len(d["result"]["failed"]) == 2
     assert all(x["error"] == "prompt changed" for x in d["result"]["failed"])
+
+
+def test_allow_all_leaves_what_could_do_harm(hub, monkeypatch):
+    now = time.time()
+    prompts = {"w1:p1": pr("s1"), "w1:p2": pr("s2", summary=["Bash command", "rm -rf build"])}
+    far = [{"pane_id": "w1:p1", "agent_status": "blocked", "prompt": pr("r1", summary=["Bash command", "git push origin main"])}]
+    sent = []
+    monkeypatch.setattr(server, "MACHINES", {"box": {"t": now, "data": {"control": True, "panes": far}}})
+    monkeypatch.setattr(server, "enqueue_command", lambda *a: pytest.fail("queued"))
+    monkeypatch.setattr(server, "read_prompt", lambda pane: prompts.get(pane))
+    monkeypatch.setattr(server, "herdr", lambda *a, **k: (sent.append(a) or True, ""))
+    st, d = act(hub, "permission_all", {"items": [{"pane": "w1:p1", "sig": "s1"}, {"pane": "w1:p2", "sig": "s2"}, {"pane": "box/w1:p1", "sig": "r1"}]})
+    assert st == 200 and d["result"]["answered"] == ["w1:p1"] and len(sent) == 1
+    assert [x["pane"] for x in d["result"]["failed"]] == ["w1:p2", "box/w1:p1"] and all("by itself" in x["error"] for x in d["result"]["failed"])
+
+
+def test_a_message_sent_from_anywhere_empties_its_draft(hub, monkeypatch):
+    monkeypatch.setattr(server, "SHARED", server.appsync.Shared())
+    monkeypatch.setattr(server, "blocked_guard", lambda *a: False)
+    monkeypatch.setattr(server, "pane_statuses", dict)
+    monkeypatch.setattr(server, "type_line", lambda pane, text, run=None: (text != "fail", ""))
+    server.SHARED.merge({"drafts": {"w1:p1": "hello", "w1:p2": "fail"}}, "tablet", time.time() - 5)
+    assert act(hub, "send_prompt", {"pane": "w1:p1", "text": "hello"})[0] == 200
+    assert act(hub, "send_prompt", {"pane": "w1:p2", "text": "fail"})[0] == 502
+    assert {k: v["text"] for k, v in server.SHARED.view()["drafts"].items()} == {"w1:p1": "", "w1:p2": "fail"}

@@ -374,7 +374,9 @@ def load_history():
             for k, v in (data.get("since") or {}).items():
                 if isinstance(v, list) and len(v) == 2:
                     SINCE[k] = v
-    except (OSError, ValueError):
+            for m, rows in (data.get("remote") or {}).items():
+                REMOTE_SINCE[m] = {k: v for k, v in rows.items() if isinstance(v, list) and len(v) == 3 and all(isinstance(x, (int, float)) for x in v[1:])}
+    except (OSError, ValueError, AttributeError):
         pass
 
 
@@ -422,7 +424,7 @@ def sample_loop():
                             PANE_SESSIONS[p["pane_id"]] = sid
                         else:
                             PANE_SESSIONS.pop(p["pane_id"], None)
-                    trail = json.dumps({"hist": HIST, "since": SINCE})
+                    trail = json.dumps({"hist": HIST, "since": SINCE, "remote": dict(REMOTE_SINCE)})
                 try:
                     atomic_write_text(HISTORY_FILE, trail)
                 except OSError:
@@ -882,6 +884,25 @@ def discovered_local():
     return DISC_LOCAL["data"]
 
 
+REMOTE_SINCE = {}                       # machine -> {pane id: [state, when it began as its reporter says, when it really began]}
+
+
+def keep_ages(machine, panes, now):
+    """A reporter counts how long a session has been in its state from its own start, so after a restart every session looked just
+    as old as the reporter. All of them beginning again at once is a restart, not news: then what was known before goes on."""
+    old = REMOTE_SINCE.get(machine) or {}
+    restarted = bool(panes) and all(p.get("since_s", 0) <= 2 for p in panes)
+    new = {}
+    for p in panes:
+        own = began = now - p.get("since_s", 0)
+        was = old.get(p["pane_id"])
+        if was and was[0] == p["agent_status"] and was[2] < own and (restarted or abs(was[1] - own) <= 5):
+            began = was[2]
+            p["since_s"] = max(0, int(now - began))
+        new[p["pane_id"]] = [p["agent_status"], own, began]
+    REMOTE_SINCE[machine] = new
+
+
 def remote_panes(now):
     """Agents reported by other machines (and OpenCode terminals found outside herdr), shaped like local panes.
     Ids are 'machine/pane' so they never collide. Returns (panes, last, since, labels, sessions, pane_sessions)."""
@@ -1322,7 +1343,7 @@ def live_state(agents, now, last=None):
     for want in ("blocked", "working"):
         some = [a for a in agents if a.get("status") == want]
         rows += [{"name": _live_name(a), "asks": want == "blocked", "since": int(now - (a.get("since_s") or 0)), "id": str(a.get("id") or "")[:120],
-                  **({"safe": True} if want == "blocked" and _live_safe(a) else {})}
+                  **({"safe": True, "sig": str(a["needs_approval"].get("sig") or "")[:40]} if want == "blocked" and _live_safe(a) else {})}
                  for a in sorted(some, key=lambda a: -(a.get("since_s") or 0))]
     return {"waiting": sum(r["asks"] for r in rows), "working": sum(not r["asks"] for r in rows), "rows": rows[:4], "finished": last, "at": int(now)}
 
@@ -1348,7 +1369,7 @@ class LiveBoard:
                 self.last = {"name": _live_name(a), "at": int(now)}
         self.was = {a["id"]: a.get("status") for a in found}
         state = live_state(found, now, self.last)
-        shows = (state["waiting"], state["working"], tuple((r["name"], r["asks"], r.get("safe", False)) for r in state["rows"]), self.last and tuple(self.last.items()))
+        shows = (state["waiting"], state["working"], tuple((r["name"], r["asks"], r.get("sig")) for r in state["rows"]), self.last and tuple(self.last.items()))
         for dev, target in targets:
             s = self.sent.setdefault(dev, {"token": target["token"], "shows": None, "t": 0.0, "waiting": 0, "busy": now})
             if state["rows"]:
@@ -5378,7 +5399,10 @@ class Handler(BaseHTTPRequestHandler):
             argv = op(body.get("args") or {})
         except (ValueError, KeyError, TypeError) as e:
             return self._send(400, {"ok": False, "error": f"invalid request: {e}"})
+        began = time.time()
         ok, d = type_line(argv[2], argv[3]) if body.get("op") == "send_prompt" else herdr(*argv, timeout=30)
+        if ok and body.get("op") == "send_prompt":
+            SHARED.sent(argv[2], argv[3], began, time.time())
         if ok and req_id and body.get("op") in ("send_prompt", "send_text"):
             mark_action_seen(req_id)
         self._send(200 if ok else 502, {"ok": ok, "result": d})
@@ -5410,7 +5434,8 @@ def _permission(self, a):
 
 def _permission_all(self, a):
     """Allow once every waiting approval the person just confirmed, each only if its prompt is still exactly the one they
-    saw (same sig), offers Allow once + Reject, has a readable highlight, and is not a question or folder-trust prompt.
+    saw (same sig), offers Allow once + Reject, has a readable highlight, and is not a question or folder-trust prompt. What looks
+    like it deletes, sends or changes something for good is left to be answered by itself.
     Never Allow always. Local panes are answered directly; other machines get a once-only permission command."""
     if a.get("choice", "once") != "once":
         return self._send(400, {"ok": False, "error": "allow all only answers once; never always"})
@@ -5440,6 +5465,7 @@ def _permission_all(self, a):
 
     answered, failed, remote_pending = [], [], []
     not_eligible = "only approvals that offer Allow once and Reject (not questions or trust prompts, and with a readable highlight) can be allowed here"
+    looks_risky = "this one looks like it deletes, sends or changes something for good: answer it by itself"
     for it in clean:
         pane, sig = it["pane"], it["sig"]
         if "/" in pane:
@@ -5465,6 +5491,9 @@ def _permission_all(self, a):
             if not rules_mod.is_eligible(pr):
                 failed.append({"pane": pane, "error": not_eligible})
                 continue
+            if LIVE_HARM_RE.search(" ".join(str(x) for x in [*(pr.get("summary") or []), *(pr.get("labels") or [])])):
+                failed.append({"pane": pane, "error": looks_risky})
+                continue
             try:
                 cid = enqueue_command(machine, "permission", {"pane": local, "choice": "once", "sig": sig})
                 remote_pending.append((pane, sig, machine, cid))
@@ -5480,6 +5509,9 @@ def _permission_all(self, a):
             continue
         if not rules_mod.is_eligible(pr):
             failed.append({"pane": pane, "error": not_eligible})
+            continue
+        if LIVE_HARM_RE.search(" ".join(str(x) for x in [*(pr.get("summary") or []), *(pr.get("labels") or [])])):
+            failed.append({"pane": pane, "error": looks_risky})
             continue
         keys, why = keys_for_choice(pr, "once")
         if not keys:
@@ -5738,8 +5770,11 @@ def _remote_action(self, body):
 
 def _wait_remote(self, machine, op, args, wait_s=None, req_id=None):
     """Queue a command for a machine's reporter and wait for its answer (a human is waiting on the page)."""
+    began = time.time()
     cid = enqueue_command(machine, op, args)
     rec2, still = await_command(cid, machine, wait_s or CMD_WAIT_S)
+    if rec2 and rec2["ok"] and op == "send_prompt":
+        SHARED.sent(f"{machine}/{args['pane']}", args["text"], began, time.time())
     if rec2 is None:
         if not still and req_id and op in ("send_prompt", "send_text"):          # it was handed over: sending it again could type it twice
             mark_action_seen(req_id)
@@ -5893,6 +5928,7 @@ def _agent_post(self):
         if d["machine"] not in MACHINES and len(MACHINES) >= 20:
             return self._send(400, {"ok": False, "error": "too many machines"})
         before = {x["pane_id"]: x["agent_status"] for x in (MACHINES.get(d["machine"]) or {"data": {"panes": []}})["data"]["panes"]}
+        keep_ages(d["machine"], d["panes"], time.time())
         MACHINES[d["machine"]] = {"t": time.time(), "data": d}
         record_hw(d["machine"], d.get("hw"))
         record_disks(d["machine"], d.get("disks"))

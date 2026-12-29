@@ -964,6 +964,9 @@ def shared_in(state, hub, live):
     state["opened"], state["hidden_cwd"] = opened, cwds
     state["hidden"] = [i for i in state.get("hidden") or [] if i not in live] + [i for i in live if want.get(i) is not None]
     hd = hub.get("drafts") or {}
+    for i, t in list((state.get("draft_out") or {}).items()):        # the hub has it already: kept, it would undo what is written elsewhere next
+        if (hd[i].get("text") if isinstance(hd.get(i), dict) else "") == t:
+            del state["draft_out"][i]
     state["drafts"] = {i: {k: hd[i].get(k) for k in ("text", "by", "rev")} for i in live
                        if isinstance(hd.get(i), dict) and isinstance(hd[i].get("text"), str)}
     state["shared"] = True

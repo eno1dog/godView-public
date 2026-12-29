@@ -64,9 +64,68 @@ def test_the_last_words_typed_win_and_sending_empties_them_everywhere():
 
 def test_nothing_new_is_not_a_change():
     s = appsync.Shared()
-    c = {"opened": {"a": 5}, "hidden": {"a": "/x"}, "drafts": {"a": "x", "never": ""}}
+    c = {"opened": {"a": 5}, "hidden": {"a": "/x"}, "drafts": {"a": "x"}}
     s.merge(c, "phone", 10)
-    assert s.merge(c, "tablet", 11) == s.rev == 1 and "never" not in s.view()["drafts"]
+    assert s.merge(c, "tablet", 11) == s.rev == 1
+
+
+def words(s, pane="a"):
+    return s.view()["drafts"].get(pane, {}).get("text")
+
+
+def test_emptied_words_are_news_even_to_a_hub_that_forgot_them(tmp_path):
+    s = appsync.Shared(tmp_path / "s.json")
+    s.merge({"drafts": {"a": "hello"}}, "tablet", 1)
+    s = appsync.Shared(tmp_path / "s.json")                                  # the hub restarts: the words were only in memory
+    assert s.view()["drafts"] == {}
+    s.merge({"drafts": {"a": ""}}, "phone", 2)                               # sent from the phone
+    assert s.view()["drafts"]["a"] == {"text": "", "by": "phone", "rev": s.rev} and s.rev > 0
+    s = appsync.Shared(tmp_path / "s.json")                                  # and again, while the tablet sleeps
+    assert s.view()["drafts"]["a"] == {"text": "", "by": "phone", "rev": 1} and s.rev == 1
+    s.merge({"drafts": {"a": "new"}}, "tablet", 3)
+    assert words(s) == "new" and words(appsync.Shared(tmp_path / "s.json")) is None      # being written again: no longer emptied, and still not on disk
+    assert "new" not in (tmp_path / "s.json").read_text()
+    (tmp_path / "s.json").write_text('{"cleared": 1, "opened": {}, "hidden": {}, "emptied": {"a": 5}}')
+    assert appsync.Shared(tmp_path / "s.json").view()["drafts"] == {}
+
+
+def test_a_message_that_arrived_empties_its_words_everywhere():
+    s = appsync.Shared()
+    s.merge({"drafts": {"a": "hello wor", "b": "other"}}, "tablet", 10)
+    assert s.sent("a", "hello world", 20, 21) and words(s) == "" and words(s, "b") == "other"
+    assert s.view()["drafts"]["a"]["by"] is None                             # for every device, the sender too
+    s.merge({"drafts": {"a": "h"}}, "phone", 30)
+    assert not s.sent("a", "hello again", 29, 31) and words(s) == "h"        # begun after that one was sent
+    assert not s.sent("b", "Yes, go ahead.", 40, 41) and words(s, "b") == "other"      # a quick answer leaves what you were writing
+
+
+def test_words_a_sleeping_device_still_had_are_dropped_if_they_were_sent_since():
+    s = appsync.Shared()
+    s.sent("a", "hello world", 20, 21)
+    rev = s.rev
+    s.merge({"drafts": {"a": "hello wor"}, "typed": {"a": 15}}, "tablet", 30)
+    assert words(s) == "" and s.rev == rev + 1 and s.view()["drafts"]["a"]["by"] is None      # so the tablet hears it as well
+    s.merge({"drafts": {"a": "hello world"}, "typed": {"a": 25}}, "phone", 31)
+    assert words(s) == "hello world"                                         # typed again, or given back because it failed
+    s.merge({"drafts": {"a": "something else"}, "typed": {"a": 15}}, "tablet", 32)
+    assert words(s) == "something else"
+    s.merge({"drafts": {"a": "hello"}, "typed": "no"}, "tablet", 33)         # an app from before this doesn't say when
+    assert words(s) == "hello"
+
+
+def test_a_reporter_that_restarts_does_not_make_every_chat_young_again(monkeypatch):
+    monkeypatch.setattr(server, "REMOTE_SINCE", {})
+    def look(now, *panes):
+        rows = [{"pane_id": i, "agent_status": st, "since_s": s} for i, st, s in panes]
+        server.keep_ages("box", rows, now)
+        return [r["since_s"] for r in rows]
+    assert look(1000, ("a", "done", 500), ("b", "idle", 900)) == [500, 900]
+    assert look(1010, ("a", "done", 0), ("b", "idle", 0)) == [510, 910]                      # the reporter restarted
+    assert look(1015, ("a", "done", 5), ("b", "idle", 5)) == [515, 915]                      # and counts from there
+    server.REMOTE_SINCE = json.loads(json.dumps(server.REMOTE_SINCE))                        # the hub restarted: it is in its file
+    assert look(1020, ("a", "done", 10), ("b", "working", 1)) == [520, 1]                    # one that really changed
+    assert look(1025, ("a", "done", 1), ("b", "working", 6)) == [1, 6]                       # went off and finished again between two looks
+    assert look(1030, ("a", "idle", 0), ("b", "working", 0)) == [0, 11]                      # restarted, and one changed meanwhile
 
 
 @pytest.mark.parametrize("bad", [[], {"opened": []}, {"opened": {"a": "x"}}, {"opened": {"a": True}}, {"opened": {"a": float("nan")}}, {"opened": {"": 1}}, {"opened": {"a\n": 1}},
