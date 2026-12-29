@@ -1,0 +1,16 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Font ✔   Pages ✔   Submit
+
+  Which pages?
+    1. [✔] Home
+           Main landing page.
+  ❯ 2. [ ] Cart
+           Shopping cart page.
+    3. [ ] Help
+           Support and FAQ page.
+    4. [ ] About
+           Background information page.
+    5. [ ] Type something else
+       Next
+
+  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel

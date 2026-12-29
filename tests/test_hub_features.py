@@ -499,8 +499,12 @@ def test_beacon_reports_the_prompt_only_for_blocked_panes_and_validates_it():
 def test_execute_permission_checks_the_screen_again_and_never_allows_always():
     r = Runner()
     cmd = lambda **kw: {"op": "permission", "args": dict({"pane": "w1:p1", "choice": "reject", "sig": PROMPT["sig"]}, **kw)}   # noqa: E731
-    assert beacon.execute(cmd(), r, None, lambda pane: PROMPT) == (True, "ok")
-    assert r.calls[-1] == ("pane", "send-keys", "w1:p1", "right", "right", "enter")
+    moved = lambda pane: dict(PROMPT, selected=2 if r.calls else 0)       # noqa: E731    the highlight follows the arrow keys
+    assert beacon.execute(cmd(), r, None, moved) == (True, "ok")
+    assert r.calls == [("pane", "send-keys", "w1:p1", "right", "right"), ("pane", "send-keys", "w1:p1", "enter")]
+    stuck = Runner()
+    assert not beacon.execute(cmd(), stuck, None, lambda pane: PROMPT)[0]                          # never confirms Allow for a Reject
+    assert all("enter" not in c for c in stuck.calls)
     n = len(r.calls)
     ok, why = beacon.execute(cmd(sig="000000000000"), r, None, lambda pane: PROMPT)
     assert not ok and "changed" in why

@@ -72,8 +72,14 @@ class FakeHandler:
 
 
 def run_permission(monkeypatch, prompt, args, keys_log):
-    monkeypatch.setattr(server, "read_prompt", lambda pane: prompt)
-    monkeypatch.setattr(server, "herdr", lambda *a, **k: (keys_log.append(a) or True, ""))
+    now = dict(prompt) if prompt else None                                        # the highlight follows the arrow keys
+
+    def herdr(*a, **k):
+        keys_log.append(a)
+        now["selected"] += sum({"down": 1, "right": 1, "up": -1, "left": -1}.get(x, 0) for x in a[3:])
+        return True, ""
+    monkeypatch.setattr(server, "read_prompt", lambda pane: now)
+    monkeypatch.setattr(server, "herdr", herdr)
     h = FakeHandler()
     server._permission(h, args)
     return h.sent
@@ -84,14 +90,14 @@ def test_permission_moves_highlight_then_confirms(monkeypatch):
     pr = server.parse_prompt(*screen(0))
     code, body = run_permission(monkeypatch, pr, {"pane": "w1:p1", "choice": "reject", "sig": pr["sig"]}, log)
     assert code == 200 and body["ok"]
-    assert log == [("pane", "send-keys", "w1:p1", "right", "right", "enter")]
+    assert log == [("pane", "send-keys", "w1:p1", "right", "right"), ("pane", "send-keys", "w1:p1", "enter")]
 
 
 def test_permission_allow_once_from_reject_goes_left(monkeypatch):
     log = []
     pr = server.parse_prompt(*screen(2))
     run_permission(monkeypatch, pr, {"pane": "w1:p1", "choice": "once", "sig": pr["sig"]}, log)
-    assert log == [("pane", "send-keys", "w1:p1", "left", "left", "enter")]
+    assert log == [("pane", "send-keys", "w1:p1", "left", "left"), ("pane", "send-keys", "w1:p1", "enter")]
 
 
 def test_permission_refuses_stale_signature(monkeypatch):
@@ -693,7 +699,7 @@ def test_claude_permission_presses_down_or_up_then_enter(monkeypatch, name, choi
     log = []
     pr = server.parse_prompt(fx(name), "")
     code, body = run_permission(monkeypatch, pr, {"pane": "w1:p1", "choice": choice, "sig": pr["sig"]}, log)
-    assert code == 200 and log == [("pane", "send-keys", "w1:p1", *keys)]
+    assert code == 200 and [k for call in log for k in call[3:]] == list(keys) and log[-1][3:] == ("enter",)
 
 
 def test_claude_permission_refuses_without_a_readable_highlight(monkeypatch):

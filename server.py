@@ -309,6 +309,11 @@ def herdr(*args, timeout=15):
         data = json.loads(out)
     except ValueError:
         data = out or (p.stderr or "").strip()
+    if args[:2] == ("api", "snapshot") and p.returncode == 0:
+        try:
+            beacon.mark_waiting(data["result"]["snapshot"])
+        except (KeyError, TypeError):
+            pass
     return p.returncode == 0, data
 
 
@@ -5395,21 +5400,18 @@ def _permission(self, a):
         pane, choice, sig = need_id(a["pane"]), a["choice"], a["sig"]
     except (KeyError, ValueError):
         return self._send(400, {"ok": False, "error": "invalid request"})
-    if choice not in OPTION_NAMES and choice not in ("option", "text"):
+    if choice not in OPTION_NAMES and choice not in ("option", "options", "text"):
         return self._send(400, {"ok": False, "error": "bad choice"})
     pr = read_prompt(pane)
     if not pr:
         return self._send(409, {"ok": False, "error": "No permission prompt is showing in that pane any more."})
     if pr["sig"] != sig:
         return self._send(409, {"ok": False, "error": "The prompt changed since you looked. Review it and try again."})
-    if choice in ("option", "text"):
-        ok, d = beacon.answer_question(lambda *argv: herdr(*argv), pane, pr, a)
+    if choice in ("option", "options", "text"):
+        ok, d = beacon.answer_question(lambda *argv: herdr(*argv), pane, pr, a, read=lambda: read_prompt(pane))
         return self._send(200, {"ok": True, "result": d}) if ok else self._send(409, {"ok": False, "error": d if isinstance(d, str) else "herdr failed"})
-    keys, why = keys_for_choice(pr, choice)
-    if not keys:
-        return self._send(409, {"ok": False, "error": why})
-    ok, d = herdr("pane", "send-keys", pane, *keys)
-    return self._send(200 if ok else 502, {"ok": ok, "result": d})
+    ok, d = beacon.answer_choice(lambda *argv: herdr(*argv), pane, pr, choice, lambda: read_prompt(pane))
+    return self._send(200, {"ok": True, "result": d}) if ok else self._send(409, {"ok": False, "error": d if isinstance(d, str) and d else "herdr failed"})
 
 
 def _permission_all(self, a):
@@ -5698,7 +5700,7 @@ def _remote_action(self, body):
         return self._send(404, {"ok": False, "error": "no such agent on that machine"})
     if op == "permission":
         choice, sig = a.get("choice"), a.get("sig")
-        if choice not in ("once", "reject", "option", "text") or not isinstance(sig, str):
+        if choice not in ("once", "reject", "option", "options", "text") or not isinstance(sig, str):
             return self._send(400, {"ok": False, "error": "on another machine you can answer once or reject (or pick a question's option), never always"})
         if status != "blocked" or not rpane.get("prompt") or rpane["prompt"]["sig"] != sig:
             return self._send(409, {"ok": False, "error": "The prompt changed since you looked. Review it and try again."})
@@ -5707,6 +5709,13 @@ def _remote_action(self, body):
             if not isinstance(a.get("index"), int):
                 return self._send(400, {"ok": False, "error": "which option?"})
             args["index"] = a["index"]
+        elif choice == "options":
+            some = a.get("indexes")
+            if not isinstance(some, list) or len(some) > 9 or not all(isinstance(i, int) for i in some):
+                return self._send(400, {"ok": False, "error": "which options?"})
+            args["indexes"] = some
+            if isinstance(a.get("text"), str):
+                args["text"] = a["text"][:500]
         elif choice == "text":
             if not isinstance(a.get("text"), str):
                 return self._send(400, {"ok": False, "error": "what answer?"})

@@ -218,6 +218,81 @@ def parse_opencode_question(plain, ansi):
             "free": free, "sig": sig, "axis": "v", "agent": "opencode"}
 
 
+OPENCODE_ROW_RE = re.compile(r"^(\d+)\.\s+(?:\[(.)\]\s+)?(\S.*)$")
+OPENCODE_FOOT_RE = re.compile(r"\benter (?:submit|confirm|toggle)\b.*\besc dismiss\b")
+
+
+def parse_opencode_dialog(plain, ansi):
+    """OpenCode 2.5's question dialog as it is drawn beside a ┃: "Questions", tabs if there are several, the question, numbered
+    options with their descriptions on the lines below, [ ] in front where several may be picked, and a last page that submits.
+    The highlighted one is only told by its colour, so without colours `selected` is None (never guessed)."""
+    rows = []                                                   # (text, colour of its first letter, colours by column)
+    for raw in ((ansi or "") if "Questions" in (ansi or "") else plain).splitlines():
+        chars = _run_chars(_ansi_runs(raw))
+        text = "".join(c[0] for c in chars)
+        if text.lstrip()[:1] not in ("┃", "│"):
+            rows.append(None)
+            continue
+        at = text.index(text.lstrip()[0]) + 1
+        rows.append((text[at:].rstrip().rstrip("█").rstrip(), chars[at:]))
+    foot = max((i for i, r in enumerate(rows) if r and OPENCODE_FOOT_RE.search(r[0])), default=None)
+    head = max((i for i, r in enumerate(rows[:foot or 0]) if r and r[0].strip() == "Questions"), default=None)
+    if foot is None or head is None or any(r is None for r in rows[head:foot]):
+        return None
+    body = [r for r in rows[head + 1:foot] if r[0].strip()]
+    tabs = bool(re.search(r"⇆ tab|\btab\b", rows[foot][0]))
+    if tabs:
+        body = body[1:]                                         # the row of tabs
+    first = next((i for i, r in enumerate(body) if re.match(r"1\.\s", r[0].strip())), None)
+    if first is None:
+        if not tabs or not body or "select" in rows[foot][0]:
+            return None
+        said = [r[0].strip()[:LINE_MAX] for r in body][:SUMMARY_MAX - 1]     # the last page: what was answered
+        return _question(["Send these answers?"] + said, ["Submit answers"], [""], 0, None, "opencode", tabs=True, review=True,
+                         done=not any(x.endswith("(not answered)") for x in said))
+    title = " ".join(r[0].strip() for r in body[:first])
+    if not title:
+        return None
+    ink = next((c[1] for c in body[0][1] if c[0].strip()), None)
+    labels, descs, fgs, checked, multi = [], [], [], [], False
+    for text, chars in body[first:]:
+        m = OPENCODE_ROW_RE.match(text.strip())
+        if m and int(m[1]) == len(labels) + 1:
+            multi = multi or m[2] is not None
+            if (m[2] or " ") != " ":
+                checked.append(len(labels))
+            labels.append(m[3].strip())
+            descs.append("")
+            fgs.append(next((c[1] for c in chars if c[0].strip()), None))       # the number: a ticked box has its own colour
+        elif labels:
+            descs[-1] = (descs[-1] + " " + text.strip()).strip()[:LINE_MAX]
+    if len(labels) < 2:
+        return None
+    # two of them look alike whichever is chosen, so compare with the plain numbers' colour: every row but one has it, and it is a grey
+    selected = _pick_selected([None] * len(fgs), fgs)
+    if selected is None and len(fgs) == 2 and None not in fgs and fgs[0] != fgs[1]:
+        words = [next((c[1] for c in chars[text.index(".") + 1:] if c[0].isalnum()), None) for text, chars in body[first:] if OPENCODE_ROW_RE.match(text.strip())]
+        odd = [i for i, w in enumerate(words) if w != ink]
+        selected = odd[0] if len(odd) == 1 else None
+    free = next((k for k, lab in enumerate(labels) if OPENCODE_Q_FREE_RE.match(lab)), None)
+    return _question([title[:LINE_MAX]], labels, descs, selected, free, "opencode", tabs=tabs, multi=multi, checked=checked)
+
+
+def _question(summary, labels, descs, selected, free, agent, tabs=False, multi=False, checked=(), review=False, done=True):
+    """A question as the hub passes it on. `multi`: several may be picked, `checked` are now. `tabs`: it is one of several, and a
+    last page sends them all; `review` is that page, `done` whether everything on it is answered."""
+    sig = hashlib.sha1("\n".join([*summary, *labels, *descs]).encode()).hexdigest()[:12]
+    out = {"kind": "question", "summary": summary, "options": list(labels), "labels": list(labels), "descs": list(descs), "selected": selected,
+           "free": free, "sig": sig, "axis": "v", "agent": agent}
+    if multi:
+        out.update(multi=True, checked=list(checked))
+    if tabs:
+        out["tabs"] = True
+    if review:
+        out.update(review=True, done=done)
+    return out
+
+
 CLAUDE_Q_RE = re.compile(r"^\s*Do you want to\b.*\?\s*$")
 CLAUDE_OPT_RE = re.compile(r"^\s*(❯)?\s*(\d+)\.\s+(.*\S)\s*$")
 CLAUDE_RULE_RE = re.compile(r"^[\s─╌━-]{8,}$")
@@ -259,8 +334,8 @@ def parse_claude_trust(plain):
             labels.append(m.group(2).strip())
     if len(labels) < 2:
         return None
-    folder = next((lines[i + 1].strip() for i, l in enumerate(lines) if ("Accessing workspace" in l or CLAUDE_TRUST_RE.search(l)) and i + 1 < len(lines)
-                   and lines[i + 1].strip().startswith(("/", "~"))), "")
+    below = [(l, next((x.strip() for x in lines[i + 1:] if x.strip()), "")) for i, l in enumerate(lines)]      # the next line that says something
+    folder = next((x for l, x in below if ("Accessing workspace" in l or CLAUDE_TRUST_RE.search(l)) and x.startswith(("/", "~"))), "")
     taken, options = set(), []
     for lab in labels:
         name = classify_claude(lab, taken)
@@ -275,7 +350,33 @@ def parse_claude_prompt(plain):
     trust = parse_claude_trust(plain)
     if trust:
         return trust
-    return _parse_claude_numbered(plain)
+    return parse_claude_plan(plain) or _parse_claude_numbered(plain)
+
+
+CLAUDE_PLAN_RE = re.compile(r"^\s*Would you like to proceed\?\s*$")
+
+
+def parse_claude_plan(plain):
+    """Claude Code shows a plan and asks whether to go ahead. More than a yes or no (in which mode, or what to change), so it is
+    a question: its options by their own words, the last one typed."""
+    lines = plain.splitlines()
+    q = max((i for i, l in enumerate(lines) if CLAUDE_PLAN_RE.match(l)), default=None)
+    if q is None or not any("esc to cancel" in l for l in lines[q:]):
+        return None
+    got = _numbered([l for l in lines[q + 1:] if "to approve with this feedback" not in l], 0, "›")
+    if not got or got[1] is None:
+        return None
+    top = max((i for i in range(q) if "Here is Claude's plan" in lines[i]), default=-1)
+    body = [l.strip() for l in lines[top + 1:q] if l.strip() and not CLAUDE_RULE_RE.match(l)]
+    packed = []
+    for l in body if top >= 0 else body[-20:]:                  # few entries reach the phone, so short lines share one
+        if packed and len(packed[-1]) + len(l) < LINE_MAX - 1:
+            packed[-1] += "\n" + l
+        else:
+            packed.append(l[:LINE_MAX])
+    labels = got[0]
+    free = next((k for k, lab in enumerate(labels) if re.match(r"Tell Claude|No, keep planning", lab)), None)
+    return _question((["Claude has a plan. Go ahead with it?"] + packed)[:SUMMARY_MAX], labels, [""] * len(labels), got[1], free, "question")
 
 
 def _parse_claude_numbered(plain):
@@ -319,7 +420,7 @@ def _parse_claude_numbered(plain):
             detail.append(l[:600])
     summary = [lines[q].strip()[:600]] + detail[:11]
     sig = hashlib.sha1("\n".join(summary + labels).encode()).hexdigest()[:12]
-    return {"summary": summary, "options": options, "selected": selected, "sig": sig, "axis": "v", "agent": "claude"}
+    return {"summary": summary, "options": options, "labels": labels, "selected": selected, "sig": sig, "axis": "v", "agent": "claude"}
 
 
 LINE_MAX, SUMMARY_MAX = 600, 12                             # enough to read a long command whole before approving it
@@ -399,12 +500,17 @@ def parse_codex_prompt(plain):
 
 
 FREE_RE = re.compile(r"^(Type something|None of the above|Other\b|Something else|Chat about this)", re.I)
-QUESTION_FOOT_RE = re.compile(r"(↑/↓|to navigate).*(to select|to submit)|enter to (select|submit)", re.I)
+QUESTION_FOOT_RE = re.compile(r"(↑/↓|to navigate).*(to select|to submit|to toggle|to confirm)|enter to (select|submit)", re.I)
+QUESTION_TOP_RE = re.compile(r"^\s*(?:Ask\b|[☐☒])")
+QUESTION_BOX_RE = re.compile(r"^\[(.)\]\s+")
+QUESTION_NEXT_RE = re.compile(r"^\s*(❯)?\s*(Next|Submit)\s*$")
 
 
 def parse_question(plain):
     """A question with choices (Claude's AskUserQuestion, and the same shape from other agents): the question, its options
-    with their descriptions, which is highlighted, and which option takes a typed answer. None if not showing one."""
+    with their descriptions, which is highlighted, and which option takes a typed answer. Several can be asked at once (tabs, and
+    a last page that sends them), and several may be picked ([ ] in front, and a Next or Submit below, which counts as the row
+    after the last option). None if not showing one."""
     lines = plain.splitlines()
     foot = max((i for i, l in enumerate(lines) if QUESTION_FOOT_RE.search(l)), default=None)
     if foot is None:
@@ -417,14 +523,24 @@ def parse_question(plain):
             break
     if first is None:
         return None
-    labels, descs, selected, i = [], [], None, first
+    labels, descs, selected, checked, multi, i = [], [], None, [], False, first
     while i < foot:
         l = lines[i]
-        m = CODEX_OPT_RE.match(l.replace("❯", "›"))
+        m, go = CODEX_OPT_RE.match(l.replace("❯", "›")), QUESTION_NEXT_RE.match(l) if multi else None
+        if go:
+            if go[1]:
+                selected = len(labels)
+            break
         if m and int(m.group(2)) == len(labels) + 1:
             if m.group(1):
                 selected = len(labels)
-            labels.append(m.group(3).strip())
+            label = m.group(3).strip()
+            box = QUESTION_BOX_RE.match(label)
+            if box:
+                multi, label = True, label[box.end():]
+                if box[1] != " ":
+                    checked.append(len(labels))
+            labels.append(label)
             descs.append("")
         elif m:
             return None
@@ -433,14 +549,34 @@ def parse_question(plain):
         i += 1
     if len(labels) < 2 or selected is None:
         return None
-    above = [l.strip() for l in lines[max(0, first - 12):first] if l.strip() and not CLAUDE_RULE_RE.match(l)]
-    header = next((re.sub(r"^Ask\s*·\s*", "", a) for a in reversed(above) if a.startswith("Ask")), "")
-    qtext = next((a for a in reversed(above) if not a.startswith("Ask") and not a.startswith("☐") and not a.startswith("☒")), "")
+    top = max((k for k in range(max(0, first - 40), first) if QUESTION_TOP_RE.match(lines[k]) or CLAUDE_RULE_RE.match(lines[k])), default=None)
+    head = lines[top].strip() if top is not None and QUESTION_TOP_RE.match(lines[top]) else ""
+    tabs = bool(re.match(r"Ask\s{2,}", head))
+    said = _paragraphs(lines[(top + 1 if top is not None else max(0, first - 12)):first])
+    if labels[0] == "Submit answers":                           # the last page: what was answered, a line each
+        said = [l.strip()[:LINE_MAX] for l in lines[(top or 0) + 1:first] if l.strip()][:SUMMARY_MAX - 1]
+        return _question(["Send these answers?"] + said, labels, descs, selected, None, "question", tabs=True, review=True,
+                         done=not any(x.endswith("Not answered") for x in said))
+    if top is None:
+        said = said[-1:]                                        # no heading to start from: only what is right above the options
+    header = "" if tabs else re.sub(r"^(?:Ask\s*·|[☐☒])\s*", "", head)
     free = next((k for k, lab in enumerate(labels) if FREE_RE.match(lab)), None)
-    summary = [x for x in (qtext[:LINE_MAX], header[:200]) if x]
-    sig = hashlib.sha1("\n".join(summary + labels + descs).encode()).hexdigest()[:12]
-    return {"kind": "question", "summary": summary, "options": labels, "labels": labels, "descs": descs, "selected": selected,
-            "free": free, "sig": sig, "axis": "v", "agent": "question"}
+    return _question([x for x in (*said, header[:200]) if x][:SUMMARY_MAX], labels, descs, selected, free, "question", tabs=tabs, multi=multi, checked=checked)
+
+
+CODEX_NOTICE_RE = re.compile(r"^\W*Update available\b\W*(.*?)\s*$")
+
+
+def parse_codex_notice(plain):
+    """Codex starts with "Update available" when it is behind, and waits there before it takes a message."""
+    lines = plain.splitlines()
+    q = max((i for i, l in enumerate(lines) if CODEX_NOTICE_RE.match(l)), default=None)
+    foot = next((i for i in range((q or 0) + 1, len(lines)) if re.search(r"\benter continue\b.*\besc skip\b", lines[i])), None)
+    first = next((i for i in range((q or 0) + 1, foot or 0) if CODEX_OPT_RE.match(lines[i])), None)
+    got = _numbered(lines[:foot], first, "›") if q is not None and first is not None else None
+    if not got or got[1] is None:
+        return None
+    return _question([("Codex has an update: " + CODEX_NOTICE_RE.match(lines[q])[1]).rstrip(": ")], got[0], [""] * len(got[0]), got[1], None, "codex")
 
 
 # Codex can ask while it goes on working. The question then waits folded up under this line, and shift+left opens it.
@@ -456,11 +592,14 @@ def _bare(s):
 
 
 def codex_ask(title, options):
-    """One of those questions as a prompt. Codex always takes a typed answer too, as its last option."""
-    labels = [str(o)[:300] for o in options][:8] + ["Other"]
+    """One of those questions as a prompt. Codex always takes a typed answer too, as its last option. An option's first line is its
+    name and the rest describes it."""
+    full = [str(o)[:LINE_MAX] for o in options][:8] + ["Other"]
     title = str(title).strip()
-    sig = hashlib.sha1("\n".join(_bare(x) for x in [title] + labels).encode()).hexdigest()[:12]
-    return {"kind": "question", "summary": [title[:LINE_MAX]], "options": labels, "labels": list(labels), "descs": [""] * len(labels),
+    sig = hashlib.sha1("\n".join(_bare(x) for x in [title] + full).encode()).hexdigest()[:12]
+    parts = [re.split(r"\s*\n\s*| — ", x.strip(), maxsplit=1) for x in full]
+    labels = [p[0][:300] for p in parts]
+    return {"kind": "question", "summary": [title[:LINE_MAX]], "options": labels, "labels": list(labels), "descs": [" ".join(p[1].split()) if len(p) > 1 else "" for p in parts],
             "selected": 0, "free": len(labels) - 1, "sig": sig, "axis": "v", "agent": "codex", "folded": True}
 
 
@@ -489,6 +628,9 @@ def codex_prompt(plain, waiting):
     """The question Codex is waiting on, or None. `waiting` gives the unanswered ones from its own record, oldest first:
     folded up, the screen only says how many there are."""
     seen = codex_asking(plain)
+    if isinstance(seen, dict):                                  # opened: its record still tells a name from its description
+        kept = next((k for k in (codex_ask(q["title"], q["options"]) for q in waiting()) if k["sig"] == seen["sig"]), None)
+        return dict(kept, selected=seen["selected"]) if kept else seen
     if not isinstance(seen, int):
         return seen
     asked = waiting()[-seen:]                                   # one that was skipped stays in the record, but the screen doesn't count it
@@ -522,38 +664,165 @@ def answer_codex(pr, choice, index, text, press, look):
 
 def parse_prompt(plain, ansi, waiting=None):
     """Detect a permission prompt or a question from any supported agent. None if the pane isn't showing one."""
-    return (parse_opencode_question(plain, ansi) or parse_opencode_prompt(plain, ansi) or parse_claude_prompt(plain)
-            or parse_codex_prompt(plain) or codex_prompt(plain, waiting or (lambda: [])) or parse_question(plain))
+    return (parse_opencode_dialog(plain, ansi) or parse_opencode_question(plain, ansi) or parse_opencode_prompt(plain, ansi) or parse_claude_prompt(plain)
+            or parse_codex_prompt(plain) or codex_prompt(plain, waiting or (lambda: [])) or parse_codex_notice(plain) or parse_question(plain))
+
+
+def waits(plain):
+    """Whether a screen that its terminal calls idle is really a question: herdr doesn't know every form of them."""
+    last = next((l for l in reversed((plain or "").splitlines()) if l.strip() and not l.startswith("─")), "")     # a named chat has its name in a line below
+    return "esc to cancel" in last and parse_question(plain) is not None
 
 
 TEXT_MAX = 500
 
 
-def keys_for_answer(pr, choice, index=None, text=None):
-    """Steps that answer a question: [("keys", [...]) | ("text", "...")]. choice "option" picks option `index`;
-    choice "text" moves to the type-your-own option, types `text` and submits. Returns (steps, None) or (None, why)."""
+def keys_for_answer(pr, choice, index=None, text=None, indexes=None):
+    """Steps that answer a question: [("keys", [...]) | ("text", "...")]. choice "option" picks option `index`; "options" picks all
+    of `indexes` (where several may be picked), and `text` with it if given; "text" moves to the type-your-own option, types
+    `text` and submits. Returns (steps, None) or (None, why)."""
     if pr.get("kind") != "question":
         return None, "that is a permission prompt, not a question: answer it with once or reject"
     if pr.get("selected") is None:
         return None, "Could not tell which option is highlighted; answer it in the pane."
+    free, multi = pr.get("free"), bool(pr.get("multi"))
     if choice == "option":
-        if not isinstance(index, int) or not 0 <= index < len(pr["options"]):
-            return None, "no such option"
-        if pr.get("free") == index:
-            return None, "that option takes a typed answer: send the text instead"
-        target, tail = index, []
+        indexes = [index]
     elif choice == "text":
-        if pr.get("free") is None:
+        indexes = pr.get("checked") or [] if multi else []
+    elif choice != "options" or not isinstance(indexes, list):
+        return None, "bad choice"
+    if any(not isinstance(i, int) or isinstance(i, bool) or not 0 <= i < len(pr["options"]) for i in indexes):
+        return None, "no such option"
+    if choice != "text" and free in indexes:
+        return None, "that option takes a typed answer: send the text instead"
+    if len(set(indexes)) > 1 and not multi:
+        return None, "this question takes one answer"
+    if choice == "option":
+        text = None
+    if choice == "text" or text is not None:
+        if free is None:
             return None, "this question has no option for a typed answer"
         if not isinstance(text, str) or not text.strip() or len(text) > TEXT_MAX or any(ord(c) < 32 for c in text):
             return None, "the answer must be one line of text"
-        target, tail = pr["free"], [("text", text.strip())]
-    else:
-        return None, "bad choice"
-    delta = target - pr["selected"]
-    moves = ["down"] * delta if delta > 0 else ["up"] * -delta
-    steps = ([("keys", moves)] if moves else []) + tail + [("keys", ["enter"])]
+    if not indexes and text is None:
+        return None, "pick at least one"
+    steps, at, opencode = [], pr["selected"], pr.get("agent") == "opencode"
+
+    def go(to):
+        nonlocal at
+        if to != at:
+            steps.append(("keys", ["down" if to > at else "up"] * abs(to - at)))
+        at = to
+    if multi:
+        for i in range(len(pr["options"])):
+            if i != free and (i in indexes) != (i in (pr.get("checked") or [])):
+                go(i)
+                steps.append(("keys", ["enter" if opencode else "space"]))
+    elif text is None:
+        go(indexes[0])
+    if text is not None:
+        go(free)
+        steps += ([("keys", ["enter"])] if opencode else []) + [("text", text.strip())] + ([("keys", ["enter"])] if opencode or not multi else [])
+    if multi and opencode:
+        steps.append(("keys", ["tab"]))
+    elif multi:
+        go(len(pr["options"]))                                  # Next or Submit
+        steps.append(("keys", ["enter"]))
+    elif text is None:
+        steps.append(("keys", ["enter"]))
     return steps, None
+
+
+def _same_question(a, b, free):
+    """Still that question: what was typed takes the place of the option for it."""
+    cut = lambda x: [lab for i, lab in enumerate(x.get("labels") or x["options"]) if i != free]       # noqa: E731
+    return bool(b) and a["summary"] == b["summary"] and cut(a) == cut(b)
+
+
+def answer_checked(pr, steps, press, read):
+    """Press the steps of an answer, but look at the screen before the one that confirms it: a program that is busy can miss a key,
+    and then something else would be picked. read() -> the prompt on screen now. Returns (ok, said)."""
+    if len(steps) == 1 and len(steps[0][1]) > 1:                # arrows and Enter in one go
+        steps = [("keys", steps[0][1][:-1]), ("keys", steps[0][1][-1:])]
+    if len(steps) == 1:
+        return press(steps)
+    free, typed = pr.get("free"), any(kind == "text" for kind, _ in steps)
+    if pr.get("multi") or typed:                                # these know more than where the highlight is: see answer_several
+        return press(steps)
+    want = pr["selected"] + sum({"down": 1, "right": 1, "up": -1, "left": -1}[k] for k in steps[0][1])
+    ok, said = press(steps[:-1])
+    for _ in range(3):
+        now = read() if ok else None
+        if not ok or not _same_question(pr, now, free) or now.get("selected") is None:
+            break
+        if now["selected"] == want:
+            return press(steps[-1:])
+        by, (fwd, back) = want - now["selected"], ("down", "up") if pr.get("axis") == "v" else ("right", "left")
+        ok, said = press([("keys", [fwd if by > 0 else back] * abs(by))])
+    return (False, said) if not ok else (False, "Its screen didn't follow the keys, so nothing was confirmed. Look again.")
+
+
+def answer_several(pr, indexes, text, press, read):
+    """Tick exactly `indexes` (and type `text` with them), and go on only once the screen shows just that. Returns (ok, said)."""
+    free, opencode, now, last = pr.get("free"), pr.get("agent") == "opencode", pr, "Its screen didn't follow the keys, so nothing was sent. Look again."
+    want = sorted({*indexes, *([free] if text is not None else [])})
+    for _ in range(4):
+        have, at = now.get("checked") or [], now["selected"]
+        wrote = text is None or (now["labels"][free] == text.strip() and free in have)
+        if sorted(have) == want and wrote:
+            break
+        steps = []
+
+        def go(to):
+            nonlocal at
+            if to != at:
+                steps.append(("keys", ["down" if to > at else "up"] * abs(to - at)))
+            at = to
+        for i in range(len(pr["options"])):
+            if (i in indexes) != (i in have) and i != free:
+                go(i)
+                steps.append(("keys", ["enter" if opencode else "space"]))
+        if not wrote:
+            if now["labels"][free] != pr["labels"][free]:
+                return False, "Your own words didn't arrive whole, so nothing was sent. Answer it in the pane."
+            go(free)
+            steps += ([("keys", ["enter"])] if opencode else []) + [("text", text.strip())] + ([("keys", ["enter"])] if opencode else [])
+        if not steps:
+            return False, last
+        ok, said = press(steps)
+        if not ok:
+            return ok, said
+        now = read()
+        if not _same_question(pr, now, free) or now.get("selected") is None:
+            return False, last
+    else:
+        return False, last
+    for _ in range(3):                                          # all set: on to the next question, or send
+        by = len(pr["options"]) - now["selected"]
+        ok, said = press([("keys", ["tab"])] if opencode else [("keys", ["down"] * by)] if by else [("keys", ["enter"])])
+        if not ok:
+            return ok, said
+        now = read()
+        if not _same_question(pr, now, free):
+            return True, said
+        if now.get("selected") is None or sorted(now.get("checked") or []) != want:
+            return False, last
+        if not opencode and by and now["selected"] == len(pr["options"]):
+            press([("keys", ["enter"])])
+            now = read()
+            if not _same_question(pr, now, free):
+                return True, said
+    return False, last
+
+
+def finish_answer(pr, press, look):
+    """The last of several questions leads to a page that sends them all: send them, unless one there has no answer yet."""
+    if not pr.get("tabs") or pr.get("review"):
+        return
+    now = parse_prompt(look(), "")
+    if now and now.get("review") and now.get("done") and now.get("selected") == 0:
+        press([("keys", ["enter"])])
 
 
 def keys_for_choice(pr, choice):

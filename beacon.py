@@ -87,6 +87,30 @@ def snapshot_from_herdr():
     except (TypeError, ValueError, KeyError):
         return None
     transcripts.codex_names(snap.get("panes") or [])
+    return mark_waiting(snap)
+
+
+_WAITS = {}                                         # pane -> (what was looked at, whether it is a question)
+
+
+def mark_waiting(snap, read=None, now=None):
+    """herdr calls a Claude idle while it shows a question where several answers may be picked, so nobody heard of it, and a message
+    sent then would land in the question. Idle ones are looked at, an open question each time, others only when something moved or a few seconds went by."""
+    read = read or (lambda pid: _herdr("pane", "read", pid, "--source", "visible", "--lines", "60", timeout=8))
+    now = now if now is not None else time.time()
+    waiting = set()
+    for p in snap.get("panes") or []:
+        pid = p.get("pane_id")
+        if p.get("agent") != "claude" or p.get("agent_status") not in ("idle", "done"):
+            continue
+        key = (p.get("revision"), p.get("agent_status"), int(now // 6))
+        if _WAITS.get(pid, (None,))[0] != key or _WAITS[pid][1]:                 # an open question is looked at each time: answered, it is over at once
+            _WAITS[pid] = (key, prompts.waits(read(pid)))
+        if _WAITS[pid][1]:
+            waiting.add(pid)
+    for p in [*(snap.get("panes") or []), *(snap.get("agents") or [])] if waiting else ():
+        if p.get("pane_id") in waiting:
+            p["agent_status"] = "blocked"
     return snap
 
 
@@ -408,6 +432,9 @@ def _clean_prompt(x):
             free = x.get("free")
             out.update(kind="question", descs=[str(t)[:600] for t in (x.get("descs") or [])[:9]],
                        free=free if isinstance(free, int) and 0 <= free < len(out["options"]) else None)
+            out.update({k: True for k in ("multi", "tabs", "review", "done", "folded") if x.get(k) is True})
+            if x.get("multi") is True:
+                out["checked"] = [i for i in (x.get("checked") or [])[:9] if isinstance(i, int) and 0 <= i < len(out["options"])]
         return out
     except (KeyError, TypeError, AttributeError):
         return None
@@ -586,19 +613,37 @@ def codex_waiting(pane):
     return transcripts.codex_waiting((p.get("agent_session") or {}).get("value"), p.get("cwd") or "") if p and p.get("agent") == "codex" else []
 
 
-def answer_question(runner, pane, pr, args, look=None):
+def answer_question(runner, pane, pr, args, look=None, read=None):
     """Answer a question with one of its options or typed words. Returns (ok, message)."""
     choice, index, text = args.get("choice"), args.get("index"), args.get("text")
-    if pr.get("folded"):
-        look = look or (lambda: _herdr("pane", "read", pane, "--source", "visible", "--lines", "60", timeout=8) or "")
+    look = look or (lambda: _herdr("pane", "read", pane, "--source", "visible", "--lines", "60", timeout=8) or "")
 
-        def press(steps):
-            got = run_steps(runner, pane, steps)
-            time.sleep(0.35)                                    # it draws a moment later
-            return got
+    def press(steps):
+        got = run_steps(runner, pane, steps)
+        time.sleep(0.35)                                        # it draws a moment later
+        return got
+    if pr.get("folded"):
         return prompts.answer_codex(pr, choice, index, text, press, look)
-    steps, why = prompts.keys_for_answer(pr, choice, index, text)
-    return run_steps(runner, pane, steps) if steps else (False, why)
+    steps, why = prompts.keys_for_answer(pr, choice, index, text, args.get("indexes"))
+    if not steps:
+        return False, why
+    read = read or (lambda: _prompt_of(pane))
+    if pr.get("multi"):
+        some = [index] if choice == "option" else [i for i in (args.get("indexes") if choice == "options" else pr.get("checked")) or [] if i != pr.get("free")]
+        ok, said = prompts.answer_several(pr, some, text if choice != "option" else None, press, read)
+    else:
+        ok, said = prompts.answer_checked(pr, steps, press, read)
+    if ok:
+        prompts.finish_answer(pr, press, look)
+    return ok, said
+
+
+def answer_choice(runner, pane, pr, choice, read=None):
+    """Answer a permission prompt; the highlight is looked at once more before Enter. Returns (ok, said)."""
+    keys, why = prompts.keys_for_choice(pr, choice)
+    if not keys:
+        return False, why
+    return prompts.answer_checked(pr, [("keys", keys)], lambda steps: run_steps(runner, pane, steps), read or (lambda: _prompt_of(pane)))
 
 
 def _prompt_of(pane):
@@ -612,7 +657,7 @@ def change_signature():
     The reporter checks it every second and reports at once when it changes, instead of waiting for its next round."""
     out = _herdr("api", "snapshot", timeout=5)
     try:
-        snap = json.loads(out)["result"]["snapshot"]
+        snap = mark_waiting(json.loads(out)["result"]["snapshot"])
     except (TypeError, ValueError, KeyError):
         return None
     return (tuple(sorted((a.get("pane_id"), a.get("agent_status"), a.get("terminal_title")) for a in snap.get("agents") or [])),
@@ -1126,17 +1171,16 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
         return focus_terminal(pane)
     if op == "permission":                                      # answered only if the prompt on screen is still the one the person saw
         choice, sig = args.get("choice"), args.get("sig")
-        if choice not in ("once", "reject", "option", "text") or not isinstance(sig, str):
+        if choice not in ("once", "reject", "option", "options", "text") or not isinstance(sig, str):
             return False, "only once, reject, or (for a question) an option or a typed answer"
         pr = (prompt_of or _prompt_of)(pane)
         if not pr:
             return False, "No permission prompt is showing in that pane any more."
         if pr["sig"] != sig:
             return False, "The prompt changed since you looked. Review it and try again."
-        if choice in ("option", "text"):
-            return answer_question(runner, pane, pr, args)
-        keys, why = prompts.keys_for_choice(pr, choice)
-        return runner("pane", "send-keys", pane, *keys) if keys else (False, why)
+        if choice in ("option", "options", "text"):
+            return answer_question(runner, pane, pr, args, read=lambda: (prompt_of or _prompt_of)(pane))
+        return answer_choice(runner, pane, pr, choice, lambda: (prompt_of or _prompt_of)(pane))
     if op == "undo_turn":                                           # what taking back its last turn would do; with the `sign` of that answer, do it
         read = herdr or _herdr
         ok, said = undo.run((agent_of or _pane_agent)(pane), (status_of or _pane_status)(pane), args, lambda: read("pane", "read", pane, "--source", "visible", "--lines", "60", timeout=8),

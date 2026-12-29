@@ -1,0 +1,13 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Font   Pages   Submit
+
+  Which font?
+  ❯ 1. Serif
+       Classic and traditional.
+    2. Sans
+       Clean and modern.
+    3. Mono
+       Fixed-width and technical.
+    4. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

@@ -159,6 +159,16 @@ def test_a_waiting_request_is_laid_out_whole_with_its_keys():
     text = [t for t, _ in gv.request_lines(rq, 80)]
     assert any("2  Green — Make the new button green." in t for t in text) and any("t  type your own answer" in t for t in text)
     assert gv.ask_kind(dict(r, status="idle")) is None and gv.ask_kind(dict(r, view_only=True)) is None
+    several = dict(r, id="w1:p1", ask=prompts.parse_prompt(open(os.path.join(here, "claude-ask-several.txt")).read(), ""), tool="claude")
+    text = [t for t, _ in gv.request_lines(several, 80)]
+    assert any(t.startswith("  1  [x] Home") for t in text) and any(t.startswith("  2  [ ] Cart") for t in text)
+    ui, sent = gv.App.__new__(gv.App), []
+    ui.ask_line, ui._send_answer = lambda p, first="": first + "4", lambda r, args, said: sent.append((args, said))
+    ui.do_pick(several, 1)
+    assert sent == [({"choice": "options", "indexes": [0, 1, 3]}, "answered “Home, Cart, About”")]
+    ui.ask_line = lambda p, first="": "9"
+    ui.do_pick(several, 1)
+    assert len(sent) == 1 and "numbers" in ui.msg
 
 
 def test_takeover_is_asked_only_for_a_held_session_and_retried_the_way_herdr_accepts():

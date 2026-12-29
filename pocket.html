@@ -1092,10 +1092,14 @@ async function endAllReady(){
 
 /* ---------- answering requests ---------- */
 const whoOf=a=>`${projOf(a)} · ${nameOf(a)} · ${a.tool||'shell'} · ${machineOf(a)}`;
+const pickedText=(pr,extra)=>[...extra.indexes.map(i=>(pr.labels||pr.options)[i]),...(extra.text?[extra.text]:[])].join(', ');
+/* several answers may be picked: what is ticked here, until it is sent or another question comes */
+function picksOf(pr){if(!P.picks||P.picks.sig!==pr.sig)P.picks={sig:pr.sig,set:new Set((pr.checked||[]).filter(i=>i!==pr.free))};return P.picks.set}
 function pickText(pr,choice,extra){
   if(choice==='once')return 'Choice: <b>Allow once</b>';
   if(choice==='always')return 'Choice: <b>Allow always</b> (this session, on this computer only)';
   if(choice==='reject')return 'Choice: <b>Reject</b>';
+  if(choice==='options')return `Choices: <b>${esc(pickedText(pr,extra))}</b>`;
   if(choice==='option'){const labels=pr.labels||pr.options||[];return `Choice: <b>${esc(labels[extra.index]||('option '+(extra.index+1)))}</b>`}
   return `Answer: <b>${esc(extra.text)}</b>`;
 }
@@ -1113,12 +1117,13 @@ async function sendAnswer(a,pr,choice,extra){
   const args={pane:a.id,choice,sig:pr.sig};
   if(choice==='option')args.index=extra.index;
   if(choice==='text')args.text=extra.text;
+  if(choice==='options'){args.indexes=extra.indexes;if(extra.text)args.text=extra.text}
   const r=await act('permission',args);
   P.busy=false;
   if(r.ok){
     pushClear(a.id);
     const labels=pr.labels||pr.options||[];
-    const what=choice==='once'?'Allow once':choice==='always'?'Allow always':choice==='reject'?'Reject':choice==='option'?(labels[extra.index]||'answer'):'your answer';
+    const what=choice==='once'?'Allow once':choice==='always'?'Allow always':choice==='reject'?'Reject':choice==='option'?(labels[extra.index]||'answer'):choice==='options'?pickedText(pr,extra):'your answer';
     toast('sent: '+short(what,48));
     P.prompts={};
     setTimeout(()=>{P.pollT=0;poll()},350);
@@ -1156,6 +1161,11 @@ async function answerOption(id,index){
   const labels=pr.labels||pr.options||[];
   if(!(index>=0&&index<labels.length)){toast('no such option',true);return}
   if(index===pr.free){const inp=$('#v-qtext');if(inp)inp.focus();return}
+  if(pr.multi){
+    const set=picksOf(pr);if(!set.delete(index))set.add(index);
+    const b=document.querySelector(`[data-ans-i="${index}"]`);if(b){b.setAttribute('aria-pressed',set.has(index));b.querySelector('.tick').textContent=set.has(index)?'[x]':'[ ]'}
+    return;
+  }
   if(P.busy){toast('one answer at a time…',true);return}
   const ok=await confirmAct({title:'Send this answer?',tone:'ok',label:'send answer',html:`<div class="who">${esc(whoOf(a))}</div><pre>${esc(summaryText(pr)||'(no request text)')}</pre><div class="pick">${pickText(pr,'option',{index})}</div>`});
   if(!ok)return;
@@ -1164,15 +1174,16 @@ async function answerOption(id,index){
 async function answerTyped(id){
   const a=agentOf(id);if(!a||!isLive(a)){if(a)toast(READONLY_MSG,true);return}
   const pr=fullPrompt(id);
-  if(!pr||pr.kind!=='question'||pr.free==null){toast('this question has no typed answer: pick an option',true);return}
+  if(!pr||pr.kind!=='question'||(pr.free==null&&!pr.multi)){toast('this question has no typed answer: pick an option',true);return}
   if(pr.selected==null){toast('could not tell which option is highlighted: answer it in the pane',true);return}
   const inp=$('#v-qtext');const text=inp?inp.value.trim():'';
-  if(!text){toast('type an answer first',true);if(inp)inp.focus();return}
+  const several=pr.multi?[...picksOf(pr)].sort():[];
+  if(!text&&!several.length){toast(pr.multi?'pick at least one':'type an answer first',true);if(inp&&!pr.multi)inp.focus();return}
   if(text.length>500){toast('the answer must be one line of text (max 500 characters)',true);return}
   if(P.busy){toast('one answer at a time…',true);return}
-  const ok=await confirmAct({title:'Send this answer?',tone:'ok',label:'send answer',html:`<div class="who">${esc(whoOf(a))}</div><pre>${esc(summaryText(pr)||'(no request text)')}</pre><div class="pick">${pickText(pr,'text',{text})}</div>`});
+  const ok=await confirmAct({title:'Send this answer?',tone:'ok',label:'send answer',html:`<div class="who">${esc(whoOf(a))}</div><pre>${esc(summaryText(pr)||'(no request text)')}</pre><div class="pick">${pr.multi?pickText(pr,'options',{indexes:several,text}):pickText(pr,'text',{text})}</div>`});
   if(!ok)return;
-  await sendAnswer(a,pr,'text',{text});
+  await (pr.multi?sendAnswer(a,pr,'options',{indexes:several,text}):sendAnswer(a,pr,'text',{text}));
 }
 
 /* ---------- detail view ---------- */
@@ -1189,9 +1200,10 @@ function askCardHtml(a){
   if(full.kind==='question'){
     const labels=full.labels||full.options||[],descs=full.descs||[],free=full.free;
     h+='<div class="opts">';
-    labels.forEach((lab,i)=>{if(i===free)return;const d=descs[i];h+=`<button type="button" data-ans-i="${i}" data-id="${esc(a.id)}"${sel==null?' disabled':''}>${i+1}. ${esc(lab)}${d?`<span class="desc">${esc(d)}</span>`:''}</button>`});
+    labels.forEach((lab,i)=>{if(i===free)return;const d=descs[i];h+=`<button type="button" data-ans-i="${i}" data-id="${esc(a.id)}"${full.multi?` aria-pressed="${picksOf(full).has(i)}"`:''}${sel==null?' disabled':''}>${full.multi?`<span class="tick">${picksOf(full).has(i)?'[x]':'[ ]'}</span> `:i+1+'. '}${esc(lab)}${d?`<span class="desc">${esc(d)}</span>`:''}</button>`});
     h+='</div>';
-    if(free!=null)h+=`<div class="qtext"><input id="v-qtext" placeholder="type your own answer" autocomplete="off" spellcheck="false"${sel==null?' disabled':''}><button type="button" id="v-qsend" class="btn-ok"${sel==null?' disabled':''}>send</button></div>`;
+    if(free!=null)h+=`<div class="qtext"><input id="v-qtext" placeholder="${full.multi?'and your own, if you like':'type your own answer'}" autocomplete="off" spellcheck="false"${sel==null?' disabled':''}><button type="button" id="v-qsend" class="btn-ok"${sel==null?' disabled':''}>send</button></div>`;
+    else if(full.multi)h+='<div class="qtext"><button type="button" id="v-qsend" class="btn-ok">send</button></div>';
     else h+='<div class="msgcard" style="margin-top:6px">This question has no typed-answer option: pick one of the options above.</div>';
     if(sel==null)h+='<div class="msgcard" style="margin-top:8px">Could not tell which option is highlighted; answer it in the pane.</div>';
   }else{

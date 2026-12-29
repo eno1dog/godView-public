@@ -47,7 +47,7 @@ def test_opencode_question_is_read_with_labels_descriptions_and_free_answer():
     assert pr["selected"] == 0 and pr["free"] == 2
     assert prompts.keys_for_answer(pr, "option", 1) == ([("keys", ["down"]), ("keys", ["enter"])], None)
     assert prompts.keys_for_answer(pr, "text", text="Gamma") == (
-        [("keys", ["down", "down"]), ("text", "Gamma"), ("keys", ["enter"])], None)
+        [("keys", ["down", "down"]), ("keys", ["enter"]), ("text", "Gamma"), ("keys", ["enter"])], None)     # enter opens the row for typing
     assert prompts.keys_for_answer(pr, "option", 2)[0] is None          # the free option takes text
     assert prompts.keys_for_choice(pr, "once")[0] is None               # a question is never approved
 
@@ -73,8 +73,9 @@ def test_the_reporter_answers_an_opencode_question_in_steps_checking_the_prompt_
     def runner(*argv):
         calls.append(argv)
         return True, "ok"
+    shown = lambda: prompts.parse_prompt(PLAIN, question_ansi(0 if calls else 1))       # noqa: E731
     ok, _ = beacon.execute({"op": "permission", "args": {"pane": "w1:p1", "choice": "option", "index": 0, "sig": pr["sig"]}},
-                           runner=runner, prompt_of=lambda p: pr)
+                           runner=runner, prompt_of=lambda p: shown())
     assert ok and calls == [("pane", "send-keys", "w1:p1", "up"), ("pane", "send-keys", "w1:p1", "enter")]
     ok, why = beacon.execute({"op": "permission", "args": {"pane": "w1:p1", "choice": "option", "index": 0, "sig": "000000000000"}},
                              runner=runner, prompt_of=lambda p: pr)

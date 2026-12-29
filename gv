@@ -563,9 +563,12 @@ def request_lines(r, width, local=False):
             if i == a.get("free"):
                 out.append(("  t  type your own answer", "opt"))
                 continue
-            text = f"  {i + 1}  {lab}" + (f" — {descs[i]}" if i < len(descs) and descs[i] else "")
+            box = ("[x] " if i in (a.get("checked") or []) else "[ ] ") if a.get("multi") else ""
+            text = f"  {i + 1}  {box}{lab}" + (f" — {descs[i]}" if i < len(descs) and descs[i] else "")
             for j, line in enumerate(textwrap.wrap(text, width - 2, subsequent_indent="     ") or [text]):
                 out.append((line, "opt"))
+        if a.get("multi"):
+            out.append(("  several can be picked: press one number, then add the others", "hint"))
     else:
         opts = a.get("options") or []
         yes = labels[opts.index("Allow once")] if "Allow once" in opts and len(labels) == len(opts) else "yes"
@@ -2983,7 +2986,22 @@ class App:
             return
         if i == a.get("free"):
             return self.do_type(r)
+        if a.get("multi"):
+            return self.do_pick_several(r, i)
         self._send_answer(r, {"choice": "option", "index": i}, f"answered “{labels[i][:40]}”")
+
+    def do_pick_several(self, r, i):
+        """Several answers may be picked: a line of numbers, starting with what is ticked already and the one just pressed."""
+        labels = r["ask"].get("labels") or []
+        have = sorted({i, *(r["ask"].get("checked") or [])} - {r["ask"].get("free")})
+        said = self.ask_line("all that apply, by number (enter sends, esc cancels): ", " ".join(str(n + 1) for n in have) + " ")
+        want = sorted({int(n) - 1 for n in re.findall(r"\d+", said or "")})
+        if not want:
+            return
+        if any(not 0 <= n < len(labels) or n == r["ask"].get("free") for n in want):
+            self.msg = "not answered: pick from the numbers shown"
+            return
+        self._send_answer(r, {"choice": "options", "indexes": want}, "answered “" + ", ".join(labels[n] for n in want)[:60] + "”")
 
     def do_type(self, r):
         if r["ask"].get("free") is None:

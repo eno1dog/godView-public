@@ -236,7 +236,7 @@ def build_digest(*, panes, ws_labels, sessions, pane_sessions, last, prompts, si
             "tokens": (tok.get("in") or 0) + (tok.get("out") or 0) + (tok.get("reasoning") or 0),
             "subagents_active": kids,
             "needs_approval": ({"summary": pr.get("summary"), "options": pr.get("options"), "sig": pr.get("sig"),
-                                **{k: pr[k] for k in ("labels", "kind", "descs", "free") if pr.get(k) is not None}} if pr else None),
+                                **{k: pr[k] for k in ("labels", "kind", "descs", "free", "multi", "checked") if pr.get(k) is not None}} if pr else None),
             "last_lines": lines,
             "flags": flags,
             "machine": p.get("machine"),

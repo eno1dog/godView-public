@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Questions checked against the real Claude Code, Codex and OpenCode, and fixed: OpenCode 2.5's question dialog is read as it is really drawn (before, it said "waiting" with nothing to answer); questions where several answers may be picked can be answered everywhere, with your own words added (`choice: "options"` with `indexes`); the last page of several questions is sent by itself once all are answered; Claude's plan approval shows the plan and its own choices, and takes what to change; Codex's "Update available" screen can be answered.
+- A Claude that shows a question herdr calls idle counts as waiting, so it alerts, and a message can't land in it.
+- Before Enter confirms an answer, the screen is looked at once more: a missed arrow key is made up for, and if the screen doesn't follow, nothing is confirmed.
 - Alerts about an agent that waits on you are marked time-sensitive for the app, so they also arrive during a Focus. Everything else stays an ordinary alert.
 - App: the iPad's empty screen is a live mission control: every agent is a light beside its computer on the globe (tap it to open it), working agents show the last lines of their terminals, a finished one sends a comet, and plan limits are one strip.
 - The pet only asks for you when an agent waits on an answer. Before, it also did while one had simply been working for a long time.
