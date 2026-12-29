@@ -1048,7 +1048,7 @@ function renderHeadless(){
 const INBOX={seen:(()=>{try{return JSON.parse(localStorage.getItem('gv.inboxseen')||'{}')}catch{return{}}})(),closed:(()=>{try{return localStorage.getItem('gv.inboxclosed')==='1'}catch{return false}})()};
 // <triage>
 /* which waiting prompts can be answered "Allow once" together: not questions, not folder-trust prompts, offers Allow once + Reject, and the highlight is readable */
-const TRUST_RE=/trust this folder|asks whether to trust|folder access/i;
+const TRUST_RE=/trust this folder|asks whether to trust|folder access|^auto mode blocked/i;      // and what the tool's own check blocked: each of those by itself
 function allowOnceOk(pr){
   if(!pr||pr.kind==='question'||pr.selected==null)return false;
   const opts=pr.options||[];if(!opts.includes('Allow once')||!opts.includes('Reject'))return false;
@@ -2544,6 +2544,7 @@ function termKeyFor(e){
   if(e.metaKey||e.altKey)return null;
   const k=e.key,named={Enter:'enter',Tab:'tab',Backspace:'backspace',ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',Escape:'esc'};
   if(e.ctrlKey){const c=String(k).toLowerCase();return ['c','d','l','a','e','u','w','r','z','k'].includes(c)?{keys:['ctrl+'+c]}:null}
+  if(k==='Tab'&&e.shiftKey)return {keys:['shift+tab']};      // the agent's mode, in most of them
   if(named[k])return {keys:[named[k]]};
   if(typeof k==='string'&&k.length===1)return {text:k};
   return null;

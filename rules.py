@@ -85,6 +85,8 @@ def requests_of(pr):
     if "Allow once" not in opts or "Reject" not in opts:
         return []
     summary = [str(x).strip() for x in (pr.get("summary") or []) if str(x).strip()]
+    if any("auto mode blocked" in x.lower() for x in summary[:1]):          # Claude Code's own check said no: only the person may say yes to that
+        return []
     labels = [str(x) for x in (pr.get("labels") or [])]
     if any(TRUST_RE.search(x) for x in summary + labels) or any("trust" in x.lower() for x in labels):
         return []

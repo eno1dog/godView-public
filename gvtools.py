@@ -1519,7 +1519,7 @@ def pet_why(mood, blocked=0, working=0):
     return petmoves.why_line(mood, blocked, working)
 
 
-TRUST_RE = re.compile(r"trust this folder|asks whether to trust|folder access", re.I)
+TRUST_RE = re.compile(r"trust this folder|asks whether to trust|folder access|^auto mode blocked", re.I)       # and what the tool's own check blocked: by itself
 
 
 def allow_once_ok(pr, readable=True):

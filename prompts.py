@@ -347,10 +347,56 @@ def parse_claude_trust(plain):
 
 
 def parse_claude_prompt(plain):
-    trust = parse_claude_trust(plain)
-    if trust:
-        return trust
+    first = parse_claude_trust(plain) or parse_claude_blocked(plain)
+    if first:
+        return first
     return parse_claude_plan(plain) or _parse_claude_numbered(plain)
+
+
+BLOCKED = "Auto mode blocked this. Run it anyway?"                 # first line of the summary; rules.py never answers one that starts so
+CARD_KEY_RE = re.compile(r"((?:ctrl|alt)\+\w(?: \w)?) (always|once|deny)\b")
+CARD_NAMES = {"once": "Allow once", "always": "Allow always", "deny": "Reject"}
+BLOCKED_LIST_RE = re.compile(r"^\s*Permissions\s+Recently blocked\b")
+BLOCKED_ROW_RE = re.compile(r"^\s*❯\s*\d+\.\s*[✘✔]\s*(\S.*?)(?:\s{2,}(\S.*))?$")
+
+
+def is_block(pr):
+    """Claude Code's own check said no to this one: only the person may say yes."""
+    return bool(pr) and (pr.get("summary") or [""])[0] == BLOCKED
+
+
+def _blocked(detail, chords):
+    summary = [BLOCKED] + [d[:LINE_MAX] for d in detail if d][:SUMMARY_MAX - 1]
+    options = [n for n in ("Allow once", "Allow always", "Reject") if n in chords]
+    sig = hashlib.sha1("\n".join(summary + options).encode()).hexdigest()[:12]
+    return {"summary": summary, "options": options, "selected": options.index("Reject"), "chords": chords, "sig": sig, "axis": "v", "agent": "claude"}
+
+
+def parse_claude_blocked(plain):
+    """What auto mode blocked and Claude can't do without: a card right above the message box, answered with a chord (ctrl+x o) and not with
+    arrows. The agent counts as finished in its terminal while this is there, so it is easy to miss. Also /permissions, Recently blocked."""
+    lines = [l.rstrip() for l in (plain or "").splitlines() if l.strip()]
+    top = max((i for i, l in enumerate(lines) if l.startswith("╭ Run anyway?")), default=None)
+    if top is not None:
+        foot = next((i for i in range(top + 1, len(lines)) if lines[i].startswith("╰")), None)
+        box = next((i for i in range(foot or len(lines), len(lines)) if CLAUDE_RULE_RE.match(lines[i])), None)
+        if box is None or any(not re.match(r"\s{2,}\S", l) for l in lines[foot + 1:box]) or not lines[box + 1:] or not lines[box + 1].startswith("❯"):
+            return None                                         # only the one above the message box is alive; in the text it is a quote
+        chords = {CARD_NAMES[what]: keys.split() for keys, what in CARD_KEY_RE.findall(" ".join(l.strip("╰│ ") for l in lines[foot:box]))}
+        if not {"Allow once", "Reject"} <= set(chords):
+            return None
+        why = re.sub(r"^╭ Run anyway\?\s*(?:Auto mode blocked it:?\s*)?", "", lines[top])
+        body = [l.lstrip("│").strip() for l in lines[top + 1:foot]]
+        return _blocked(([f"Why: {why}"] if why else []) + body, chords)
+    head = max((i for i, l in enumerate(lines) if BLOCKED_LIST_RE.match(l)), default=None)
+    if head is None or "r to retry" not in lines[-1] or "esc to close" not in lines[-1]:
+        return None                                             # one is already marked there: that is for whoever marked it to finish
+    row = next((BLOCKED_ROW_RE.match(l) for l in lines[head:] if BLOCKED_ROW_RE.match(l)), None)
+    marks = [i for i in range(head, len(lines)) if CLAUDE_RULE_RE.match(lines[i])]
+    if not row or len(marks) < 2:
+        return None
+    command = [l.strip() for l in lines[marks[-2] + 1:marks[-1]]]
+    return _blocked([row.group(1)] + command, {"Allow once": ["r", "esc"], "Reject": ["esc"]}) if command else None
 
 
 CLAUDE_PLAN_RE = re.compile(r"^\s*Would you like to proceed\?\s*$")
@@ -671,7 +717,7 @@ def parse_prompt(plain, ansi, waiting=None):
 def waits(plain):
     """Whether a screen that its terminal calls idle is really a question: herdr doesn't know every form of them."""
     last = next((l for l in reversed((plain or "").splitlines()) if l.strip() and not l.startswith("─")), "")     # a named chat has its name in a line below
-    return ("esc to cancel" in last and parse_question(plain) is not None) or unknown_menu(plain)
+    return ("esc to cancel" in last and parse_question(plain) is not None) or parse_claude_blocked(plain) is not None or unknown_menu(plain)
 
 
 def unknown_menu(plain):
@@ -755,6 +801,8 @@ def _same_question(a, b, free):
 def answer_checked(pr, steps, press, read):
     """Press the steps of an answer, but look at the screen before the one that confirms it: a program that is busy can miss a key,
     and then something else would be picked. read() -> the prompt on screen now. Returns (ok, said)."""
+    if pr.get("chords"):                                        # its own keys for each answer: no highlight to follow
+        return press(steps)
     if len(steps) == 1 and len(steps[0][1]) > 1:                # arrows and Enter in one go
         steps = [("keys", steps[0][1][:-1]), ("keys", steps[0][1][-1:])]
     if len(steps) == 1:
@@ -844,6 +892,8 @@ def keys_for_choice(pr, choice):
         return None, "bad choice"
     if pr.get("kind") == "question":
         return None, "that is a question: pick one of its options or type an answer"
+    if want in (pr.get("chords") or {}):
+        return list(pr["chords"][want]), None
     if want not in pr["options"] or pr["selected"] is None:
         return None, "Could not tell which option is highlighted; answer it in the pane."
     delta = pr["options"].index(want) - pr["selected"]

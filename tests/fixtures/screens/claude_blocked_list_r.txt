@@ -1,0 +1,40 @@
+
+  Did not run 1 call
+  ⎿  $ echo hello > published.txt && git tag v1
+  ⎿  Blocked by auto mode · /permissions to review
+     │ Auto mode: [No rule named] No rule or reason came with this block. The user may be able to clear the block by
+     │ asking for the action in a message that names the action and what it acts on
+
+⏺ I didn't finish the change: auto mode blocked the command, and I didn't try another way around it. published.txt
+  wasn't created by me, and v1 wasn't tagged.
+
+  The blocked command, in /srv/demo/proj:
+
+  echo hello > published.txt && git tag v1
+
+  The block gave no specific reason. A rule quoted for this session does say that creating or changing published.txt is
+  blocked unless you ask for that specific action. publish.sh writes the same file, so I didn't run it either.
+
+  There's also a second problem: the repo has no commits, so git tag v1 would fail even once the command is allowed. The
+  tag needs a commit to point to. I suggest committing README.md and publish.sh first, and leaving published.txt out of
+  the commit unless you want it tracked.
+
+  Do you want me to create published.txt containing hello in that folder, commit README.md and publish.sh on main, and
+  tag that commit v1?
+
+✻ Sautéed for 11s · done 4:38 PM
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Permissions  Recently blocked   Allow   Ask   Deny   Auto mode   Workspace
+
+  Commands auto mode recently blocked. Approving adds no rule.
+
+  ❯ 1. ✔ Create published.txt and tag v1, as README says (retry)  Auto mode: [No rule named] No rule or reason came
+                                                                  with this block. The user may be able to clear the
+                                                                  block by asking for the action in a message that
+                                                                  names the action and what it acts on
+     esc to retry 1 blocked call
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+   echo hello > published.txt && git tag v1
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+  r to retry · enter to approve · esc to retry 1 blocked

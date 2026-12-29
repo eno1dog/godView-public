@@ -1928,10 +1928,18 @@ def _pane_status(full):
     return (pane_statuses() or {}).get(full)
 
 
-def manager_guard(name, op, args, handoffs=None, status=None):
+def _prompt_shown(full):
+    if "/" in full:
+        m, pid = full.split("/", 1)
+        return next((p.get("prompt") for p in (MACHINES.get(m) or {}).get("data", {}).get("panes", []) if p.get("pane_id") == pid), None)
+    return read_prompt(full)
+
+
+def manager_guard(name, op, args, handoffs=None, status=None, prompt=None):
     """(ok, why) for a manager brain (ctl-...) acting on a session. Enforced here in the hub, not by the brain's instructions:
     - it may only act on sessions the person handed to it (the hand-off list); everything else it may suggest in its report;
     - it may never press keys or type into a session that is waiting on a prompt: that question is the person's to answer;
+    - what Claude Code's own check blocked it may refuse, never allow;
     - it never moves the person's windows or view.
     People and their named assistants (hermes-text and the like) are not limited here."""
     if not (isinstance(name, str) and name.startswith("ctl-")):
@@ -1952,6 +1960,8 @@ def manager_guard(name, op, args, handoffs=None, status=None):
         waiting = [t for t in targets if status(t) == "blocked"]
         if waiting:
             return False, f"{', '.join(waiting[:3])} is waiting on a question for the person: leave it, and say so in your report"
+    elif args.get("choice") != "reject" and any(prompts_mod.is_block((prompt or _prompt_shown)(t)) for t in targets):
+        return False, "Claude Code's own check blocked that: only the person can allow it, so say so in your report"
     return True, "ok"
 
 

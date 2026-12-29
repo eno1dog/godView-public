@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- What Claude Code's auto mode blocks can be allowed or refused from anywhere. Claude then shows a small "Run anyway?" card that herdr doesn't count as waiting, so the agent looked finished and only its own terminal could answer. Now it waits, sends an alert, and shows the command, the reason and the buttons in the app, on the web pages and in gv. Only you can allow it: never a standing rule, "allow all once" or a manager agent. `/permissions` (Recently blocked) is read the same way.
+- Shift+Tab, which changes an agent's mode in Claude Code and Codex, works in the live terminal of the app and the web pages.
 - One install sets up everything: the installer asks once, then gets herdr, keeps herdr and the hub running from every login, and makes `claude`, `codex` and `opencode` start inside herdr from any terminal, so every chat can be answered from your phone and not only looked at. `godctl setup` does the same later, `godctl setup --undo` takes it back.
 - The herdr add-on for zsh no longer gives an error in every new window when `claude`, `codex` or `opencode` is an alias.
 - `godctl install hub` keeps the hub running: now, at every login or boot, and again if it stops. gv offers it when there is no hub on this computer, so a first install is the installer and then `gv`. An update restarts such a hub by itself.
