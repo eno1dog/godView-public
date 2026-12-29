@@ -93,11 +93,69 @@ def snapshot_from_herdr():
 _WAITS = {}                                         # pane -> (what was looked at, whether it is a question)
 
 
+_TURNS = {}                                         # pane -> what is known of its OpenCode turns, see mark_opencode
+OPENCODE_BUSY_RE = re.compile(r"\besc (?:again to )?interrupt\b")
+SHOWN_S = 3                                         # a turn shorter than the time between two looks still counts as one
+STALE_TURN_S = 600
+
+
+def _opencode_turns(panes):
+    mine = opencode_scan.pane_sessions(panes)
+    known = opencode_scan.turns(mine.values())
+    return {pid: known[sid] for pid, sid in mine.items() if sid in known}
+
+
+def mark_opencode(snap, read, now, turns=None):
+    """herdr tells a working OpenCode by its screen, and doesn't know the words of 2.5 ("[⋯] esc interrupt"): it stayed idle all
+    along, so nobody was told when it finished. OpenCode writes down when a turn begins and ends; one that doesn't is known by its screen."""
+    panes = [p for p in snap.get("panes") or [] if p.get("agent") == "opencode" and p.get("pane_id")]
+    for gone in set(_TURNS) - {p["pane_id"] for p in panes}:
+        del _TURNS[gone]
+    if not panes:
+        return
+    try:
+        its = (turns or _opencode_turns)(panes)
+    except Exception:                                           # a bonus: herdr's own word stands
+        its = {}
+    new = {}
+
+    def busy_screen(pid, st):
+        if st.get("look", (None,))[0] != int(now // 4):
+            st["look"] = (int(now // 4), any(OPENCODE_BUSY_RE.search(l) for l in [x for x in (read(pid) or "").splitlines() if x.strip()][-4:]))
+        return st["look"][1]
+    for p in panes:
+        pid, said, t = p["pane_id"], p.get("agent_status"), its.get(p["pane_id"])
+        st = _TURNS.setdefault(pid, {"ended": t[1] if t else 0, "until": 0, "ready": False, "busy": False})
+        if said == "blocked":
+            st["busy"] = True
+            continue
+        if t:
+            busy = t[0] > t[1] and (now * 1000 - max(t[0], t[2]) < STALE_TURN_S * 1000 or busy_screen(pid, st))      # one that was killed never wrote an end
+            if t[1] > st["ended"]:
+                if not st["busy"] and not busy:                 # it began and ended between two looks
+                    st["until"] = now + SHOWN_S
+                st["ended"], st["ready"] = t[1], True
+            busy = busy or now < st["until"]
+        else:
+            busy = said == "working" or busy_screen(pid, st)
+            st["ready"] = st["ready"] or (st["busy"] and not busy)
+        st["busy"] = busy
+        if busy:
+            new[pid] = "working"
+        elif said != "done":
+            st["ready"] = st["ready"] and not p.get("focused")  # like herdr: ready until it is looked at there
+            new[pid] = "done" if st["ready"] else "idle"
+    for p in [*panes, *(snap.get("agents") or [])]:
+        if p.get("pane_id") in new:
+            p["agent_status"] = new[p["pane_id"]]
+
+
 def mark_waiting(snap, read=None, now=None):
     """herdr calls a Claude idle while it shows a question where several answers may be picked, so nobody heard of it, and a message
     sent then would land in the question. Idle ones are looked at, an open question each time, others only when something moved or a few seconds went by."""
     read = read or (lambda pid: _herdr("pane", "read", pid, "--source", "visible", "--lines", "60", timeout=8))
     now = now if now is not None else time.time()
+    mark_opencode(snap, read, now)
     waiting = set()
     for p in snap.get("panes") or []:
         pid = p.get("pane_id")

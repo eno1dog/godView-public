@@ -285,6 +285,24 @@ def session_info(session_ids, db=None, now_ms=None):
                       "subagents": kids.get(r["id"], 0)} for r in rows}
 
 
+def turns(session_ids, db=None):
+    """{session_id: (when its last turn began, when it ended, when it last did something)} in ms, 0 for never. OpenCode writes this
+    down itself since 2.5; empty for one that doesn't."""
+    ids = [s for s in session_ids if s]
+    db = db or find_db()
+    if not ids or not db:
+        return {}
+    try:
+        con = _open(db)
+        try:
+            rows = _query(con, f"select id,time_busy,time_idle,time_updated from {{t}} where id in ({','.join('?' * len(ids))})", ids)
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return {}
+    return {r["id"]: (r["time_busy"] or 0, r["time_idle"] or 0, r["time_updated"] or 0) for r in rows if r["time_busy"] or r["time_idle"]}
+
+
 def pane_sessions(panes, db=None):
     """{pane_id: OpenCode session id} for OpenCode panes on this computer.
 
