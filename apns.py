@@ -46,6 +46,8 @@ def body_of(payload):
     aps = {"alert": {"title": payload.get("title") or "God View", "body": payload.get("body") or ""}, "sound": "default",
            "thread-id": payload.get("event") or "godview",
            "mutable-content": 1}          # lets the app ask this hub for the request or the answer, and play the sound chosen on that device
+    if payload.get("event") == "blocked":                     # someone waits on you: also through a Focus, if the person lets this app do that
+        aps["interruption-level"] = "time-sensitive"
     return {"aps": aps, **{k: payload[k] for k in ("event", "pane") if payload.get(k)}}
 
 
