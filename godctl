@@ -197,6 +197,8 @@ def build_parser():
         (["--allow-control"], {"action": "store_true", "help": "let the hub's humans message and interrupt (esc / ctrl+c) agents on THIS computer. Off by default: the beacon is then strictly read-only"}),
         (["--allow-create"], {"action": "store_true", "help": "let the hub's humans create project folders (inside your home folder, never overwriting), set up git, and start coding agents on THIS computer. Off by default"}),
         (["--snapshot-file"], {"help": "read a herdr snapshot from a JSON file instead of herdr (for tests)"}))
+    add("update", "check for a newer godView, or install it (git copies only: install.sh or a clone). Talks only to the remote this copy came from, only when run",
+        (["--check"], {"action": "store_true", "help": "only say whether an update is waiting and what is in it"}))
     add("install", "make the reporter (beacon) or the controller runner start by itself at login/boot and restart if it stops (macOS LaunchAgent, Linux systemd user unit)",
         (["role"], {"choices": ["beacon", "runner", "tunnel"]}), (["--hub"], {"help": "hub address, e.g. http://100.64.0.10:8787"}),
         (["--machine"], {"help": "name this computer shows under (beacon)"}), (["--scan"], {"action": "append", "default": []}),
@@ -223,6 +225,15 @@ def main(argv=None):
     if not a.cmd:
         ap.print_help()
         return 2
+    if a.cmd == "update":
+        try:
+            import updater
+        except ImportError:
+            print(json.dumps({"ok": False, "why": "this copy has no updater (a bundle): get the new bundle from the hub"}))
+            return 1
+        res = updater.status() if a.check else updater.apply()
+        print(json.dumps(res, indent=2 if a.pretty else None))
+        return 0 if res["ok"] else 1
     if a.cmd == "install":
         import service
         try:
