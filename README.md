@@ -11,7 +11,7 @@
 
 <p align="center"><img src="docs/images/gv.gif" width="900" alt="gv in a terminal: an agent on another computer asks to run a command, one key says yes and it carries on, then the pet dances"></p>
 
-godView watches every coding agent session on all your computers: Claude Code, Codex and OpenCode fully, and GitHub Copilot CLI and Antigravity in a basic way (status, screen and keys), with more on the way (see [agents.py](agents.py) for the list and how each is checked). It shows what each one is doing and which ones need you, and lets you answer, message, start, stop and review them without hunting for the right terminal.
+godView watches every coding agent session on all your computers: Claude Code, Codex and OpenCode fully, and GitHub Copilot CLI, Antigravity and Pi in a basic way (status, screen, keys and messages), with more on the way (see [agents.py](agents.py) for the list and how each is checked). It shows what each one is doing and which ones need you, and lets you answer, message, start, stop and review them without hunting for the right terminal.
 
 [Website](https://godviewer.com) · [Quick start](#quick-start) · [What it does](#what-it-does) · [gv in thirty seconds](#gv-in-thirty-seconds) · [Security](#security-model) · [Manual](docs/gv-manual.md) · [Hosting](DEPLOY.md)
 

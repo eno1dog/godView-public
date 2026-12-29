@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- GitHub Copilot, Antigravity, Pi and the other tools in `agents.py` work on the hub, the reporters, the web pages and the app too, not only in gv: they are in the list, show their screen and take keys and messages, and can be started on computers that have them. The God View has no conversation view for them, and never reads or answers their questions: something that looks like Allow on an unknown screen could mean anything. Update the reporters to be able to start them on other computers.
+- App: a calmer home and chat. The question card is smaller on a phone and sits under the globe on an iPad, "Tests passed" is one of the quick replies, pictures show whole, and what is chosen looks the same everywhere.
 - gv lists every coding tool herdr can see, not only Claude Code, Codex and OpenCode: a new `agents.py` holds the list (23 tools, one-character badges, which ones can be started from the picker, and which have been checked). Claude Code, Codex and OpenCode stay the fully supported three (conversation view, resume, hand-over, limits); the rest show their state, screen and keys, never Allow / Reject buttons.
 - Install and update in one command each: `install.sh` (code in `~/.godview`, commands in `~/.local/bin`, keys outside the code, `--dry-run` and `--uninstall`), `godctl update [--check]` and `/update` in gv (fast-forward only, never touches your changes, restarts nothing). The `check_updates` setting looks once a day and is off by default.
 - OpenCode 2.5 counts as working while it works, and as finished when it is, so its "finished" alert arrives. herdr doesn't know the new words on its screen and called it idle all along; the hub and the reporters now read when a turn begins and ends from OpenCode's own records.
