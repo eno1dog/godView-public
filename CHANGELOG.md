@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Install and update in one command each: `install.sh` (code in `~/.godview`, commands in `~/.local/bin`, keys outside the code, `--dry-run` and `--uninstall`), `godctl update [--check]` and `/update` in gv (fast-forward only, never touches your changes, restarts nothing). The `check_updates` setting looks once a day and is off by default.
 - OpenCode 2.5 counts as working while it works, and as finished when it is, so its "finished" alert arrives. herdr doesn't know the new words on its screen and called it idle all along; the hub and the reporters now read when a turn begins and ends from OpenCode's own records.
 - App: a new agent that asks something first (such as whether to trust the folder) is answered with a button in Chat, and the first message or handoff note then goes by itself.
 - Switching to another agent, or starting one, works for a chat that runs in the home folder itself. Nothing is written there (no git, no files), and Claude's trust question is left to you.

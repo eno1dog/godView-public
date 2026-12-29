@@ -157,3 +157,25 @@ def test_project_puts_a_session_in_one_or_starts_one(monkeypatch):
     gv.App.do_project(a, r)
     assert posts == [{"op": "save", "name": "Site", "folders": [{"machine": "laptop", "path": "/p/a"}]}, {"op": "put", "pane": "a", "group": "g2"}]
     assert a.msg == "a is in Site"
+
+
+def test_update_shows_what_is_new_and_installs_only_after_a_yes(monkeypatch):
+    import types
+    calls = []
+    fake = types.SimpleNamespace(
+        status=lambda: {"ok": True, "why": "", "current": "abc", "behind": 2, "ahead": 0, "dirty": False, "new": ["One", "Two"]},
+        apply=lambda: calls.append("apply") or {"ok": True, "updated": True, "why": "updated to def"})
+    monkeypatch.setitem(sys.modules, "updater", fake)
+    a = app()
+    a.msg, a.scr = "", types.SimpleNamespace(refresh=lambda: None)
+    a.draw = lambda: None
+    asked = []
+    a.confirm_card = lambda title, lines, yes="y": (asked.append(lines) or False)
+    gv.App.do_update(a)
+    assert asked and any("One" in t for t in asked[0]) and calls == []                # shown, then declined: nothing installed
+    a.confirm_card = lambda title, lines, yes="y": True
+    gv.App.do_update(a)
+    assert calls == ["apply"] and "restart the hub" in a.msg
+    fake.status = lambda: {"ok": True, "why": "", "current": "abc", "behind": 0, "ahead": 0, "dirty": False, "new": []}
+    gv.App.do_update(a)
+    assert "up to date" in a.msg

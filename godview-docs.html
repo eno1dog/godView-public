@@ -704,6 +704,8 @@ section.hide{display:none}
 ./godctl install tunnel --ssh-user USER --hosts HOME_IP,TAILSCALE_IP --hub-target HUB_TAILSCALE_IP:8787
 ./godctl install beacon --uninstall</code></pre>
 <p>It writes the macOS LaunchAgent or Linux systemd user unit and loads it with a full reload (an edited file is only read after one). Add <code>--print</code> to see the file without installing. Logs: <code>~/Library/Logs/godview-*.log</code> on a Mac; <code>journalctl --user -u godview-hub</code> on the server.</p>
+<h3>Install and update with one command</h3>
+<p>On a computer that should simply have godView: <code>sh install.sh</code> from a clone puts the code in <code>~/.godview</code> and <code>gv</code>, <code>godctl</code> and <code>godview-hub</code> in <code>~/.local/bin</code>, with your keys and history kept outside the code. <code>--dry-run</code> shows what it would do and <code>--uninstall</code> removes it. After that, <code>godctl update --check</code> says what is new and <code>godctl update</code> installs it (a fast-forward only: it refuses if you have changes of your own, and it restarts nothing). The same is <code>/update</code> in gv; the <code>check_updates</code> setting looks once a day. It only asks the git remote the copy came from.</p>
 <h3>Update the hub</h3>
 <pre><code>./godctl bundle hub --out /tmp/gv-hub.tgz
 scp /tmp/gv-hub.tgz homeserver:/tmp/ &amp;&amp; ssh homeserver 'cd ~/godview &amp;&amp; tar xzf /tmp/gv-hub.tgz --strip-components=1 \

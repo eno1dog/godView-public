@@ -82,6 +82,13 @@ The whole list, key by key, is in the [manual](docs/gv-manual.md).
 
 Requirements: Python 3.9+ and git on every machine, [herdr](https://herdr.dev) on machines that run agents, and Tailscale (or any private network) between them.
 
+**Easiest:** from a clone of this repository, run the installer. It needs only Python 3.9+ and git, writes only inside your home folder, and `--dry-run` shows what it would do first:
+```bash
+sh install.sh                        # code in ~/.godview; gv, godctl and godview-hub in ~/.local/bin
+godview-hub                          # then open http://127.0.0.1:8787/godview, and run gv in another window
+```
+**Updates:** `godctl update --check` says what is new, `godctl update` installs it (a fast-forward only, it never touches your changes and restarts nothing), and `/update` does the same inside gv. Set `check_updates` in gv's config and it looks once a day. It only ever asks the git remote the copy came from.
+
 **Try it on one computer** (no Tailscale, no password, nothing to configure):
 ```bash
 ./godctl init                        # checks what's needed, creates the keys, prints these two lines
