@@ -671,7 +671,19 @@ def parse_prompt(plain, ansi, waiting=None):
 def waits(plain):
     """Whether a screen that its terminal calls idle is really a question: herdr doesn't know every form of them."""
     last = next((l for l in reversed((plain or "").splitlines()) if l.strip() and not l.startswith("─")), "")     # a named chat has its name in a line below
-    return "esc to cancel" in last and parse_question(plain) is not None
+    return ("esc to cancel" in last and parse_question(plain) is not None) or unknown_menu(plain)
+
+
+def unknown_menu(plain):
+    """Claude shows a numbered choice this file doesn't know (its first start, or a newer version): one marked "❯ 1.", others around it, and no
+    message box below. What is typed in the message box, or sent earlier, can look like it: there a line is right above, or a later ❯ follows."""
+    lines = [l for l in (plain or "").splitlines() if l.strip()][-30:]
+    at = max((i for i, l in enumerate(lines) if l.lstrip().startswith("❯")), default=None)
+    if not at or not CLAUDE_OPT_RE.match(lines[at]) or CLAUDE_RULE_RE.match(lines[at - 1]):
+        return False
+    near = [CLAUDE_OPT_RE.match(l) for l in lines[max(0, at - 9):at + 10]]
+    n = [int(m.group(2)) for m in near if m]
+    return len(n) >= 2 and n == list(range(n[0], n[0] + len(n)))
 
 
 TEXT_MAX = 500

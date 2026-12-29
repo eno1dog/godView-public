@@ -174,8 +174,32 @@ def test_update_shows_what_is_new_and_installs_only_after_a_yes(monkeypatch):
     gv.App.do_update(a)
     assert asked and any("One" in t for t in asked[0]) and calls == []                # shown, then declined: nothing installed
     a.confirm_card = lambda title, lines, yes="y": True
-    gv.App.do_update(a)
-    assert calls == ["apply"] and "restart the hub" in a.msg
+    monkeypatch.setattr(gv, "REOPEN", [])
+    assert gv.App.do_update(a) == "quit" and calls == ["apply"] and gv.REOPEN         # closes, and opens again as the new version
     fake.status = lambda: {"ok": True, "why": "", "current": "abc", "behind": 0, "ahead": 0, "dirty": False, "new": []}
     gv.App.do_update(a)
     assert "up to date" in a.msg
+
+
+def test_no_function_is_defined_twice():
+    """The second one quietly replaces the first: that broke every y/n card in gv (push, commit, /update) without a failing test."""
+    import ast
+    from pathlib import Path
+    root = Path(gv.__file__).resolve().parent
+    for f in [*root.glob("*.py"), root / "gv", root / "godctl"]:
+        tree = ast.parse(f.read_text(encoding="utf-8"))
+        for scope in [tree, *(n for n in ast.walk(tree) if isinstance(n, ast.ClassDef))]:
+            names = [n.name for n in scope.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and not n.decorator_list]
+            assert len(names) == len(set(names)), (f.name, sorted({n for n in names if names.count(n) > 1}))
+
+
+def test_the_yes_card_draws_plain_lines_and_takes_only_its_key():
+    import types
+    drawn = []
+    for yes, key, said in (("\n", "\n", True), ("\n", "y", False), ("y", "y", True), ("y", "\n", False), ("y", "\x1b", False)):
+        a = app()
+        a.draw, a.scr = lambda: None, types.SimpleNamespace(refresh=lambda: None, get_wch=lambda key=key: key)
+        a.C = {k: 0 for k in ("white", "accent", "dim")}
+        a.card = lambda title, body, width=0: drawn.extend(t for t, _ in body)
+        assert a.confirm_card("push", ["one line"], yes=yes) is said
+    assert "one line" in drawn

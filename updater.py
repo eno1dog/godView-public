@@ -1,15 +1,19 @@
 """Check for a newer godView and install it, for a copy that was made with git (install.sh, or a git clone). Standard library only.
 
-It talks only to the git remote this copy was cloned from, and only when asked. It never discards your changes and never
+It talks only to the git remote this copy was cloned from: when asked, and once a day unless `check_updates` is off. It never discards your changes and never
 restarts anything: it says what to restart."""
+import os
 import subprocess
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 
 
 def _git(root, *args, timeout=60):
-    p = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=timeout)
+    # never ask for a password: this also runs in the background, under gv's screen (its own session has no terminal to ask in)
+    p = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL,
+                       start_new_session=True, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
     return p.returncode, (p.stdout or "").strip(), (p.stderr or "").strip()
 
 
@@ -69,3 +73,40 @@ def apply(root=None):
     r.update(ok=True, updated=True, why=f"updated to {_git(root, 'rev-parse', '--short', 'HEAD')[1]}", to=_git(root, "rev-parse", "--short", "HEAD")[1],
              restart=["restart the hub (godview-hub) if this computer runs it", "restart the beacon if it runs here (re-run godctl install beacon, or restart its service)", "reopen gv"])
     return r
+
+
+class Watch:
+    """Looks for a newer godView in the background. `look()` is "" | "update" (one can be installed here) | "restart" (it is installed, but the
+    program that asks still runs the older code). Call it often: it asks the remote once a day, and an hour later if that failed."""
+    DAY, RETRY = 86400, 3600
+
+    def __init__(self, root=None, clock=time.time, asked=0):
+        self.root, self.clock, self.next = Path(root or ROOT), clock, float(asked or 0) + self.DAY
+        self.asked = float(asked or 0)
+        self.started = self._head()
+
+    def _head(self):
+        try:
+            rc, head, _ = _git(self.root, "rev-parse", "HEAD")
+            return head if rc == 0 else ""
+        except (OSError, subprocess.SubprocessError):
+            return ""
+
+    def look(self, ask=True):
+        now = self.clock()
+        fetch = ask and now >= self.next
+        s = status(self.root, fetch=fetch)
+        if fetch:
+            self.next = now + (self.DAY if s["ok"] else self.RETRY)
+            if s["ok"]:
+                self.asked = now
+            else:
+                s = status(self.root, fetch=False)
+        if not s["ok"]:
+            return ""
+        try:
+            if self.started and _git(self.root, "diff", "--name-only", self.started, "HEAD", "--", "gv", "*.py")[1]:      # notes and docs need no restart
+                return "restart"
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return "update" if ask and s["behind"] and not s["ahead"] and not s["dirty"] else ""

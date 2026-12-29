@@ -1,7 +1,11 @@
 name: tests
 on:
   push:
+    branches: [main]                 # other branches are tested by their pull request, so nothing runs twice
   pull_request:
+concurrency:                         # a newer push replaces the run before it: Macs are scarce at GitHub
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -12,7 +16,7 @@ jobs:
         include:
           - {os: ubuntu-22.04, python: "3.9"}
           - {os: ubuntu-latest, python: "3.13"}
-          - {os: macos-latest, python: "3.9"}
+          - {os: macos-15-intel, python: "3.9"}
           - {os: macos-latest, python: "3.13"}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20

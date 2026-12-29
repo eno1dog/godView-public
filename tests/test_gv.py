@@ -964,7 +964,7 @@ def test_Y_allows_every_waiting_approval_once_after_listing_them():
         app.hub.calls.append((op, args))
         return {"ok": True, "result": {"answered": ["w1:p1", "w2:p1"], "failed": [{"pane": "w3:p1", "error": "no"}]}}
 
-    app.confirm_card = fake_card
+    app.enter_card = fake_card
     app.hub.act = fake_act
     gv.App.do_allow_all(app)
     assert seen["title"] == "allow all once"
@@ -982,11 +982,11 @@ def test_Y_stops_when_cancelled_or_when_fewer_than_two_can_be_allowed():
     rows[1]["view_only"] = True
     app = _list_app(rows)
     app.C = {k: 0 for k in ("white", "dim", "accent", "ok", "warn", "bad")}
-    app.confirm_card = lambda title, lines: True
+    app.enter_card = lambda title, lines: True
     gv.App.do_allow_all(app)
     assert app.hub.calls == [] and "only one approval" in app.msg  # only w3:p1 is eligible
     rows.append(_ask_row("w4:p1", sig="s4"))
-    app.confirm_card = lambda title, lines: False
+    app.enter_card = lambda title, lines: False
     app.hub.act = lambda op, args, request_id=None: app.hub.calls.append((op, args)) or {"ok": True}
     gv.App.do_allow_all(app)
     assert app.hub.calls == [] and app.msg == "nothing allowed"

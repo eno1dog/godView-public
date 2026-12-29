@@ -812,7 +812,7 @@ function mergeRemote(mc){
   else if(S._mc&&Date.now()-S._mcT<90000)mc=S._mc;
   checkBuild(mc);
   S._disc={};
-  S.machines=(mc&&mc.machines)||[];S.previews=[].concat(...S.machines.map(m=>(m.previews||[]).map(p=>Object.assign({machine:m.machine,control:!!m.control},p))));S.localName=(mc&&mc.local_name)||'this machine';S.localPast=(mc&&mc.local_past)||[];S.localHerdr=!!(mc&&mc.local_herdr);S.noHerdr=!!mc&&mc.local_herdr===false&&!S.machines.length;S.localTools=(mc&&mc.local_tools)||null;S.localUsage=(mc&&mc.local_usage)||null;S.localUsageOther=(mc&&mc.local_usage_other)||null;
+  S.machines=(mc&&mc.machines)||[];S.previews=[].concat(...S.machines.map(m=>(m.previews||[]).map(p=>Object.assign({machine:m.machine,control:!!m.control},p))));S.localName=(mc&&mc.local_name)||'this machine';S.localPast=(mc&&mc.local_past)||[];S.localHerdr=!!(mc&&mc.local_herdr);S.update=(mc&&mc.update)||'';S.noHerdr=!!mc&&mc.local_herdr===false&&!S.machines.length;S.localTools=(mc&&mc.local_tools)||null;S.localUsage=(mc&&mc.local_usage)||null;S.localUsageOther=(mc&&mc.local_usage_other)||null;
   discPanes((mc&&mc.local_discovered)||[],'',null);
   S.machines.forEach((m,mi)=>{
     const wl={};(m.workspaces||[]).forEach(w=>wl[w.workspace_id]=w);
@@ -1036,10 +1036,12 @@ $('#past-h').onclick=()=>{const o=!$('#past').classList.contains('open');$('#pas
 function renderHeadless(){
   const el=$('#headless'),lines=[];
   let warn=null;try{warn=localStorage.getItem('gv.herdrwarn')}catch{}
-  if(warn!=='1'){if(el.innerHTML){el.innerHTML='';el.dataset.h=''}el.classList.remove('on');return}
+  const up={update:'<b>▲ A newer God View is ready</b>: run <code>godctl update</code> on the hub\'s computer, then restart the hub.',restart:'<b>▲ God View was updated</b>: restart the hub to use it. Your agents keep running.'}[S.update];
+  if(up)lines.push(up);
+  if(warn!=='1'&&!up){if(el.innerHTML){el.innerHTML='';el.dataset.h=''}el.classList.remove('on');return}
   const local=S.herdr&&S.windows===0?S.panes.filter(p=>!p.remote&&!p.discovered).length:0;
-  if(local)lines.push(`<b>▲ ${local} agent${local===1?' is':'s are'} running on ${esc(S.localName||'this computer')} with no terminal window</b> — herdr is running in the background, so they are alive but not shown anywhere on screen.<button id="open-herdr" data-ctl>open herdr window</button>`);
-  for(const m of S.machines||[]){const n=m.windows===0?m.panes.length:0;if(n)lines.push(`<b>▲ ${n} agent${n===1?'':'s'} on ${esc(m.machine)} ${n===1?'has':'have'} no terminal window</b> — run <code>herdr</code> in a terminal there to see ${n===1?'it':'them'}.`)}
+  if(warn==='1'&&local)lines.push(`<b>▲ ${local} agent${local===1?' is':'s are'} running on ${esc(S.localName||'this computer')} with no terminal window</b> — herdr is running in the background, so they are alive but not shown anywhere on screen.<button id="open-herdr" data-ctl>open herdr window</button>`);
+  for(const m of warn==='1'?S.machines||[]:[]){const n=m.windows===0?m.panes.length:0;if(n)lines.push(`<b>▲ ${n} agent${n===1?'':'s'} on ${esc(m.machine)} ${n===1?'has':'have'} no terminal window</b> — run <code>herdr</code> in a terminal there to see ${n===1?'it':'them'}.`)}
   const h=lines.join('<br>');if(el.dataset.h!==h){el.innerHTML=h;el.dataset.h=h}el.classList.toggle('on',!!h);
 }
 /* ---------- needs you: blocked agents, finished agents, agent branches to review. The first thing on the page. ---------- */

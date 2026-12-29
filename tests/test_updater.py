@@ -107,3 +107,38 @@ def test_install_script_refuses_a_folder_that_is_not_its_own(tmp_path):
     env = {**os.environ, "GODVIEW_REPO": str(tmp_path / "nowhere"), "GODVIEW_HOME": str(tmp_path / "gv"), "GODVIEW_BIN": str(tmp_path / "bin"), "HOME": str(tmp_path)}
     r = subprocess.run(["sh", str(HERE / "install.sh")], env=env, capture_output=True, text=True)
     assert r.returncode == 1 and "not a godView copy" in r.stdout + r.stderr
+
+
+def test_the_watch_asks_once_a_day_and_says_what_to_do(pair, monkeypatch):
+    src, remote, copy = pair
+    t, asked = [1_000_000], []
+    real = updater._git
+    monkeypatch.setattr(updater, "_git", lambda root, *a, **k: (asked.append(1) if a[0] == "fetch" else None, real(root, *a, **k))[1])
+    w = updater.Watch(copy, clock=lambda: t[0])
+    assert w.look() == "" and len(asked) == 1
+    publish(src, remote, "two\n", "second")
+    t[0] += 600
+    assert w.look() == "" and len(asked) == 1                                     # not a day later yet
+    t[0] += 86400
+    assert w.look() == "update" and len(asked) == 2 and w.asked == t[0]
+    assert updater.Watch(copy, clock=lambda: t[0], asked=t[0]).look() == "update" and len(asked) == 2      # reopened: still known, nothing asked
+    assert w.look(ask=False) == ""                                                # switched off
+    assert updater.apply(copy)["updated"] and w.look() == ""                      # only a text file changed: nothing to restart
+    (src / "server.py").write_text("x = 1\n")
+    git(src, "add", ".")
+    publish(src, remote, "three\n", "code")
+    assert updater.apply(copy)["updated"] and w.look() == "restart"
+
+
+def test_the_watch_tries_again_in_an_hour_and_never_nags_a_changed_copy(pair):
+    src, remote, copy = pair
+    t = [1_000_000]
+    w = updater.Watch(copy, clock=lambda: t[0])
+    remote.rename(remote.with_name("away"))
+    assert w.look() == "" and w.next == t[0] + 3600 and not w.asked
+    remote.with_name("away").rename(remote)
+    publish(src, remote, "two\n", "second")
+    t[0] += 3700
+    assert w.look() == "update"
+    (copy / "a.txt").write_text("mine\n")
+    assert w.look() == ""                                                         # it could not be installed here

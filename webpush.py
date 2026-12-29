@@ -163,13 +163,15 @@ def validate_events(events):
     return [e for e in EVENTS if e in wanted]
 
 
-def blocked_payload(key, name="", workspace="", machine="", now=None):
-    """The generic approval notification. Names the agent and computer, never the prompt."""
+def blocked_payload(key, name="", workspace="", machine="", now=None, unread=False):
+    """The generic approval notification. Names the agent and computer, never the prompt. `unread`: the hub can't read what it asks."""
     key = str(key or "")
     t = int(now if now is not None else time.time())
     body = _join([_clip(name, 60), _clip(workspace, 50), _clip(machine, 50)])
     body = (body + " is waiting on you") if body else "An agent is waiting on you"
-    return {"title": "Approval needed", "body": body, "tag": f"blocked:{key}",
+    if unread:
+        body += ", but God View can't read why. Open its screen."
+    return {"title": "Can't read what it asks" if unread else "Approval needed", "body": body, "tag": f"blocked:{key}",
             "url": "/godview#sel=" + urllib.parse.quote(key, safe=""), "pane": key, "event": "blocked", "t": t}
 
 
@@ -728,7 +730,7 @@ class WebPush:
     def _allow_locked(self, key, now, force=False):
         return self._reserve_locked(key, now, force=force) is not None
 
-    def notify_blocked(self, key, name="", workspace="", machine="", now=None, skip=None):
+    def notify_blocked(self, key, name="", workspace="", machine="", now=None, skip=None, unread=False):
         """Push once for a newly blocked agent. Returns True when a send started or succeeded.
         `skip`: this alert was held back for a device in use, and goes to all but these devices now."""
         token = None
@@ -737,10 +739,10 @@ class WebPush:
             with self._lock:
                 if now < self._quiet_until or not self._recipients("blocked"):
                     return False
-                token = self._reserve_locked(f"blocked:{key}", now, force=skip is not None)
+                token = self._reserve_locked(f"{'unread' if unread else 'blocked'}:{key}", now, force=skip is not None)
                 if token is None:
                     return False
-            payload = blocked_payload(key, name=name, workspace=workspace, machine=machine, now=now)
+            payload = blocked_payload(key, name=name, workspace=workspace, machine=machine, now=now, unread=unread)
             if skip:
                 payload["_skip"] = sorted(skip)
             return self._dispatch(payload, "blocked", now=now, token=token)

@@ -170,3 +170,12 @@ def test_the_list_of_agents_says_that_several_may_be_picked():
                              last={}, prompts={"w1:p1": read("claude-ask-several.txt")}, since={}, now=1, now_ms=1000, last_seq=0)
     ask = d["agents"][0]["needs_approval"]
     assert ask["multi"] is True and ask["checked"] == [0]
+
+
+def test_a_claude_menu_nobody_knows_counts_as_waiting():
+    first = "Let's get started.\n\n Choose the text style\n\n ❯ 1. Dark mode ✔\n   2. Light mode\n   3. Dark mode (ANSI)\n\n preview\n"
+    assert prompts.waits(first) and prompts.parse_prompt(first, first) is None
+    line = "─" * 60
+    assert not prompts.waits(f"done\n{line}\n❯ 1. fix this\n  2. and that\n{line}\n  ? for shortcuts\n")            # typed in the message box
+    assert not prompts.waits(f"❯ 1. fix this\n  2. and that\n\n● Done.\n{line}\n❯ \n{line}\n")                      # sent earlier
+    assert not prompts.waits("") and not prompts.waits(" ❯ 1. only one\n")

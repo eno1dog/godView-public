@@ -62,3 +62,40 @@ def test_a_waiting_agent_is_texted_once_and_only_if_it_is_still_waiting(monkeypa
     server.alert_events([{"pane": "w3:p1", "from": "idle", "to": "blocked", "title": "y"}], "", now=3000)
     server.blocked_tick(now=3200, status=st({"w3:p1": "idle"}))
     assert len(sent) == 1 and "w3:p1" not in server.BLOCKED_SINCE
+
+
+def test_a_wait_god_view_cannot_read_is_said_once(monkeypatch):
+    sent = []
+    monkeypatch.setattr(server, "BLOCKED_SINCE", {})
+    monkeypatch.setattr(server.PUSH, "notify_blocked", lambda key, **k: sent.append((key, bool(k.get("unread")))))
+    go = lambda f, t, now: server.alert_events([{"pane": "wE:p1", "from": f, "to": t, "title": "Ledger"}], "studio", now=now)
+    s, key = st({"studio/wE:p1": "blocked"}), "studio/wE:p1"
+    go("working", "blocked", 1000)
+    server.unread_tick(1030, s, lambda k: True)
+    server.unread_tick(1060, s, lambda k: False)                       # readable after all: count again
+    server.unread_tick(1090, s, lambda k: True)
+    assert sent == [(key, False)]
+    server.unread_tick(1120, s, lambda k: True)
+    server.unread_tick(1150, s, lambda k: True)
+    assert sent == [(key, False), (key, True)]                         # once per wait
+
+
+def test_what_counts_as_unreadable(monkeypatch):
+    import time
+    pane = {"pane_id": "w1:p1", "agent": "claude", "agent_status": "blocked"}
+    rec = {"t": time.time(), "data": {"control": True, "panes": [pane]}}
+    monkeypatch.setitem(server.MACHINES, "studio", rec)
+    assert server.unreadable("studio/w1:p1") and not server.unreadable("studio/w9:p9") and not server.unreadable("gone/w1:p1")
+    pane["prompt"] = {"sig": "x"}
+    assert not server.unreadable("studio/w1:p1")
+    pane.pop("prompt")
+    pane["agent"] = "pi"                                               # its questions are never read
+    assert not server.unreadable("studio/w1:p1")
+    pane["agent"], rec["t"] = "claude", time.time() - 9999             # an old report says nothing
+    assert not server.unreadable("studio/w1:p1")
+
+
+def test_the_unreadable_alert_replaces_the_first_one():
+    import webpush
+    a, b = webpush.blocked_payload("w1:p1", name="Ledger"), webpush.blocked_payload("w1:p1", name="Ledger", unread=True)
+    assert a["tag"] == b["tag"] and a["pane"] == b["pane"] and "can't read why" in b["body"] and "can't" not in a["body"]

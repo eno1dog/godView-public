@@ -87,7 +87,7 @@ Requirements: Python 3.9+ and git on every machine, [herdr](https://herdr.dev) o
 sh install.sh                        # code in ~/.godview; gv, godctl and godview-hub in ~/.local/bin
 godview-hub                          # then open http://127.0.0.1:8787/godview, and run gv in another window
 ```
-**Updates:** `godctl update --check` says what is new, `godctl update` installs it (a fast-forward only, it never touches your changes and restarts nothing), and `/update` does the same inside gv. Set `check_updates` in gv's config and it looks once a day. It only ever asks the git remote the copy came from.
+**Updates:** `godctl update --check` says what is new, `godctl update` installs it (a fast-forward only, it never touches your changes and restarts nothing), and `/update` does the same inside gv, which then reopens itself. gv and the hub look once a day and say when a newer one is ready; `"check_updates": false` in `~/.config/gv/config.json` turns that off. They only ever ask the git remote the copy came from (GitHub).
 
 **Try it on one computer** (no Tailscale, no password, nothing to configure):
 ```bash

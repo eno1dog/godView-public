@@ -75,7 +75,7 @@ DEFAULTS = {
     "skip": [],                                 # machines to leave out (e.g. one that only reports its disks)
     "order": [],                                # machines in the order to list them, after this computer
     "codex_limits": [],                         # other machines whose Codex plan limits to read (needs an ssh entry)
-    "check_updates": False,                     # look for a newer godView once a day (asks the git remote this copy came from; off unless you turn it on)
+    "check_updates": True,                      # look for a newer godView once a day and say so (asks only the git remote this copy came from; the hub reads this too)
     "codex_owner": {},                          # whose Codex account is where: {"": "this computer's owner", "machine": "their name"}
     "connect": [],                              # words in / that open a window running that shell command
     "autostart_label": "com.godview.gv-autostart",   # the login item /settings -> login writes
@@ -90,6 +90,9 @@ BADGE = agents.BADGE
 QUIET_S = 24 * 3600                # no activity this long (idle or done): asleep, folded into "+N asleep" (tab shows them)
 FPS = 12
 IDLE_WAKE_GRACE_S = 60   # /idle, then a key this soon after (typing on the way out) does not wake the displays
+
+
+REOPEN = []              # filled when gv should start again once its screen is closed (after an update)
 
 
 def load_cfg():
@@ -1818,15 +1821,9 @@ class App:
                             t = self.timeline
                             self.welcome = dict(gvtools.since_summary(self.last_seen0, time.time(), t.get("heat"), t.get("heat_ev"), t.get("events"), names),
                                                 waiting=sorted(waiting, key=lambda x: -x[1]))
-                if self.cfg.get("check_updates") and time.time() - float(self.state.get("update_checked") or 0) > 86400:
-                    self.state["update_checked"] = time.time()
-                    gvtools.save_state(self.state)
-                    try:
-                        import updater
-                        s = updater.status()
-                        self.update_note = f"update ready · /update" if s.get("ok") and s.get("behind") else ""
-                    except Exception:
-                        pass
+                if time.time() - self.__dict__.get("update_t", 0) > 600 and not self.__dict__.get("update_busy"):
+                    self.update_t, self.update_busy = time.time(), True
+                    threading.Thread(target=self.look_for_update, daemon=True).start()
                 if time.time() - self.limits_t > 300:
                     self.limits_t = time.time()
                     try:
@@ -2066,8 +2063,9 @@ class App:
                             (f"{n_ready} ready", self.C["ok"] | curses.A_BOLD) if n_ready else None, (f"{work} working", self.C["warn"]) if work else None,
                             (" · ".join(gvtools.hot_limits(self.limits)[:2]), self.C["warn"]) if gvtools.hot_limits(self.limits) else None,
                             (f"{len(probs)} problem{'s' if len(probs) > 1 else ''} · H", self.C["bad"]) if probs else ("all ok", self.C["ok"])) if b]
-        if self.__dict__.get("update_note"):
-            bits.insert(0, (self.update_note, self.C["accent"]))
+        note = self.__dict__.get("update_note") or ("restart the hub to finish the update" if (self.machines or {}).get("update") == "restart" else "")
+        if note:
+            bits.insert(0, (note, self.C["accent"]))
         x = w - 2 - sum(len(b[0]) + 3 for b in bits)
         for text, col in bits:
             self.put(0, x, text, col)
@@ -2975,7 +2973,7 @@ class App:
             lines.append((f"  {display_name(r)} ({short(self.cfg, r['machine'])}) · {said}"[:72], 0))
         lines += [("", 0), ("anything that changed since this list was drawn is left for you", self.C["dim"]),
                   ("⏎ allow them · esc cancel", self.C["accent"])]
-        if not self.confirm_card("allow all once", lines):
+        if not self.enter_card("allow all once", lines):
             self.msg = "nothing allowed"
             return
         items = [{"pane": r["id"], "sig": (r.get("ask") or {}).get("sig")} for r in rows]
@@ -4262,8 +4260,24 @@ class App:
                     x["project"] = label
         self.msg = f"renamed to {label}"
 
+    def look_for_update(self):
+        """In the background: is a newer godView ready, or installed but not in use yet?"""
+        try:
+            import updater
+            if not self.__dict__.get("updates"):
+                self.updates = updater.Watch(asked=self.state.get("update_checked"))
+            was = self.updates.asked
+            self.update_note = {"update": "update ready · /update", "restart": "updated · reopen gv"}.get(self.updates.look(ask=bool(self.cfg.get("check_updates"))), "")
+            if self.updates.asked != was:
+                self.state["update_checked"] = self.updates.asked
+                gvtools.save_state(self.state)
+        except Exception:                                         # a copy without git, or no updater: nothing to say
+            pass
+        finally:
+            self.update_busy = False
+
     def do_update(self):
-        """/update: see what is new in godView, and install it after asking. It never restarts anything."""
+        """/update: see what is new in godView, and install it after asking. gv reopens itself; the hub is left alone."""
         try:
             import updater
         except ImportError:
@@ -4291,10 +4305,13 @@ class App:
             self.scr.get_wch()
             self.scr.timeout(1000 // FPS)
             return
-        if not self.confirm_card("update godView", lines + ["", "Nothing is restarted: do that yourself afterwards."], yes="\n"):
+        if not self.confirm_card("update godView", lines + ["", "gv reopens itself. Restart the hub yourself: agents keep running."], yes="\n"):
             return
         r = updater.apply()
-        self.msg = r["why"] + (" · restart the hub, then reopen gv" if r["updated"] else "")
+        self.msg = r["why"]
+        if r["updated"]:
+            REOPEN.append(True)
+            return "quit"
 
     def do_project(self, r):
         """/project: put the highlighted session in a project (several chats and folders under one name), start one, or take it out.
@@ -4381,7 +4398,7 @@ class App:
             lines.append(("it's working right now: the wrap-up goes in after its current step", self.C["warn"]))
         lines.append(("stuck? E force ends it instead", 0))
         lines.append(("⏎ end it · esc cancel", self.C["accent"]))
-        if not self.confirm_card("end session", lines):
+        if not self.enter_card("end session", lines):
             self.msg = "not ended"
             return
         if not self.same_session(r):
@@ -4416,7 +4433,7 @@ class App:
         body = [("", 0), (f"{display_name(r)} ({short(self.cfg, r['machine'])})", self.C["white"]), ("", 0)]
         body += [(part, 0) for part in textwrap.wrap(str(info.get("what") or ""), 70)]
         body += [("", 0), ("⏎ force end · esc cancel", self.C["accent"])]
-        if not self.confirm_card("force end", body):
+        if not self.enter_card("force end", body):
             self.msg = "not ended"
             return
         try:
@@ -4426,7 +4443,7 @@ class App:
             return
         self.msg = str(d.get("result") or "ended")
 
-    def confirm_card(self, title, lines):
+    def enter_card(self, title, lines):
         """A card with ⏎ to go on and esc to cancel. True when the person pressed ⏎."""
         self.scr.timeout(1000 // FPS)
         while True:
@@ -5012,7 +5029,7 @@ class App:
             ("wrap all", "", "tick sessions and ask each to wrap up (they stay open); each row then shows if it committed and what's left to push", self.do_wrap_all),
             ("wrap status", "", "how each wrap-up went (committed? to push?) · p pushes those repos, after asking", self.do_wrap_status),
             ("project template", "", "the files every new project starts with: opens the folder to edit them", self.open_template),
-            ("update", "", "look for a newer godView and install it after asking (never restarts anything) · /settings: check_updates looks once a day", self.do_update),
+            ("update", "", "look for a newer godView and install it after asking (gv looks by itself once a day)", self.do_update),
             ("project", "", "put the highlighted session in a project (several chats and folders under one name, the same in the app), start one, or take it out", lambda: r and self.do_project(r)),
             ("rename", "r", "give the highlighted session a real name (everywhere: gv, God View, tabs)", lambda: r and self.do_rename(r)),
             ("open", "⏎", "open the highlighted session here (⌃] back)", lambda: r and self.do_open(r)),
@@ -5515,6 +5532,8 @@ def main():
         sys.stdout.write(PASTE_OFF); sys.stdout.flush()
         if guide:
             sys.stdout.write("\033]1337;HighlightCursorLine=true\a"); sys.stdout.flush()
+    if REOPEN:
+        os.execv(sys.executable, [sys.executable, os.path.realpath(__file__), *sys.argv[1:]])
     return 0
 
 

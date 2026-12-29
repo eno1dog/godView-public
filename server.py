@@ -259,7 +259,7 @@ def release_action(rid):
 
 HEALTH_LOCK = threading.Lock()
 HEALTH = {"started": time.time(), "tasks": {}, "loop_errors": {}}
-HEALTH_MAX_AGE = {"sample": 45, "watch": 180, "loops": 90, "blocked": 180, "stuck": 900, "finished": 30, "ideas": 180, "ideas_daily": 90100}
+HEALTH_MAX_AGE = {"sample": 45, "watch": 180, "loops": 90, "blocked": 180, "unread": 180, "stuck": 900, "finished": 30, "ideas": 180, "ideas_daily": 90100}
 
 
 def health_record(name, ok, error=None, now=None):
@@ -1527,6 +1527,37 @@ def blocked_tick(now=None, status=None):
         ALERTS.notify("blocked", key, name=rec["name"], workspace=rec["workspace"])
 
 
+UNREAD_LOOKS = 2                # looks in a row (30 s apart) without a readable question before you hear of it
+
+
+def unreadable(key):
+    """Whether this agent waits on something God View should be able to read and can't: Claude or Codex may look different after an update."""
+    if "/" in key:
+        m, pid = key.split("/", 1)
+        rec = MACHINES.get(m)
+        if not rec or time.time() - rec["t"] > STALE_S or not rec["data"].get("control"):
+            return False
+        p = next((x for x in rec["data"].get("panes") or [] if x.get("pane_id") == pid), None)
+        return bool(p) and p.get("agent") in kinds.FULL and not p.get("prompt")
+    p = local_pane(key)
+    return bool(p) and p.get("agent") in kinds.FULL and not read_prompt(key)
+
+
+def unread_tick(now=None, status=None, blind=None):
+    """An agent that waits while God View can't read why: say that too, once per wait. The alert that it waits has already gone out, and this
+    one takes its place on the phone."""
+    now = now if now is not None else time.time()
+    with BLOCKED_LOCK:
+        items = list(BLOCKED_SINCE.items())
+    for key, rec in items:
+        if rec.get("told") or (status or _pane_status)(key) != "blocked":
+            continue
+        rec["blind"] = rec.get("blind", 0) + 1 if (blind or unreadable)(key) else 0
+        if rec["blind"] >= UNREAD_LOOKS:
+            rec["told"] = True
+            PUSH.notify_blocked(key, name=rec["name"], workspace=rec["workspace"], machine=rec.get("machine") or "", now=now, unread=True)
+
+
 # ---------- self-improvement loops (rules in loops.py; this is the part that touches herdr) ----------
 RULES_FILE = DATA / "rules.json"              # standing approvals the person created (see rules.py); no defaults, ever
 RULES_LOCK = threading.RLock()
@@ -2574,7 +2605,7 @@ def ideas_tick():
 
 def watch_forever():
     while True:
-        for name, f in (("watch", watch_tick), ("blocked", blocked_tick), ("stuck", stuck_tick), ("ideas", ideas_tick), ("ideas_daily", ideas_daily)):
+        for name, f in (("watch", watch_tick), ("blocked", blocked_tick), ("unread", unread_tick), ("stuck", stuck_tick), ("ideas", ideas_tick), ("ideas_daily", ideas_daily)):
             try:
                 f()
                 health_record(name, True)
@@ -3443,9 +3474,35 @@ def local_services():
     return servicestatus.clean_report((servicestatus.collect() + homecheck.WATCH.notes())[:servicestatus.MAX_NOTES])
 
 
+UPDATE = {"note": ""}               # "update" | "restart": see updater.Watch
+
+
+def update_wanted():
+    """gv's own setting (~/.config/gv/config.json) counts for the hub too: one switch on this computer."""
+    try:
+        return json.loads(Path(os.path.expanduser("~/.config/gv/config.json")).read_text()).get("check_updates", True) is not False
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
+def update_forever():
+    """Say on the web page and in gv when a newer godView is ready. Only for a copy made with git; it never installs anything."""
+    try:
+        import updater
+    except ImportError:
+        return
+    watch = updater.Watch()
+    while True:
+        try:
+            UPDATE["note"] = watch.look(ask=update_wanted())
+        except Exception:                                      # it must never hurt the hub
+            UPDATE["note"] = ""
+        time.sleep(600)
+
+
 def machines_payload():
     now = time.time()
-    return {"local_name": gitview.machine_name(), "now": now, "local_discovered": discovered_local(), "local_past": past_local(), "local_usage": usage_local(), "local_usage_other": usage_other_local(), "local_herdr": bool(shutil.which("herdr")), "local_tools": tools_local(), "local_hw": LOCAL_HW[0], "local_services": local_services(), "local_hw_hist": HW_HIST.get(gitview.machine_name(), []), "build": build_id(),
+    return {"local_name": gitview.machine_name(), "now": now, "update": UPDATE["note"], "local_discovered": discovered_local(), "local_past": past_local(), "local_usage": usage_local(), "local_usage_other": usage_other_local(), "local_herdr": bool(shutil.which("herdr")), "local_tools": tools_local(), "local_hw": LOCAL_HW[0], "local_services": local_services(), "local_hw_hist": HW_HIST.get(gitview.machine_name(), []), "build": build_id(),
             "machines": [{"machine": n, "age": int(now - r["t"]), "herdr_version": r["data"]["herdr_version"], "control": r["data"]["control"],
                           "workspaces": r["data"]["workspaces"], "panes": r["data"]["panes"], "discovered": r["data"]["discovered"], "windows": r["data"].get("windows"), "past": [x for x in r["data"].get("past", []) if x["id"] not in hidden_past()], "usage": r["data"].get("usage"), "usage_other": r["data"].get("usage_other"), "create": bool(r["data"].get("create")), "tools": r["data"].get("tools"), "previews": r["data"].get("previews") or [], "services": r["data"].get("services") or [], "addr": r["data"].get("addr") or "", "hw": r["data"].get("hw"), "hw_hist": HW_HIST.get(n, []), "disks": r["data"].get("disks"), "disk_hist": DISK_HIST.get(n, [])}
                          for n, r in sorted(MACHINES.items())]}
@@ -6162,6 +6219,7 @@ def main():
         threading.Thread(target=rules_loop, daemon=True).start()
         threading.Thread(target=watch_forever, daemon=True).start()
         threading.Thread(target=finished_forever, daemon=True).start()
+        threading.Thread(target=update_forever, daemon=True).start()
         threading.Thread(target=live_forever, daemon=True).start()
         threading.Thread(target=later_forever, daemon=True).start()
         if not auth.is_loopback(args.bind) and not args.auth:

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- gv's yes/no cards work again: `/update`, commit, pull, push, merge, shelve, tidy, close asleep, removing a rule, and switching agent when there was a doubt stopped with an error instead of asking.
+- gv and the hub look for a newer godView once a day and say so, in gv's header and on the web page. It was off before. They ask only the git remote the copy came from; `"check_updates": false` turns it off. After `/update` gv reopens itself, and you are told when the hub still runs the older code.
+- An agent that waits while God View can't read its question sends an alert that says so. Claude's first-start menu, and menus of newer versions, count as waiting instead of idle.
 - Starting a project while herdr isn't running says so at once and makes nothing. Before, the folder was made, the hub hit an error, and gv kept waiting.
 - A first install says what to do next, in order, starting with herdr when it is missing and with your PATH when the commands wouldn't be found. gv and the web pages say so too when herdr isn't there, instead of an empty list.
 - GitHub Copilot, Antigravity, Pi and the other tools in `agents.py` work on the hub, the reporters, the web pages and the app too, not only in gv: they are in the list, show their screen and take keys and messages, and can be started on computers that have them. The God View has no conversation view for them, and never reads or answers their questions: something that looks like Allow on an unknown screen could mean anything. Update the reporters to be able to start them on other computers.
