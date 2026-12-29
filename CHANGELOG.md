@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- gv lists every coding tool herdr can see, not only Claude Code, Codex and OpenCode: a new `agents.py` holds the list (23 tools, one-character badges, which ones can be started from the picker, and which have been checked). Claude Code, Codex and OpenCode stay the fully supported three (conversation view, resume, hand-over, limits); the rest show their state, screen and keys, never Allow / Reject buttons.
 - Install and update in one command each: `install.sh` (code in `~/.godview`, commands in `~/.local/bin`, keys outside the code, `--dry-run` and `--uninstall`), `godctl update [--check]` and `/update` in gv (fast-forward only, never touches your changes, restarts nothing). The `check_updates` setting looks once a day and is off by default.
 - OpenCode 2.5 counts as working while it works, and as finished when it is, so its "finished" alert arrives. herdr doesn't know the new words on its screen and called it idle all along; the hub and the reporters now read when a turn begins and ends from OpenCode's own records.
 - App: a new agent that asks something first (such as whether to trust the folder) is answered with a button in Chat, and the first message or handoff note then goes by itself.

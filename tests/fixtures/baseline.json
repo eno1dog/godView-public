@@ -4,6 +4,7 @@
    "MANAGER.md",
    "agent_scan.py",
    "agentcmds.py",
+   "agents.py",
    "alerts.py",
    "apns.py",
    "appsync.py",
@@ -75,6 +76,7 @@
   "reporter": [
    "agent_scan.py",
    "agentcmds.py",
+   "agents.py",
    "beacon.py",
    "chatsearch.py",
    "diskstats.py",
@@ -105,6 +107,7 @@
   "runner": [
    "agent_scan.py",
    "agentcmds.py",
+   "agents.py",
    "beacon.py",
    "chatsearch.py",
    "controller.py",

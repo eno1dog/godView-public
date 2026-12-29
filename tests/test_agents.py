@@ -1,0 +1,49 @@
+"""The list of coding tools godView knows, and that gv shows a tool it only knows the basics of."""
+import importlib.machinery
+import importlib.util
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import agents
+
+ROOT = os.path.join(os.path.dirname(__file__), "..")
+
+
+def test_every_herdr_kind_is_listed_once_with_a_badge():
+    ids = [k[0] for k in agents.KINDS]
+    assert len(ids) == len(set(ids)) == 23
+    assert {"gemini", "pi", "cursor", "copilot", "amp", "droid", "qwen"} <= set(ids)
+    assert len({agents.badge(t) for t in agents.ALL}) == len(agents.ALL)          # no two share a badge
+    assert all(len(agents.badge(x)) == 1 for x in agents.ALL)
+    assert agents.badge("something-new") == "S" and agents.name("something-new") == "something-new"
+
+
+def test_three_are_full_and_the_rest_basic():
+    assert agents.FULL == ("claude", "codex", "opencode")
+    assert agents.is_full("claude") and not agents.is_full("gemini")
+    assert len(agents.TOP) == 10 and set(agents.FULL) <= set(agents.TOP)
+
+
+def test_only_tools_with_a_safe_command_name_are_offered_to_start():
+    s = agents.startable()
+    assert "gemini" in s and "claude" in s
+    for risky in ("pi", "amp", "droid", "kilo", "maki", "omp", "cursor", "agy"):
+        assert risky not in s and agents.exe(risky) is None
+
+
+def test_nothing_new_is_called_checked_until_someone_has_run_it():
+    assert agents.checked("gemini") is None
+    assert agents.checked("claude")[0].startswith("herdr")
+
+
+def test_gv_lists_a_gemini_session_and_badges_it():
+    loader = importlib.machinery.SourceFileLoader("gvmod_agents", os.path.join(ROOT, "gv"))
+    spec = importlib.util.spec_from_loader("gvmod_agents", loader)
+    gv = importlib.util.module_from_spec(spec)
+    loader.exec_module(gv)
+    assert "gemini" in gv.AGENT_TOOLS and gv.BADGE["gemini"] == "G"
+    cfg = {"skip": [], "short": {}, "local": "laptop"}
+    rows = gv.session_rows([{"id": "w1:p1", "tool": "gemini", "status": "working", "cwd": "/home/a/shop"}], "laptop", cfg)
+    assert [r["tool"] for r in rows] == ["gemini"]
+    assert gv.session_rows([{"id": "w1:p2", "tool": "bash", "status": "idle", "cwd": "/home/a"}], "laptop", cfg) == []

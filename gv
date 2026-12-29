@@ -32,6 +32,7 @@ import textwrap
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import agents  # noqa: E402
 import gvglobe  # noqa: E402
 import gvproxy  # noqa: E402
 import gvtools  # noqa: E402
@@ -81,11 +82,11 @@ DEFAULTS = {
     "tabnamer_label": "",                       # a LaunchAgent that names iTerm tabs, restarted by /tabs ("": none)
 }
 HUB_PORT = 8787
-AGENT_TOOLS = ("claude", "codex", "opencode", "hermes")
+AGENT_TOOLS = agents.ALL           # every coding tool herdr can see, plus Hermes; agents.py has the list
 ARM_S = 0.4              # a request must have been on screen this long before y / n / 1-9 / t answer it
 ORDER = {"blocked": 0, "working": 1, "idle": 2, "done": 3, "unknown": 4}
 ICON = {"blocked": "!", "working": "●", "idle": "○", "done": "✓", "unknown": "·"}
-BADGE = {"claude": "C", "codex": "X", "opencode": "O", "hermes": "H"}
+BADGE = agents.BADGE
 QUIET_S = 24 * 3600                # no activity this long (idle or done): asleep, folded into "+N asleep" (tab shows them)
 FPS = 12
 IDLE_WAKE_GRACE_S = 60   # /idle, then a key this soon after (typing on the way out) does not wake the displays
@@ -1110,7 +1111,8 @@ class App:
         self.apply_theme(self.state.get("theme") or "black")
         P = curses.color_pair
         self.C = {"bad": P(1) | curses.A_BOLD, "warn": P(2), "ok": P(3), "accent": P(4) | curses.A_BOLD, "dim": P(5), "white": P(6) | curses.A_BOLD,
-                  "claude": P(7) | curses.A_BOLD, "codex": P(8) | curses.A_BOLD, "opencode": P(9) | curses.A_BOLD, "hermes": P(6)}
+                  "claude": P(7) | curses.A_BOLD, "codex": P(8) | curses.A_BOLD, "opencode": P(9) | curses.A_BOLD, "hermes": P(6),
+                  **{t: P(10) | curses.A_BOLD for t in agents.CODERS if t not in agents.FULL}}
         self.G = {"land": P(13), "ocean": P(14), "night": P(15), "rim": P(16), "star": P(17), "orbit": P(18), "bad": P(1) | curses.A_BOLD,
                   "warn": P(12), "idle": P(5), "machine": P(4) | curses.A_BOLD, "link": P(4) | curses.A_BOLD, "sun": P(2) | curses.A_BOLD, "moon": P(6), "city": P(2),
                   "aurora": P(3), "aurora2": P(9), "focus": P(12) | curses.A_BOLD, "label": P(6), None: 0}
@@ -1411,7 +1413,7 @@ class App:
             return
         where = short(self.cfg, r["machine"])
         tools = self.machine_tools(r["machine"])
-        coders = [t for t in AGENT_TOOLS if t != "hermes"]       # coding agents only (Hermes is a manager brain)
+        coders = list(agents.startable())                        # coding agents only (Hermes is a manager brain)
         ts = [t for t, v in tools.items() if v.get("installed") and t in coders] or coders
         ts = sorted(ts, key=lambda t: t == r["tool"])            # another agent first
         if tool and tool not in ts:
@@ -3299,7 +3301,7 @@ class App:
             machine, mode = proj["machine"], {"mode": "existing", "path": proj["path"]}
             mrec = self.machine_rec(machine)
         tools = (mrec or {}).get("tools") or {}
-        choices = [t for t in ("claude", "codex", "opencode") if (tools.get(t) or {}).get("installed")]
+        choices = [t for t in agents.startable() if (tools.get(t) or {}).get("installed")]
         if not choices:
             self.msg = f"no agents are installed on {short(self.cfg, machine)}"
             return
@@ -3423,7 +3425,7 @@ class App:
 
         def tools_on(m):
             tools = self.machine_tools(m)
-            return [t for t in ("claude", "codex", "opencode") if (tools.get(t) or {}).get("installed")]
+            return [t for t in agents.startable() if (tools.get(t) or {}).get("installed")]
         tool = self.state.get("last_tool") or "claude"
         h, w = self.scr.getmaxyx()
         self.scr.timeout(1000 // FPS)
@@ -4001,7 +4003,7 @@ class App:
                           focus_of=lambda x: x["machine"])
         if not it:
             return
-        others = [t for t in ("claude", "codex", "opencode") if t != it["tool"] and self.tool_installed(it["machine"], t)]
+        others = [t for t in agents.FULL if t != it["tool"] and self.tool_installed(it["machine"], t)]
         if others:
             how, _ = self.pick(f"Continue it in which agent? ⏎ continues as {it['tool']} · pick another to hand it over",
                                [it["tool"]] + others,
@@ -4055,7 +4057,7 @@ class App:
                 return
             folder = ans.strip()
         messages, read_err = [], None
-        if it["tool"] in ("claude", "codex", "opencode"):
+        if it["tool"] in agents.FULL:
             self.msg = f"reading the {it['tool']} session…"
             self.draw()
             self.scr.refresh()
@@ -5067,7 +5069,7 @@ class App:
         if words and words[0].lower() == "later" and len(words) > 1 and r:
             return self.do_later(r, words[1])                     # /later <task>, /later clear
         if words and words[0].lower() in ("switch", "handoff") and len(words) > 1 and r:
-            to = [t for t in AGENT_TOOLS if t != "hermes" and t.startswith(words[1].strip().lower())]
+            to = [t for t in agents.FULL if t.startswith(words[1].strip().lower())]
             if to:
                 return self.do_handoff(r, to[0])                  # /switch codex
         if words and words[0].lower() == "pet" and len(words) > 1 and words[1].lower().startswith("name"):

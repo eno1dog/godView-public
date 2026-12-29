@@ -1,0 +1,86 @@
+"""The coding tools godView knows about, in one place. Standard library only.
+
+herdr detects each of these in a terminal pane and reports whether it is working, waiting on you or done, so every tool
+here gets the basics with no extra code: it shows in the list, you can read its screen, send it keys or a message, and end it.
+Three tools also have "full" support, because godView reads their own history files: the conversation view, resume and
+hand-over between tools, token use and plan limits.
+
+    id     what herdr calls it, and the command that starts it
+    name   what people call it
+    badge  one character for the list, different for every tool
+    tier   "full" or "basic"
+    top    one of the ten the site and the manual put first
+    exe, checked   see the comment on KINDS
+
+The "herdr kind" for `herdr agent start --kind` is the id, as herdr 0.9.3 spells it. A kind that is not blocked on a screen godView can
+read (prompts.py reads only the three full ones) shows its screen and offers keys: it never gets Allow / Reject buttons, and godView
+never answers for it.
+"""
+
+# id, name, badge, tier, top, exe, checked
+#   exe      the command that starts it, only where the name is unambiguous. None: listed when herdr sees it running, but not
+#            offered in the new-session picker, because a bare name like "pi" or "amp" on PATH can be some other program.
+#   checked  ("herdr version", "date") once someone has run the tool in godView and seen working, needs-you and finished
+#            all show up correctly. None: not yet. Do not call a tool supported in the docs until this is filled in.
+KINDS = [
+    ("claude",     "Claude Code",     "C",  "full",  True,  "claude",     ("herdr 0.9.3", "2026-12-29")),
+    ("codex",      "Codex",           "X",  "full",  True,  "codex",      ("herdr 0.9.3", "2026-12-29")),
+    ("opencode",   "OpenCode",        "O",  "full",  True,  "opencode",   ("herdr 0.9.3", "2026-12-29")),
+    ("gemini",     "Gemini CLI",      "G",  "basic", True,  "gemini",     None),
+    ("cursor",     "Cursor Agent",    "U", "basic", True,  None,         None),
+    ("copilot",    "GitHub Copilot",  "P", "basic", True,  "copilot",    None),
+    ("pi",         "Pi",              "π", "basic", True,  None,         None),
+    ("amp",        "Amp",             "A",  "basic", True,  None,         None),
+    ("droid",      "Droid",           "D",  "basic", True,  None,         None),
+    ("qwen",       "Qwen Code",       "Q",  "basic", True,  "qwen",       None),
+    ("grok",       "Grok Build",      "R", "basic", False, "grok",       None),
+    ("kimi",       "Kimi",            "K", "basic", False, "kimi",       None),
+    ("kiro",       "Kiro",            "I", "basic", False, "kiro-cli",   None),
+    ("cline",      "Cline",           "L", "basic", False, "cline",      None),
+    ("kilo",       "Kilo",            "B", "basic", False, None,         None),
+    ("devin",      "Devin",           "V", "basic", False, "devin",      None),
+    ("agy",        "Antigravity",     "Y", "basic", False, None,         None),
+    ("omp",        "Oh My Pi",        "Z", "basic", False, None,         None),
+    ("mastracode", "Mastra Code",     "S", "basic", False, "mastracode", None),
+    ("qodercli",   "Qoder",           "W", "basic", False, "qodercli",   None),
+    ("letta",      "Letta Code",      "T",  "basic", False, "letta",      None),
+    ("maki",       "Maki",            "k", "basic", False, None,         None),
+    ("muse",       "Muse Code",       "u", "basic", False, "muse",       None),
+]
+MANAGERS = [("hermes", "Hermes", "H")]            # a manager's brain, not a coding tool; "shell" (a plain terminal) lives in projects.py
+
+CODERS = tuple(k[0] for k in KINDS)
+FULL = tuple(k[0] for k in KINDS if k[3] == "full")
+TOP = tuple(k[0] for k in KINDS if k[4])
+ALL = CODERS + tuple(m[0] for m in MANAGERS)
+BADGE = {k[0]: k[2] for k in KINDS} | {m[0]: m[2] for m in MANAGERS}
+NAME = {k[0]: k[1] for k in KINDS} | {m[0]: m[1] for m in MANAGERS}
+
+
+def is_coder(tool):
+    return tool in CODERS
+
+
+def is_full(tool):
+    return tool in FULL
+
+
+def name(tool):
+    return NAME.get(tool) or str(tool or "agent")
+
+
+def badge(tool):
+    return BADGE.get(tool) or (str(tool or "?")[:1].upper() or "?")
+
+
+def exe(tool):
+    return next((k[5] for k in KINDS if k[0] == tool), None)
+
+
+def checked(tool):
+    return next((k[6] for k in KINDS if k[0] == tool), None)
+
+
+def startable():
+    """The tools the new-session picker may offer: the ones with a safe command name."""
+    return tuple(k[0] for k in KINDS if k[5])
