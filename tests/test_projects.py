@@ -396,3 +396,17 @@ def test_symlinks_cannot_escape_home_or_reach_hidden_folders(tmp_path, home):
     os.makedirs(os.path.join(home, "Projects", "real"))
     os.symlink(os.path.join(home, "Projects", "real"), os.path.join(home, "Projects", "alias"))
     assert projects.resolve("Projects/alias", home, must_exist=True) == os.path.join(home, "Projects", "alias")   # inside home is fine
+
+
+def test_an_agent_can_open_in_the_home_folder_itself_but_it_never_becomes_a_project(home):
+    for path in ("~", str(home)):
+        pl = projects.plan({"mode": "existing", "path": path if path != "~" else str(home), "tool": "claude", "trust": True}, str(home), which=HAVE)
+        assert pl["path"] == str(home) and pl["git"] == "none" and not pl["files"] and not pl["trust"]
+    for more in ({"git": "init"}, {"readme": True}, {"agents_md": True}, {"gitignore": "python"}):
+        with pytest.raises(ProjectError):
+            projects.plan({"mode": "existing", "path": str(home), "tool": "claude", **more}, str(home), which=HAVE)
+    with pytest.raises(ProjectError):
+        projects.plan({"mode": "existing", "path": os.path.dirname(str(home)), "tool": "claude"}, str(home), which=HAVE)
+    before = sorted(os.listdir(home))
+    projects.create({"mode": "existing", "path": str(home), "tool": "codex", "count": 1}, home=str(home), herdr=FakeHerdr(), which=HAVE, sleep=lambda s: None)
+    assert sorted(os.listdir(home)) == before

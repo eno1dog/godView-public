@@ -63,8 +63,9 @@ class ProjectError(Exception):
     """A request we refuse, worded for the person who made it."""
 
 
-def resolve(path, home, must_exist=False):
-    """Absolute path for `path` (a leading ~ means home). Must be inside `home`, never hidden, never a system folder."""
+def resolve(path, home, must_exist=False, home_too=False):
+    """Absolute path for `path` (a leading ~ means home). Must be inside `home` (or `home` itself with
+    `home_too`), never hidden, never a system folder."""
     if not isinstance(path, str) or not path.strip() or "\x00" in path:
         raise ProjectError("pick a folder")
     p = os.path.expanduser(path.strip()) if path.strip().startswith("~") else path.strip()
@@ -72,6 +73,8 @@ def resolve(path, home, must_exist=False):
         p = os.path.join(home, p)
     p = os.path.normpath(p)
     home = os.path.normpath(home)
+    if home_too and p == home:
+        return p
     if os.path.commonpath([p, home]) != home or p == home:
         raise ProjectError("projects live inside your home folder, in a folder of their own")
     parts = os.path.relpath(p, home).split(os.sep)
@@ -143,7 +146,9 @@ def plan(a, home, which=shutil.which):
         raise ProjectError("mode must be new, existing or clone")
     out = {"mode": mode, "steps": []}
     if mode == "existing":
-        out["path"] = resolve(a.get("path"), home, must_exist=True)
+        # an agent may work in the home folder itself, and another take over from it there; but it never becomes a project
+        bare = not any(a.get(k) for k in ("readme", "gitignore", "agents_md", "claude_md")) and a.get("git", "none") in ("none", None, False, "")
+        out["path"] = resolve(a.get("path"), home, must_exist=True, home_too=bare)
         out["name"] = os.path.basename(out["path"])
     else:
         name = str(a.get("name", "")).strip()
@@ -191,7 +196,7 @@ def plan(a, home, which=shutil.which):
         out["steps"].append(f"write {len(out['template'])} files from the template")
     if out["files"]:
         out["steps"].append("write " + ", ".join(out["files"]))
-    out["trust"] = bool(a.get("trust"))
+    out["trust"] = bool(a.get("trust")) and out["path"] != os.path.normpath(home)      # all of home is trusted by the person, not for them
     out["first_commit"] = bool(a.get("first_commit")) and git == "init"
     if out["first_commit"]:
         out["steps"].append("make the first commit")

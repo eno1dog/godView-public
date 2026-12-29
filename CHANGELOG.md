@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Switching to another agent, or starting one, works for a chat that runs in the home folder itself. Nothing is written there (no git, no files), and Claude's trust question is left to you.
 - Questions checked against the real Claude Code, Codex and OpenCode, and fixed: OpenCode 2.5's question dialog is read as it is really drawn (before, it said "waiting" with nothing to answer); questions where several answers may be picked can be answered everywhere, with your own words added (`choice: "options"` with `indexes`); the last page of several questions is sent by itself once all are answered; Claude's plan approval shows the plan and its own choices, and takes what to change; Codex's "Update available" screen can be answered.
 - A Claude that shows a question herdr calls idle counts as waiting, so it alerts, and a message can't land in it.
 - Before Enter confirms an answer, the screen is looked at once more: a missed arrow key is made up for, and if the screen doesn't follow, nothing is confirmed.
