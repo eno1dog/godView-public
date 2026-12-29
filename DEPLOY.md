@@ -108,6 +108,7 @@ Reporters only push outward and are named by `--machine`, so a hardware swap nee
 - Permission prompts (Allow once / Reject) can only be answered on the machine running the hub; remote approvals are not built (the prompt text and its signature are parsed on the machine that has the screen).
 - Agent managers (the lease API) cannot act on remote agents or discovered sessions; humans can, via the God View.
 - OpenCode keeps sessions in `session` (older versions) or `session_v2` (newer); both are read. A machine that only runs `opencode serve` (no terminal windows, no herdr) is reported by recent activity: sessions updated in the last 30 minutes.
+- On a computer where you start agents by hand, `./godctl setup` also makes `claude`, `codex` and `opencode` start inside herdr, so they aren't view-only. It starts a hub there too; on a computer that only reports, source `deploy/herdr-auto.zsh` or `.bash` from the shell's startup file instead.
 - Discovered OpenCode terminals are view-only and have no live output (no pane); their state is inferred from the session's last update.
 - Traffic is plain HTTP inside Tailscale's encrypted tunnel; phone push uses the HTTPS address from `tailscale serve`, still tailnet-only. Never expose the hub any other way.
 

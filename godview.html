@@ -1386,7 +1386,7 @@ function renderCards(){
     }
     h+='</section>';
   }
-  if(!list.length)h=S.noHerdr?'<div class="empty">herdr isn\'t installed here, so there are no agents to show. Get it at <a href="https://herdr.dev" target="_blank" rel="noopener">herdr.dev</a>, then start your agents in it.</div>':'<div class="empty">no agents match</div>';
+  if(!list.length)h=S.noHerdr?'<div class="empty">herdr isn\'t installed here, so there are no agents to show. Type <code>godctl setup</code> in a terminal there: it gets herdr and does the rest.</div>':'<div class="empty">no agents match</div>';
   const el=$('#cards');if(el.dataset.h!==h){el.innerHTML=h;el.dataset.h=h}
 }
 // <panel>

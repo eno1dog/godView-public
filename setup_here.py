@@ -1,7 +1,13 @@
-"""godctl init: get God View running on one computer. Creates the keys, changes nothing else, starts nothing. Standard library only."""
+"""Get God View running on one computer. Standard library only.
+
+`godctl init` creates the keys, changes nothing else and starts nothing. `godctl setup` asks one question and then does the rest: herdr, the hub, and
+a few lines in the shell's own file so that agents typed in any terminal start inside herdr, where God View sees them. `--undo` takes it back."""
 import os
+import re
 import shutil
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 import godclient
@@ -19,7 +25,7 @@ def checks(which=shutil.which, version=sys.version_info):
     """[(ok, required, text)]"""
     return [(tuple(version[:2]) >= (3, 9), True, "Python 3.9 or newer"),
             (bool(which("git")), True, "git"),
-            (bool(which("herdr")), False, "herdr (https://herdr.dev) runs the agents; without it this computer can only be the hub"),
+            (bool(which("herdr")), False, "herdr (https://herdr.dev), which runs the agents"),
             (any(which(t) for t in ("claude", "codex", "opencode")), False, "at least one agent: claude, codex or opencode"),
             (bool(which("tailscale")), False, "Tailscale or another private network, only needed for more than one computer")]
 
@@ -41,11 +47,10 @@ def run(port=8787, out=print, which=shutil.which):
         return 1
     server.load_agent_key()
     hub, gv, ctl = command("godview-hub"), command("gv"), command("godctl")
-    steps = [f"{gv}\n       it offers to start the hub and keep it running, then shows your agents. In a browser: http://127.0.0.1:{port}/godview" if port == 8787 else
+    steps = [f"{ctl} setup\n       asks once, then does the rest: herdr (which runs your agents), the hub, and your terminal" if port == 8787 else
              f"{ctl} install hub --port {port}\n       starts the hub now and at every login; then open http://127.0.0.1:{port}/godview",
-             "herdr\n       start your agents in here (claude, codex, ...): they show up by themselves. Do this in another window"]
-    if not which("herdr"):
-        steps.insert(0, f"{HERDR}\n       herdr runs your agents. Without it there is nothing to see on this computer")
+             "open a new terminal window and start an agent as you always do (claude, codex, ...): it shows up by itself",
+             f"{gv}\n       shows all of them. In a browser: http://127.0.0.1:{port}/godview"]
     out(f"""
 Keys are in {godclient.data_dir()} (agent.key and brain.key stay here; never share them).
 
@@ -66,3 +71,128 @@ To add another computer:
   - on the computer:  ./godctl install beacon --hub http://HUB-IP:{port} --key-file ~/.config/godview/beacon.key --machine NAME
 Never open the hub to the internet. DEPLOY.md has the details.""")
     return 0
+
+
+# ---------- godctl setup
+
+MARK, END = "# >>> godview >>>", "# <<< godview <<<"
+BLOCK = re.compile(r"(?:(?<=\n)\n)?" + re.escape(MARK) + r".*?" + re.escape(END) + r"\n?", re.S)      # with the empty line put before it
+
+
+def shell_file(home=None, shell=None, system=sys.platform):
+    """(the file this person's shell reads for every new window, "zsh" | "bash"), or (None, name) for a shell the add-on isn't made for."""
+    home, name = Path(home or Path.home()), os.path.basename(shell or os.environ.get("SHELL") or "")
+    if name == "zsh":
+        return Path(os.environ.get("ZDOTDIR") or home) / ".zshrc", name
+    if name == "bash":
+        login = next((home / f for f in (".bash_profile", ".bash_login", ".profile") if (home / f).exists()), home / ".bash_profile")
+        return (login if system == "darwin" else home / ".bashrc"), name                  # a Mac's terminal opens login shells, which don't read .bashrc
+    return None, name or "unknown"
+
+
+def add_to_shell(file, name, bindir, here):
+    """The commands on the PATH, and agents that start inside herdr. False when nothing had to change."""
+    old = file.read_text(encoding="utf-8", errors="surrogateescape") if file.exists() else ""
+    clean = BLOCK.sub("", old)
+    addon = Path(here) / "deploy" / f"herdr-auto.{name}"
+    lines = [MARK, "# made by `godctl setup`; `godctl setup --undo` takes it out", f'export PATH="{bindir}:$PATH"']
+    if "herdr-auto" not in clean:                                                         # set up by hand before: once is enough
+        lines.append(f'[ -f "{addon}" ] && . "{addon}"')
+    new = clean.rstrip("\n") + ("\n\n" if clean.strip() else "") + "\n".join([*lines, END]) + "\n"
+    if new == old:
+        return False
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(new, encoding="utf-8", errors="surrogateescape")                      # through a link, if that is what it is
+    return True
+
+
+def remove_from_shell(file):
+    if file is None or not file.exists():
+        return False
+    old = file.read_text(encoding="utf-8", errors="surrogateescape")
+    if MARK not in old:
+        return False
+    file.write_text(BLOCK.sub("", old), encoding="utf-8", errors="surrogateescape")
+    return True
+
+
+def herdr_runs():
+    try:
+        p = subprocess.run(["herdr", "status", "server"], capture_output=True, text=True, timeout=10)
+        return "status: running" in p.stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def get_herdr():
+    """herdr's own installer, as its site gives it."""
+    subprocess.run(["sh", "-c", HERDR], stdin=subprocess.DEVNULL, timeout=600)
+    return shutil.which("herdr")
+
+
+def setup(yes=False, undo=False, ask=input, out=print):
+    """One question, then everything a computer needs. Each step stands alone: one that fails is said, and the rest still happens."""
+    import service
+    here, home = Path(__file__).resolve().parent, Path.home()
+    bindir = Path(os.environ.get("GODVIEW_BIN") or home / ".local" / "bin")
+    file, name = shell_file()
+    tilde = lambda p: str(p).replace(str(home), "~", 1)
+    if undo:
+        try:
+            gone = service.install_hub(uninstall=True)["removed"]
+        except RuntimeError as e:
+            gone = out(f"  left    {e}")
+        for done, text in ((gone, "the hub stopped, and no longer starts by itself"), (service.forget_herdr(), "herdr no longer starts by itself (it runs on for now, with your agents)"),
+                           (remove_from_shell(file), f"the lines in {tilde(file)} are gone")):
+            if done:
+                out(f"  undone  {text}")
+        return 0
+    os.environ["PATH"] = os.pathsep.join(dict.fromkeys([str(bindir), str(home / ".local" / "bin"), *os.environ.get("PATH", "").split(os.pathsep)]))
+    have = shutil.which("herdr")
+    todo = ([] if have else ["get herdr, which runs your agents, with its own installer (https://herdr.dev)"]) + [
+        "keep herdr and the hub running: now, and at every login",
+        f"add a few lines to {tilde(file)}, so claude, codex and opencode typed in any terminal show up in God View" if file else f"(your shell, {name}, has no add-on yet: start agents inside  herdr)"]
+    out("\nSet up this computer:")
+    for i, t in enumerate(todo, 1):
+        out(f"  {i}. {t}")
+    out("Nothing needs sudo. To take it back:  godctl setup --undo")
+    if not yes:
+        try:
+            if ask("Do this now? [Y/n] ").strip().lower() not in ("", "y", "yes"):
+                out("Nothing was changed. Later:  godctl setup")
+                return 1
+        except (EOFError, KeyboardInterrupt):
+            out("\nNothing was changed. Later:  godctl setup")
+            return 1
+    bad = 0
+
+    def step(f):
+        nonlocal bad
+        try:
+            out(f"  ok      {f()}")
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
+            bad += 1
+            out(f"  FAILED  {e}")
+
+    def herdr():
+        path = have or get_herdr()
+        if not path:
+            raise RuntimeError(f"herdr was not installed. Try it yourself:  {HERDR}")
+        said = service.keep_herdr(path, herdr_runs())
+        for _ in range(40):
+            if herdr_runs():
+                return said
+            time.sleep(0.25)
+        raise RuntimeError("herdr doesn't answer yet. Type  herdr  in a window to see why")
+
+    def hub():
+        if service.our_hub() is None and service.answers():
+            return "a hub runs here already; it is left as it is"
+        return f"the hub runs, and starts by itself: {service.install_hub()['open']}"
+    step(herdr)
+    step(hub)
+    if file:
+        step(lambda: f"{tilde(file)}: {'lines added' if add_to_shell(file, name, bindir, here) else 'nothing to change'}")
+    out("\nNow open a NEW terminal window. Start an agent as you always do (claude, codex, opencode), and in another window type:  gv")
+    out("Agents that already run in other windows are listed too, but only to look at: start them again to answer and message them from here.")
+    return 1 if bad else 0

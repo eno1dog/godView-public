@@ -2,6 +2,7 @@
 # Install godView for your own user, or update it. Nothing here needs sudo and nothing is written outside your home folder.
 #
 #   sh install.sh               install (or update) in ~/.godview and put gv, godctl and godview-hub in ~/.local/bin
+#   sh install.sh --no-setup    the same without the question at the end (godctl setup asks it later)
 #   sh install.sh --dry-run     say what it would do and change nothing
 #   sh install.sh --uninstall   remove the commands and the code (your keys and history in ~/.local/share/godview-hub stay)
 #
@@ -14,12 +15,13 @@ REPO="${GODVIEW_REPO:-}"
 DIR="${GODVIEW_HOME:-$HOME/.godview}"
 BIN="${GODVIEW_BIN:-$HOME/.local/bin}"
 BRANCH="${GODVIEW_BRANCH:-}"
-DRY=0; UNINSTALL=0
+DRY=0; UNINSTALL=0; SETUP=1
 for a in "$@"; do
   case "$a" in
     --dry-run) DRY=1 ;;
+    --no-setup) SETUP=0 ;;
     --uninstall) UNINSTALL=1 ;;
-    -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $a (try --help)" >&2; exit 2 ;;
   esac
 done
@@ -28,7 +30,7 @@ say() { printf '%s\n' "$*"; }
 do_() { if [ "$DRY" = 1 ]; then say "  would run: $*"; else "$@"; fi; }
 
 if [ "$UNINSTALL" = 1 ]; then
-  if [ -f "$BIN/godctl" ] && grep -q "godview-installer" "$BIN/godctl" 2>/dev/null; then do_ "$BIN/godctl" install hub --uninstall || true; fi   # stops the hub, if it was kept running
+  if [ -f "$BIN/godctl" ] && grep -q "godview-installer" "$BIN/godctl" 2>/dev/null; then do_ "$BIN/godctl" setup --undo || true; fi   # the hub, the login items and the lines in your shell's file
   for c in gv godctl godview-hub; do
     if [ -f "$BIN/$c" ] && grep -q "godview-installer" "$BIN/$c" 2>/dev/null; then do_ rm -f "$BIN/$c"; say "removed $BIN/$c"; fi
   done
@@ -57,6 +59,7 @@ fi
 
 # 3. the code
 if [ -d "$DIR/.git" ]; then
+  SETUP=0
   say "Updating $DIR"
   do_ git -C "$DIR" pull --ff-only --quiet || { say "Could not fast-forward $DIR (you have changes there?). Fix that, then run this again." >&2; exit 1; }
   do_ "$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import service; service.restart_hub()' "$DIR" || true      # a hub that is kept running gets the new code
@@ -79,7 +82,13 @@ LAUNCH
   chmod +x "$BIN/$name"
 done
 
-# 5. keys and a check of what is installed (changes nothing else, starts nothing)
+# 5. set this computer up, after one question (it shows what it will do). With curl | sh the question comes from the terminal itself.
+if [ "$DRY" = 0 ] && [ "$SETUP" = 1 ] && [ -t 1 ] && (exec </dev/tty) 2>/dev/null; then
+  GODVIEW_BIN="$BIN" "$BIN/godctl" setup </dev/tty && exit 0
+  say ""
+fi
+
+# 6. keys and a check of what is installed (changes nothing else, starts nothing)
 if [ "$DRY" = 0 ]; then
   GODVIEW_DATA="${GODVIEW_DATA:-$HOME/.local/share/godview-hub}" GODVIEW_INSTALLED=1 "$PY" "$DIR/godctl" init || true
 fi

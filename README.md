@@ -85,13 +85,14 @@ Requirements: Python 3.9+ and git on every machine, [herdr](https://herdr.dev) o
 **On one computer** (no Tailscale, no password, nothing to configure):
 ```bash
 curl -fsSL https://godviewer.com/install.sh | sh     # read it first at the same address
-gv                                                   # offers to start the hub and keep it running, then shows your agents
 ```
-In a browser it's http://127.0.0.1:8787/godview. Start your agents inside `herdr` and they show up by themselves.
+It asks one question, "Do this now?", and then gets [herdr](https://herdr.dev) (which runs your agents) with herdr's own installer, keeps herdr and the hub running from every login, and adds a few lines to your shell's startup file. Open a new terminal window, start `claude`, `codex` or `opencode` as you always do, and type `gv` in another one, or open http://127.0.0.1:8787/godview.
 
-**Which sessions it finds:** every agent inside herdr, by itself and without a restart, also ones that ran before the hub did. Those you can answer, message and stop. Claude Code, Codex and OpenCode sessions in an ordinary terminal are found too, but only to look at: start them again inside herdr to control them from here.
+Said no, or installed earlier? `godctl setup` asks again. `godctl setup --undo` takes it all back; your keys, history and running agents stay.
 
-The installer needs only Python 3.9+ and git, writes only inside your home folder (code in `~/.godview`; `gv`, `godctl` and `godview-hub` in `~/.local/bin`) and ends with what to do next. From a clone, `sh install.sh` does the same; `--dry-run` shows what it would do and `--uninstall` removes it. macOS and Linux; Windows only through WSL, untested.
+**Which sessions it finds:** all of them, by itself and without a restart, also ones that ran before the hub did. Agents inside herdr you can answer, message and stop from anywhere. Claude Code, Codex and OpenCode sessions outside it are listed too, but only to look at. That is what the lines in your startup file are for: they make those three start inside herdr from any terminal (zsh and bash). `GV_PLAIN=1 claude` skips it once. An alias that points straight at a program file, like `alias claude="/some/path/claude"`, goes around it.
+
+The installer needs only Python 3.9+ and git, writes only inside your home folder (without the setup: code in `~/.godview`; `gv`, `godctl` and `godview-hub` in `~/.local/bin`) and ends with what to do next. From a clone, `sh install.sh` does the same; `--dry-run` shows what it would do and `--uninstall` removes it. macOS and Linux; Windows only through WSL, untested.
 
 **The hub** is what gv and the web page read from. `godctl install hub` starts it now and at every login (on Linux: at boot) without gv asking, `godctl install hub --uninstall` stops that, and `godview-hub` runs it by hand in a window.
 

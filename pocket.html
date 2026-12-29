@@ -880,7 +880,7 @@ function renderList(){
     sec('sec-working','WORKING',g.working);
     sec('sec-idle','IDLE',g.idle);
     const nh=P.agents.filter(a=>isHidden(a,P.hidden)).length;
-    if(!h&&!nh&&P.noHerdr)h='<div class="listempty">herdr isn\'t installed on the hub\'s computer, and no other computer reports in, so there are no agents to show. Get it at herdr.dev, then start your agents in it.</div>';
+    if(!h&&!nh&&P.noHerdr)h='<div class="listempty">herdr isn\'t installed on the hub\'s computer, and no other computer reports in, so there are no agents to show. Type <code>godctl setup</code> in a terminal there: it gets herdr and does the rest.</div>';
     else if(!h&&!nh)h='<div class="listempty">Nothing yet. Use the box above to start work, or say what you want and pick a project.</div>';
     if(nh)h+=`<div class="lhid"><button type="button" id="l-hid">${P.showHidden?`hide the ${nh} hidden again`:`${nh} hidden · show`}</button></div>`;
   }

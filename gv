@@ -2179,10 +2179,10 @@ class App:
             self.put(top, 4, "no sessions match" if self.filter else ("connecting…" if not self.last_load else "nothing running · + to start"), self.C["dim"])
             if self.last_load and not self.filter and getattr(self, "herdr_down", False) and self.machines.get("local_herdr"):
                 self.put(top, 4, "herdr isn't running"[: lw - 5].ljust(min(lw - 5, 40)), self.C["warn"])
-                self.put(top + 1, 4, "type  herdr  in another window, and start an agent in it"[: lw - 5], self.C["dim"])
+                self.put(top + 1, 4, "type  godctl setup  in another window, then start an agent"[: lw - 5], self.C["dim"])
             elif self.last_load and not self.filter and no_herdr(self.machines):
-                for i, (text, col) in enumerate((("herdr isn't installed here, so there are no agents to show", "warn"), ("get it:  curl -fsSL https://herdr.dev/install.sh | sh", "white"),
-                                                 ("then run  herdr  and start claude, codex or another agent in it", "dim"))):
+                for i, (text, col) in enumerate((("herdr isn't installed here, so there are no agents to show", "warn"), ("type  godctl setup  in another window: it gets herdr and does the rest", "white"),
+                                                 ("then start claude, codex or another agent in a new window", "dim"))):
                     self.put(top + i, 4, text[: lw - 5].ljust(min(lw - 5, 40)), self.C[col])
         r = cur
         self.put(h - 4, 0, "─" * (lw if gw else w - 1), self.C["dim"])
@@ -5483,26 +5483,18 @@ def next_open(hub, cfg, current_json):
 
 
 def offer_hub(hub, cfg, ask=input):
-    """gv on a computer without a hub: offer to start one and keep it running. True when it runs now, False when it doesn't
+    """gv on a computer without a hub: offer to set it up (godctl setup). True when it runs now, False when it doesn't
     (and why was said), None when there was nothing to ask."""
     if cfg["hub_ssh"] or "--wait" in sys.argv or "--check" in sys.argv or hub._open() or not (sys.stdin.isatty() and sys.stdout.isatty()):
         return None
     print("No hub is running on this computer yet. The hub is what gv and the web page read from.")
     print(f"(Is yours on another computer? Then say n, and set hub_ssh in {home_rel(CFG_FILE)}.)")
-    try:
-        if ask("Start the hub now, and at every login? [Y/n] ").strip().lower() not in ("", "y", "yes"):
-            print("Not started. To run it by hand: godview-hub in another window, then gv again.")
-            return False
-        import service
-        done = service.install_hub()
-    except (EOFError, KeyboardInterrupt):
-        print()
+    import setup_here
+    setup_here.setup(ask=ask)
+    if not hub._open():
+        print("To run the hub by hand: godview-hub in another window, then gv again.")
         return False
-    except (OSError, RuntimeError, ValueError) as e:
-        print(f"gv: {e}", file=sys.stderr)
-        return False
-    print(f"The hub is running. In a browser: {done['open']}   (to undo: godctl install hub --uninstall)")
-    time.sleep(1.5)
+    time.sleep(2)
     return True
 
 

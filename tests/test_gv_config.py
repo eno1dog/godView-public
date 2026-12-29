@@ -207,16 +207,17 @@ def test_the_yes_card_draws_plain_lines_and_takes_only_its_key():
 
 def test_gv_offers_to_start_the_hub_only_where_there_is_none(monkeypatch):
     import types
-    import service
+    import setup_here
     made = []
-    monkeypatch.setattr(service, "install_hub", lambda **k: made.append(1) or {"open": "http://x"})
+    monkeypatch.setattr(setup_here, "setup", lambda ask: ask("?") == "" and made.append(1))
     monkeypatch.setattr(gv.time, "sleep", lambda s: None)
     tty = types.SimpleNamespace(isatty=lambda: True, write=lambda s: None, flush=lambda: None)
     monkeypatch.setattr(sys, "stdin", tty); monkeypatch.setattr(sys, "stdout", tty); monkeypatch.setattr(sys, "argv", ["gv"])
-    no_hub, a_hub = types.SimpleNamespace(_open=lambda: False), types.SimpleNamespace(_open=lambda: True)
+    no_hub, a_hub = types.SimpleNamespace(_open=lambda: bool(made)), types.SimpleNamespace(_open=lambda: True)
     never = lambda q: pytest.fail("asked")
     assert gv.offer_hub(a_hub, {"hub_ssh": ""}, never) is None and gv.offer_hub(no_hub, {"hub_ssh": "server"}, never) is None
     assert gv.offer_hub(no_hub, {"hub_ssh": ""}, lambda q: "n") is False and not made
-    assert gv.offer_hub(no_hub, {"hub_ssh": ""}, lambda q: "") and made
+    assert gv.offer_hub(no_hub, {"hub_ssh": ""}, lambda q: "") is True and made
+    made.clear()
     monkeypatch.setattr(sys, "argv", ["gv", "--wait"])
     assert gv.offer_hub(no_hub, {"hub_ssh": ""}, never) is None

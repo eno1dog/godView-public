@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 import setup_here
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -45,17 +47,109 @@ def test_every_file_the_hub_serves_is_in_the_package():
         assert (f.endswith(".py") and "/" not in f) or any(fnmatch.fnmatch(f, g) for g in globs), f
 
 
-def test_what_to_do_now_starts_with_herdr_only_when_it_is_missing(tmp_path, monkeypatch):
+def test_what_to_do_now_starts_with_the_setup(monkeypatch):
     import server
     monkeypatch.setattr(server, "data_problem", lambda: "")
     monkeypatch.setattr(server, "load_agent_key", lambda: "k")
     monkeypatch.setenv("GODVIEW_INSTALLED", "1")
-    for there in (False, True):
-        lines = []
-        assert setup_here.run(out=lines.append, which=lambda n: None if n == "herdr" and not there else "/bin/" + n) == 0
-        said = "\n".join(lines)
-        assert ("1. " + setup_here.HERDR in said) is not there and ("1. gv" in said) is there
-        assert "http://127.0.0.1:8787/godview" in said and "Never open the hub to the internet" in said
+    lines = []
+    assert setup_here.run(out=lines.append, which=lambda n: None if n == "herdr" else "/bin/" + n) == 0
+    said = "\n".join(lines)
+    assert "1. godctl setup" in said and "3. gv" in said and "not yet  herdr" in said
+    assert "http://127.0.0.1:8787/godview" in said and "Never open the hub to the internet" in said
+
+
+@pytest.fixture
+def newcomer(tmp_path, monkeypatch):
+    """A made-up home and no real programs: nothing here may touch the computer the tests run on."""
+    import service
+    monkeypatch.setenv("HOME", str(tmp_path)); monkeypatch.setenv("SHELL", "/bin/zsh"); monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    for k in ("ZDOTDIR", "GODVIEW_BIN"):
+        monkeypatch.delenv(k, raising=False)
+    did = []
+    monkeypatch.setattr(service, "_run", lambda *c: did.append(c) or (0, ""))
+    monkeypatch.setattr(service, "our_hub", lambda *a: None)
+    monkeypatch.setattr(service, "answers", lambda *a: False)
+    monkeypatch.setattr(service, "install_hub", lambda **k: did.append(("hub", k)) or {"open": "http://x", "removed": True})
+    monkeypatch.setattr(setup_here.shutil, "which", lambda n: None)
+    monkeypatch.setattr(setup_here, "get_herdr", lambda: did.append(("get herdr",)) or "/opt/h/herdr")
+    monkeypatch.setattr(setup_here, "herdr_runs", lambda: ("get herdr",) in did)
+    return tmp_path, did
+
+
+def test_setup_asks_once_and_no_changes_nothing(newcomer):
+    home, did = newcomer
+    for answer in ("n", "what", EOFError):
+        asked, said = [], []
+
+        def ask(q):
+            asked.append(q)
+            if answer is EOFError:
+                raise EOFError
+            return answer
+        assert setup_here.setup(ask=ask, out=said.append) == 1 and len(asked) == 1
+        assert any("herdr" in x for x in said) and any("~/.zshrc" in x for x in said) and any("--undo" in x for x in said)      # what it will do is said before the question
+    assert not did and not list(home.iterdir())
+
+
+def test_setup_does_everything_and_undo_gives_the_file_back(newcomer):
+    home, did = newcomer
+    rc = home / ".zshrc"
+    rc.write_text("alias ll='ls -l'\n")
+    assert setup_here.setup(ask=lambda q: "", out=lambda s: None) == 0
+    assert ("get herdr",) in did and ("hub", {}) in did
+    text = rc.read_text()
+    assert text.startswith("alias ll='ls -l'\n") and "deploy/herdr-auto.zsh" in text and str(home / ".local/bin") in text
+    assert setup_here.setup(yes=True, out=lambda s: None) == 0 and rc.read_text() == text                       # twice is the same as once
+    assert setup_here.setup(undo=True, out=lambda s: None) == 0
+    assert rc.read_text() == "alias ll='ls -l'\n" and ("hub", {"uninstall": True}) in did
+    assert not [f for f in home.rglob("*herdr*") if f.is_file()]
+
+
+def test_one_step_that_fails_does_not_stop_the_others(newcomer, monkeypatch):
+    home, did = newcomer
+    monkeypatch.setattr(setup_here, "get_herdr", lambda: None)
+    said = []
+    assert setup_here.setup(yes=True, out=said.append) == 1
+    assert any("FAILED  herdr was not installed" in x for x in said) and ("hub", {}) in did and (home / ".zshrc").exists()
+
+
+def test_a_herdr_started_by_hand_or_running_is_left_alone(newcomer):
+    import service
+    home, did = newcomer
+    path, _ = service._herdr_file()
+    path.parent.mkdir(parents=True)
+    path.write_text("my own")
+    assert "already" in service.keep_herdr("/opt/h/herdr", True) and not service.forget_herdr() and path.read_text() == "my own"
+    path.unlink()
+    service.keep_herdr("/opt/h/herdr", True)
+    assert path.exists() and not any("bootstrap" in c or "--now" in c for c in did)                             # its agents live in the running one
+    assert service.forget_herdr() and not path.exists()
+
+
+def test_the_add_on_goes_where_each_shell_looks_and_only_once(tmp_path):
+    f = setup_here.shell_file
+    assert f(tmp_path, "/bin/bash", "linux")[0].name == ".bashrc" and f(tmp_path, "/bin/bash", "darwin")[0].name == ".bash_profile"
+    (tmp_path / ".profile").write_text("")
+    assert f(tmp_path, "/bin/bash", "darwin")[0].name == ".profile"                                             # a new .bash_profile would hide it
+    assert f(tmp_path, "/usr/bin/fish", "linux") == (None, "fish")
+    rc = tmp_path / ".bashrc"
+    rc.write_text("source ~/.config/godview/herdr-auto.bash\n")
+    setup_here.add_to_shell(rc, "bash", "/b", ROOT)
+    assert rc.read_text().count("herdr-auto") == 1
+
+
+@pytest.mark.parametrize("shell", ["zsh", "bash"])
+def test_an_alias_does_not_break_a_new_window(tmp_path, shell):
+    if not shutil.which(shell):
+        pytest.skip(f"no {shell} here")
+    rc = tmp_path / f".{shell}rc"
+    rc.write_text('alias claude="/x/claude"\n')
+    setup_here.add_to_shell(rc, shell, "/b", ROOT)
+    env = {"HOME": str(tmp_path), "ZDOTDIR": str(tmp_path), "PATH": "/usr/bin:/bin", "TERM": "dumb"}
+    r = subprocess.run([shell, "-i", "-c", "type codex; echo fine"], env=env, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+    assert "fine" in r.stdout and "function" in r.stdout, r.stderr
+    assert "herdr-auto" not in r.stderr and "parse error" not in r.stderr, r.stderr
 
 
 def test_gv_says_when_nothing_can_show_up():

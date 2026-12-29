@@ -30,6 +30,7 @@ _gv_in_herdr() {
   herdr terminal attach "$term"
   print -P "%F{8}(that herdr line just means the session ended or this tab let go of it · this tab is a plain shell again)%f"
 }
-claude()   { _gv_in_herdr claude "$@"; }
-codex()    { _gv_in_herdr codex "$@"; }
-opencode() { _gv_in_herdr opencode "$@"; }
+# `function name`, not `name()`: with an alias of that name, the second is an error in every new window
+function claude { _gv_in_herdr claude "$@"; }
+function codex { _gv_in_herdr codex "$@"; }
+function opencode { _gv_in_herdr opencode "$@"; }

@@ -216,6 +216,51 @@ def install_hub(*, port=None, bind=None, auth=False, uninstall=False, print_only
     return out
 
 
+def _herdr_file():
+    f = _hub_file()[0]
+    return (f.with_name(f"{label('herdr-server')}.plist"), "launchd") if f.suffix == ".plist" else (f.with_name("herdr-server.service"), "systemd")
+
+
+def keep_herdr(herdr, running):
+    """Keep herdr's server running without a window, from every login or boot. One that runs now is never stopped: its agents live in it.
+    Returns what was done, in words."""
+    import platform
+    path, kind = _herdr_file()
+    if path.exists():
+        return "herdr already starts by itself"
+    path_env = os.pathsep.join(p for p in dict.fromkeys([os.path.dirname(herdr), *os.environ.get("PATH", "").split(":")]) if p.startswith("/"))
+    env = {"PATH": path_env, "SHELL": os.environ.get("SHELL") or "/bin/sh", "LANG": os.environ.get("LANG") or "en_US.UTF-8", "GODVIEW_SETUP": "1"}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if platform.system() == "Darwin":
+        log = f"{Path.home()}/Library/Logs/herdr-server.log"
+        Path(log).parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(plistlib.dumps({"Label": label("herdr-server"), "ProgramArguments": [herdr, "server"], "WorkingDirectory": str(Path.home()), "EnvironmentVariables": env,
+                                         "RunAtLoad": True, "KeepAlive": True, "ThrottleInterval": 15, "StandardOutPath": log, "StandardErrorPath": log}))
+        rc, out = (0, "") if running else _run("launchctl", "bootstrap", f"gui/{os.getuid()}", str(path))
+    else:
+        path.write_text("\n".join(["[Unit]", "Description=herdr server (runs the coding agents)", "", "[Service]", f"WorkingDirectory={Path.home()}",
+                                   *[f"Environment={shlex.quote(k + '=' + v)}" for k, v in env.items()], f"ExecStart={shlex.join([herdr, 'server'])}", "Restart=always", "RestartSec=10", "",
+                                   "[Install]", "WantedBy=default.target", ""]))
+        _run("systemctl", "--user", "daemon-reload")
+        rc, out = _run("systemctl", "--user", "enable", *([] if running else ["--now"]), path.name)
+        _run("loginctl", "enable-linger", os.environ.get("USER", ""))
+    if rc != 0:
+        path.unlink()
+        raise RuntimeError(f"herdr can't be kept running on this computer ({out}). Type  herdr  in a window and leave it open")
+    return "herdr runs now and starts by itself from the next login" if running else "herdr runs, and starts by itself"
+
+
+def forget_herdr():
+    """No longer start herdr by itself. The one that runs is left alone, with its agents."""
+    path, kind = _herdr_file()
+    if not path.exists() or "GODVIEW_SETUP" not in path.read_text(errors="replace"):
+        return False
+    if kind == "systemd":
+        _run("systemctl", "--user", "disable", path.name)
+    path.unlink()
+    return True
+
+
 def install(role, *, url, key_file, here=None, print_only=False, uninstall=False, **opts):
     import platform
     system = platform.system()

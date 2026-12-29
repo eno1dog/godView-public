@@ -215,6 +215,8 @@ def build_parser():
         (["verb"], {"choices": ["overview", "read", "message", "stop", "approvals", "answer", "changes", "git", "help"]}), (["rest"], {"nargs": "*"}))
     add("bundle", "write a .tgz of the files a machine needs: 'hub' (the God View server) or 'reporter' (beacon only) or 'runner' (reporter plus the controller runner and the MCP server, for the manager's computer). Never includes keys",
         (["kind"], {"choices": ["hub", "reporter", "runner"]}), (["-o", "--out"], {"help": "output path (default: godview-<kind>.tgz in the current folder)"}))
+    add("setup", "ask once, then set up this computer: herdr, the hub at every login, and agents typed in a terminal that start inside herdr",
+        (["--yes"], {"action": "store_true", "help": "don't ask"}), (["--undo"], {"action": "store_true", "help": "take it back; keys, history and running agents stay"}))
     add("tools", "list the typed tools (same definitions the MCP server exposes)")
     add("schema", "server-side schema: ops, capabilities, tools")
     add("manual", "print the agent manual (served at /agent.md)")
@@ -250,6 +252,9 @@ def main(argv=None):
         except (ValueError, RuntimeError) as e:
             print(json.dumps({"ok": False, "error": str(e)}), file=sys.stderr)
             return 1
+    if a.cmd == "setup":
+        import setup_here
+        return setup_here.setup(yes=a.yes, undo=a.undo)
     if a.cmd == "init":
         import setup_here
         return setup_here.run(port=a.port)
