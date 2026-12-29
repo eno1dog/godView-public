@@ -60,6 +60,15 @@ def template_files(t):
     return dict(t)
 
 
+def need_herdr(herdr):
+    """Before anything is made: installed but not started is where a first try usually ends."""
+    try:
+        herdr("workspace", "list")
+    except Exception as e:
+        if "server_not_running" in str(e) or "no herdr server" in str(e):
+            raise ProjectError("herdr isn't running on that computer. Type  herdr  in a terminal there, then try again.") from None
+
+
 class ProjectError(Exception):
     """A request we refuse, worded for the person who made it."""
 
@@ -351,6 +360,7 @@ def create(a, *, home, herdr, which=shutil.which, run=subprocess.run, sleep=time
     pl = plan(a, home, which)
     notes, warnings, path = [], [], pl["path"]
     step = progress or (lambda msg: None)
+    need_herdr(herdr)
     step("checked the request")
     if pl["mode"] == "clone":
         os.makedirs(pl["parent"], exist_ok=True)
@@ -429,6 +439,7 @@ def add_session(a, *, herdr, which=shutil.which, sleep=time.sleep, progress=None
     tool = _tool(a)
     model, prompt = _model_prompt(a)
     _installed(tool, which)
+    need_herdr(herdr)
     step = progress or (lambda msg: None)
     wss = herdr("workspace", "list")["result"].get("workspaces", [])
     ws = next((w for w in wss if w.get("workspace_id") == ws_id), None)

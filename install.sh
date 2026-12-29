@@ -85,9 +85,8 @@ fi
 say ""
 case ":$PATH:" in
   *":$BIN:"*) ;;
-  *) say "Add $BIN to your PATH to use the commands, for example:"; say "  echo 'export PATH=\"$BIN:\$PATH\"' >> ~/.zshrc   (or ~/.bashrc)"; say "" ;;
+  *) case "${SHELL:-}" in *zsh) rc="~/.zshrc" ;; *bash) rc="~/.bashrc" ;; *) rc="~/.profile" ;; esac
+     say "FIRST: your terminal doesn't look in $BIN yet. Run this, then open a new terminal window:"
+     say "  echo 'export PATH=\"$BIN:\$PATH\"' >> $rc"; say "" ;;
 esac
-say "Done. Start it:"
-say "  godview-hub        the hub (open http://127.0.0.1:8787/godview)"
-say "  gv                 the terminal dashboard, in another window"
 say "Update later with:  godctl update     (or run this installer again)"

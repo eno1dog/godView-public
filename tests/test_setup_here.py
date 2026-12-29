@@ -43,3 +43,28 @@ def test_every_file_the_hub_serves_is_in_the_package():
     loader.exec_module(mod)
     for f in {f for files in mod.BUNDLES.values() for f in files if not (ROOT / f).is_dir()}:
         assert (f.endswith(".py") and "/" not in f) or any(fnmatch.fnmatch(f, g) for g in globs), f
+
+
+def test_what_to_do_now_starts_with_herdr_only_when_it_is_missing(tmp_path, monkeypatch):
+    import server
+    monkeypatch.setattr(server, "data_problem", lambda: "")
+    monkeypatch.setattr(server, "load_agent_key", lambda: "k")
+    monkeypatch.setenv("GODVIEW_INSTALLED", "1")
+    for there in (False, True):
+        lines = []
+        assert setup_here.run(out=lines.append, which=lambda n: None if n == "herdr" and not there else "/bin/" + n) == 0
+        said = "\n".join(lines)
+        assert ("1. " + setup_here.HERDR in said) is not there and ("1. godview-hub" in said) is there
+        assert "http://127.0.0.1:8787/godview" in said and "Never open the hub to the internet" in said
+
+
+def test_gv_says_when_nothing_can_show_up():
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader("gvmod_setup", str(ROOT / "gv"))
+    gv = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(gv)
+    assert gv.no_herdr({"local_herdr": False, "machines": []})
+    assert not gv.no_herdr({"local_herdr": True, "machines": []}) and not gv.no_herdr({})
+    assert not gv.no_herdr({"local_herdr": False, "machines": [{"machine": "studio"}]})          # a hub alone on a server is fine
+    assert gv.health({"local_name": "a", "local_herdr": False, "machines": []}, None, {"skip": [], "short": {}})[0][0] == "warn"

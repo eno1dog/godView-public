@@ -812,7 +812,7 @@ function mergeRemote(mc){
   else if(S._mc&&Date.now()-S._mcT<90000)mc=S._mc;
   checkBuild(mc);
   S._disc={};
-  S.machines=(mc&&mc.machines)||[];S.previews=[].concat(...S.machines.map(m=>(m.previews||[]).map(p=>Object.assign({machine:m.machine,control:!!m.control},p))));S.localName=(mc&&mc.local_name)||'this machine';S.localPast=(mc&&mc.local_past)||[];S.localHerdr=!!(mc&&mc.local_herdr);S.localTools=(mc&&mc.local_tools)||null;S.localUsage=(mc&&mc.local_usage)||null;S.localUsageOther=(mc&&mc.local_usage_other)||null;
+  S.machines=(mc&&mc.machines)||[];S.previews=[].concat(...S.machines.map(m=>(m.previews||[]).map(p=>Object.assign({machine:m.machine,control:!!m.control},p))));S.localName=(mc&&mc.local_name)||'this machine';S.localPast=(mc&&mc.local_past)||[];S.localHerdr=!!(mc&&mc.local_herdr);S.noHerdr=!!mc&&mc.local_herdr===false&&!S.machines.length;S.localTools=(mc&&mc.local_tools)||null;S.localUsage=(mc&&mc.local_usage)||null;S.localUsageOther=(mc&&mc.local_usage_other)||null;
   discPanes((mc&&mc.local_discovered)||[],'',null);
   S.machines.forEach((m,mi)=>{
     const wl={};(m.workspaces||[]).forEach(w=>wl[w.workspace_id]=w);
@@ -1384,7 +1384,7 @@ function renderCards(){
     }
     h+='</section>';
   }
-  if(!list.length)h='<div class="empty">no agents match</div>';
+  if(!list.length)h=S.noHerdr?'<div class="empty">herdr isn\'t installed here, so there are no agents to show. Get it at <a href="https://herdr.dev" target="_blank" rel="noopener">herdr.dev</a>, then start your agents in it.</div>':'<div class="empty">no agents match</div>';
   const el=$('#cards');if(el.dataset.h!==h){el.innerHTML=h;el.dataset.h=h}
 }
 // <panel>

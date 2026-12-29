@@ -24,6 +24,9 @@ def checks(which=shutil.which, version=sys.version_info):
             (bool(which("tailscale")), False, "Tailscale or another private network, only needed for more than one computer")]
 
 
+HERDR = "curl -fsSL https://herdr.dev/install.sh | sh"
+
+
 def run(port=8787, out=print, which=shutil.which):
     rows = checks(which)
     for ok, required, text in rows:
@@ -38,14 +41,22 @@ def run(port=8787, out=print, which=shutil.which):
         return 1
     server.load_agent_key()
     hub, gv, ctl = command("godview-hub"), command("gv"), command("godctl")
+    steps = [f"{hub}{'' if port == 8787 else f' --port {port}'}\n       leave it running, and open http://127.0.0.1:{port}/godview",
+             f"{gv}\n       the same in a terminal, in another window",
+             "herdr\n       start your agents in here (claude, codex, ...): they show up by themselves"]
+    if not which("herdr"):
+        steps.insert(0, f"{HERDR}\n       herdr runs your agents. Without it there is nothing to see on this computer")
     out(f"""
 Keys are in {godclient.data_dir()} (agent.key and brain.key stay here; never share them).
 
-Start it:
-  1. {hub} --port {port}
-  2. {gv}                         the terminal dashboard (in another window)
-     http://127.0.0.1:{port}/godview    the same in a browser
-
+What to do now:
+""" + "\n".join(f"  {i}. {s}" for i, s in enumerate(steps, 1)))
+    if os.environ.get("GODVIEW_INSTALLED"):
+        out(f"""
+On this computer there is no password: any program or user on it can control your agents through the hub.
+Never open the hub to the internet. More computers, passwords and phones: DEPLOY.md in {Path(__file__).resolve().parent}""")
+        return 0
+    out(f"""
 On this computer there is no password: any program or user on it can control your agents through the hub.
 If you share this computer, run  {hub} --set-password  and start the hub with --auth.
 

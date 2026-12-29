@@ -774,6 +774,7 @@ async function poll(){
   const w=await j('/api/wall');if(!w)return;
   P.now=w.now||Date.now()/1000;
   P.agents=(Array.isArray(w.agents)?w.agents:[]).filter(a=>AGENT_TOOLS.includes(a.tool));
+  P.noHerdr=w.no_herdr===true;
   saveWallCache(w);
   const blocked=P.agents.filter(a=>stRaw(a)==='blocked');
   if(blocked.length){const pr=await j('/api/prompts');P.prompts=pr&&typeof pr==='object'?pr:{}}
@@ -879,7 +880,8 @@ function renderList(){
     sec('sec-working','WORKING',g.working);
     sec('sec-idle','IDLE',g.idle);
     const nh=P.agents.filter(a=>isHidden(a,P.hidden)).length;
-    if(!h&&!nh)h='<div class="listempty">Nothing yet. Use the box above to start work, or say what you want and pick a project.</div>';
+    if(!h&&!nh&&P.noHerdr)h='<div class="listempty">herdr isn\'t installed on the hub\'s computer, and no other computer reports in, so there are no agents to show. Get it at herdr.dev, then start your agents in it.</div>';
+    else if(!h&&!nh)h='<div class="listempty">Nothing yet. Use the box above to start work, or say what you want and pick a project.</div>';
     if(nh)h+=`<div class="lhid"><button type="button" id="l-hid">${P.showHidden?`hide the ${nh} hidden again`:`${nh} hidden · show`}</button></div>`;
   }
   const el=$('#list');if(el.dataset.h!==h){el.innerHTML=h;el.dataset.h=h}

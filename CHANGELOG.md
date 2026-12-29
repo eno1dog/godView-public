@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Starting a project while herdr isn't running says so at once and makes nothing. Before, the folder was made, the hub hit an error, and gv kept waiting.
+- A first install says what to do next, in order, starting with herdr when it is missing and with your PATH when the commands wouldn't be found. gv and the web pages say so too when herdr isn't there, instead of an empty list.
 - GitHub Copilot, Antigravity, Pi and the other tools in `agents.py` work on the hub, the reporters, the web pages and the app too, not only in gv: they are in the list, show their screen and take keys and messages, and can be started on computers that have them. The God View has no conversation view for them, and never reads or answers their questions: something that looks like Allow on an unknown screen could mean anything. Update the reporters to be able to start them on other computers.
 - App: a calmer home and chat. The question card is smaller on a phone and sits under the globe on an iPad, "Tests passed" is one of the quick replies, pictures show whole, and what is chosen looks the same everywhere.
 - gv lists every coding tool herdr can see, not only Claude Code, Codex and OpenCode: a new `agents.py` holds the list (23 tools, one-character badges, which ones can be started from the picker, and which have been checked). Claude Code, Codex and OpenCode stay the fully supported three (conversation view, resume, hand-over, limits); the rest show their state, screen and keys, never Allow / Reject buttons.

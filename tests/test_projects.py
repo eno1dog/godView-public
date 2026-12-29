@@ -101,7 +101,7 @@ def test_shell_only_opens_a_workspace_and_starts_nothing(home):
     h = FakeHerdr()
     r = projects.create({"parent": "Projects", "name": "plain", "git": "none", "tool": "shell"}, home=home, herdr=h, which=HAVE, sleep=lambda s: None)
     assert Path(r["path"]).is_dir() and not (Path(r["path"]) / ".git").exists()
-    assert [c[:2] for c in h.calls] == [("workspace", "create")] and r["agents"] == []
+    assert [c[:2] for c in h.calls] == [("workspace", "list"), ("workspace", "create")] and r["agents"] == []
 
 
 def test_existing_repo_is_left_alone_and_no_identity_means_no_commit(home):

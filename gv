@@ -853,10 +853,15 @@ def pop_out(cfg, row, bounds=None, viewer=False):
         return False, f"could not open its own window: {e}"
 
 
+def no_herdr(machines):
+    """Nothing can show up: no herdr on the hub's computer, and no other computer reports. (A hub alone on a server is fine.)"""
+    return machines.get("local_herdr") is False and not machines.get("machines")
+
+
 def health(machines, controllers, cfg, now=None):
     """[(level, text)] where level is ok / warn / bad, from the hub's own view."""
     lt = [t for t, v in (machines.get("local_tools") or {}).items() if v.get("installed") and t in AGENT_TOOLS]
-    out = [("ok", f"{short(cfg, machines.get('local_name'))}: hub reachable · " + (f"herdr · {', '.join(lt)}" if machines.get("local_herdr") else "no herdr")
+    out = [("warn" if no_herdr(machines) else "ok", f"{short(cfg, machines.get('local_name'))}: hub reachable · " + (f"herdr · {', '.join(lt)}" if machines.get("local_herdr") else "no herdr")
                   + (" · no agents installed" if not lt else ""))]
     for m in machines.get("machines", []):
         name = m["machine"]
@@ -1692,6 +1697,7 @@ class App:
             self.prev_status = {r["id"]: r["status"] for r in self.rows}
             self.unread &= set(self.prev_status)
             reporting = {m["machine"] for m in mach.get("machines", []) if (m.get("age") or 0) < 60 and m.get("machine") != self.hub_name}
+            self.herdr_down = not wall.get("available", True)
             if wall.get("available", True):                       # a failed local snapshot is not proof sessions ended
                 reporting |= {None, self.hub_name}
             lq = gvtools.later_read()
@@ -2173,6 +2179,13 @@ class App:
                 self.saw_request(cur)
         if not rows and not self.quiet and not self.n_hidden:
             self.put(top, 4, "no sessions match" if self.filter else ("connecting…" if not self.last_load else "nothing running · + to start"), self.C["dim"])
+            if self.last_load and not self.filter and getattr(self, "herdr_down", False) and self.machines.get("local_herdr"):
+                self.put(top, 4, "herdr isn't running"[: lw - 5].ljust(min(lw - 5, 40)), self.C["warn"])
+                self.put(top + 1, 4, "type  herdr  in another window, and start an agent in it"[: lw - 5], self.C["dim"])
+            elif self.last_load and not self.filter and no_herdr(self.machines):
+                for i, (text, col) in enumerate((("herdr isn't installed here, so there are no agents to show", "warn"), ("get it:  curl -fsSL https://herdr.dev/install.sh | sh", "white"),
+                                                 ("then run  herdr  and start claude, codex or another agent in it", "dim"))):
+                    self.put(top + i, 4, text[: lw - 5].ljust(min(lw - 5, 40)), self.C[col])
         r = cur
         self.put(h - 4, 0, "─" * (lw if gw else w - 1), self.C["dim"])
         if r:
@@ -2316,7 +2329,7 @@ class App:
             rows = [(k, v) for k, v in rows if any(x is not None for x in v)]
             if y + len(rows) >= bottom:
                 break
-            self.put(y, x0 + 1, f"{short(self.cfg, m['machine']):<8}", self.C["white"])
+            self.put(y, x0 + 1, f"{short(self.cfg, m['machine'])[:7]:<8}", self.C["white"])
             self.put(y, x0 + 9, (chip + (f" · {models}" if models else ""))[: gw - 11], self.C["dim"])
             y += 1
             for k, vals in rows:

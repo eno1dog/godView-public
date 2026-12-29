@@ -76,3 +76,15 @@ def test_no_words_are_typed_into_a_tool_that_may_be_asking_something():
     projects._launch(herdr, ["w1:p1"], "shop", {"tool": "agy", "model": "", "prompt": "go", "trust": False}, lambda s: None, lambda m: None, notes, warnings)
     assert not [c for c in calls if c[:2] == ("agent", "prompt")] and any("answer its question first" in w for w in warnings)
     assert not agents.is_full("agy")
+
+
+def test_herdr_not_started_is_said_before_anything_is_made(tmp_path):
+    def herdr(*a):
+        raise server.spinup.SpinupError('herdr workspace list failed: {"error":{"code":"server_not_running"}}')
+    ask = {"mode": "new", "name": "shop", "parent": "Projects", "tool": "shell", "git": "none"}
+    ok, said = beacon._project_op("create_project", ask, home=str(tmp_path), herdr=herdr)
+    assert not ok and "herdr isn't running" in said and not (tmp_path / "Projects").exists()
+
+    def broken(*a):
+        raise server.spinup.SpinupError("something else")
+    assert beacon._project_op("create_project", ask, home=str(tmp_path), herdr=broken) == (False, "something else")

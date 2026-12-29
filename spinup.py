@@ -27,7 +27,7 @@ CONFIG = os.path.expanduser("~/.config/opencode/opencode.json")
 FALLBACK_MODELS = []            # the provider's models when OpenCode's config does not list them
 
 
-class SpinupError(Exception):
+class SpinupError(RuntimeError):
     pass
 
 

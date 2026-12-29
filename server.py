@@ -2683,7 +2683,7 @@ def wall_payload():
             a["changes"] = changes.get(a["id"])
         elif a.get("cwd") and kinds.is_coder(a.get("tool")):
             a["changes"] = gitview.changes_cached(a["cwd"], now)      # what the session's folder has changed (cached, computed in the background)
-    return {"agents": agents, "counts": d["counts"], "now": now, "available": available, "pet_show": pet_show(now)}
+    return {"agents": agents, "counts": d["counts"], "now": now, "available": available, "no_herdr": not shutil.which("herdr") and not MACHINES, "pet_show": pet_show(now)}
 
 
 def build_id():
@@ -6055,7 +6055,7 @@ def serve_network(bind, port, retry_s=15):
                 announced = True
             time.sleep(retry_s)
             continue
-        print(f"herdr-web on http://{bind}:{port} (password required)", file=sys.stderr)
+        print(f"God View on http://{bind}:{port}/godview (password required)", file=sys.stderr)
         print("note: this is plain HTTP. Use it over Tailscale, an SSH tunnel or a TLS proxy, not the open internet.", file=sys.stderr)
         srv.serve_forever()
         return
@@ -6170,10 +6170,10 @@ def main():
             srv = bind_http("127.0.0.1", args.port)
             LOCAL_TRUSTED = True
             threading.Thread(target=serve_network, args=(args.bind, args.port), daemon=True).start()
-            print(f"herdr-web on http://127.0.0.1:{args.port} (this computer only, no password)", file=sys.stderr)
+            print(f"God View on http://127.0.0.1:{args.port}/godview (this computer only, no password)", file=sys.stderr)
         else:
             srv = bind_http(args.bind, args.port)
-            print(f"herdr-web on http://{args.bind}:{args.port}" + (" (password required)" if AUTH_ON else " (loopback only)"), file=sys.stderr)
+            print(f"God View on http://{args.bind}:{args.port}/godview" + (" (password required)" if AUTH_ON else " (loopback only)"), file=sys.stderr)
             if AUTH_ON and not auth.is_loopback(args.bind):
                 print("note: this is plain HTTP. Use it over Tailscale, an SSH tunnel or a TLS proxy, not the open internet.", file=sys.stderr)
         try:
