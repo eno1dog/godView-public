@@ -11,9 +11,9 @@
 
 <p align="center"><img src="docs/images/gv.gif" width="900" alt="gv in a terminal: an agent on another computer asks to run a command, one key says yes and it carries on, then the pet dances"></p>
 
-godView watches every Claude Code, Codex and OpenCode session on all your computers. It shows what each one is doing and which ones need you, and lets you answer, message, start, stop and review them without hunting for the right terminal.
+godView watches every coding agent session on all your computers: Claude Code, Codex and OpenCode fully, and GitHub Copilot CLI and Antigravity in a basic way (status, screen and keys), with more on the way (see [agents.py](agents.py) for the list and how each is checked). It shows what each one is doing and which ones need you, and lets you answer, message, start, stop and review them without hunting for the right terminal.
 
-[Quick start](#quick-start) · [What it does](#what-it-does) · [gv in thirty seconds](#gv-in-thirty-seconds) · [Security](#security-model) · [Manual](docs/gv-manual.md) · [Hosting](DEPLOY.md)
+[Website](https://godviewer.com) · [Quick start](#quick-start) · [What it does](#what-it-does) · [gv in thirty seconds](#gv-in-thirty-seconds) · [Security](#security-model) · [Manual](docs/gv-manual.md) · [Hosting](DEPLOY.md)
 
 ## Three ways in, one hub
 
@@ -82,7 +82,7 @@ The whole list, key by key, is in the [manual](docs/gv-manual.md).
 
 Requirements: Python 3.9+ and git on every machine, [herdr](https://herdr.dev) on machines that run agents, and Tailscale (or any private network) between them.
 
-**Easiest:** from a clone of this repository, run the installer. It needs only Python 3.9+ and git, writes only inside your home folder, and `--dry-run` shows what it would do first:
+**Easiest:** `curl -fsSL https://godviewer.com/install.sh | sh` (read it first at the same address), or from a clone of this repository run the installer. It needs only Python 3.9+ and git, writes only inside your home folder, and `--dry-run` shows what it would do first:
 ```bash
 sh install.sh                        # code in ~/.godview; gv, godctl and godview-hub in ~/.local/bin
 godview-hub                          # then open http://127.0.0.1:8787/godview, and run gv in another window
