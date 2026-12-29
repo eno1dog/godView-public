@@ -1495,9 +1495,71 @@ def pet_unlocked(pet, level):
     return level >= PET_UNLOCKS.get(pet, 1)
 
 
+JOURNAL_MAX = 40
+
+
+def journal_add(state, text, kind="", now=None):
+    """Add one line to the pet's care journal: what was done for it or what it just did. Kept newest last, bounded."""
+    import time as _t
+    life = petlife(state)
+    log = life.setdefault("journal", [])
+    if not isinstance(log, list):
+        log = life["journal"] = []
+    entry = {"t": int(now if now is not None else _t.time()), "text": str(text or "")[:140]}
+    if kind:
+        entry["kind"] = str(kind)[:16]
+    log.append(entry)
+    if len(log) > JOURNAL_MAX:
+        del log[:-JOURNAL_MAX]
+    return entry
+
+
+def pet_why(mood, blocked=0, working=0):
+    """Why the pet feels as it does: the same sentence as the hub uses."""
+    return petmoves.why_line(mood, blocked, working)
+
+
+TRUST_RE = re.compile(r"trust this folder|asks whether to trust|folder access", re.I)
+
+
+def allow_once_ok(pr, readable=True):
+    """True when a waiting prompt may be answered "Allow once" together with others: not a question or folder-trust prompt,
+    offers Allow once and Reject, and (when the caller can see it) has a readable highlight. The hub checks again before
+    pressing any key, and never sends Allow always. gv's wall rows don't carry `selected`, so it passes readable=False
+    and lets the hub leave any unreadable prompt for the person."""
+    if not isinstance(pr, dict) or pr.get("kind") == "question":
+        return False
+    if readable and pr.get("selected") is None:
+        return False
+    opts = [str(x) for x in (pr.get("options") or [])]
+    if "Allow once" not in opts or "Reject" not in opts:
+        return False
+    summary = [str(x).strip() for x in (pr.get("summary") or []) if str(x).strip()]
+    labels = [str(x) for x in (pr.get("labels") or [])]
+    if any(TRUST_RE.search(x) for x in summary + labels) or any("trust" in x.lower() for x in labels):
+        return False
+    return True
+
+
+PRESENCE_ONLINE_S = 30
+PRESENCE_LAGGING_S = 90
+
+
+def presence_level(m, local=False):
+    """online / lagging / stale, the same rule on every screen: the hub's own computer is always online; a reporter
+    heard from in the last 30s is online, up to 90s lagging, older stale. Whether it may be controlled is separate."""
+    if local:
+        return "online"
+    age = (m or {}).get("age") or 0
+    return "online" if age <= PRESENCE_ONLINE_S else "lagging" if age <= PRESENCE_LAGGING_S else "stale"
+
+
 def petlife(state):
-    """The pet's lasting record inside gv's state: xp, stats, streak."""
-    return state.setdefault("petlife", {"xp": 0, "stats": {}, "streak": 0, "best_streak": 0, "last_day": ""})
+    """The pet's lasting record inside gv's state: xp, stats, streak, care journal."""
+    life = state.setdefault("petlife", {"xp": 0, "stats": {}, "streak": 0, "best_streak": 0, "last_day": ""})
+    if not isinstance(life.get("journal"), list):
+        life["journal"] = []
+    return life
 
 
 def _milestones(before, after):
@@ -1522,7 +1584,12 @@ def award(state, kind, n=1):
     before = pet_level(life["xp"])[0]
     life["xp"] += gain
     life["stats"][kind] = life["stats"].get(kind, 0) + n
-    return gain, _milestones(before, pet_level(life["xp"])[0])
+    ms = _milestones(before, pet_level(life["xp"])[0])
+    what = STAT_NAMES.get(kind, kind) + (f" ×{n}" if n > 1 else "")
+    journal_add(state, f"+{gain} xp · {what}", "xp")
+    if ms:
+        journal_add(state, "level up · " + " · ".join(ms), "level")
+    return gain, ms
 
 
 def award_day(state, now=None):
@@ -1541,11 +1608,16 @@ def award_day(state, now=None):
     gain = XP["day"] + min(STREAK_CAP, STREAK_BONUS * (life["streak"] - 1))
     life["xp"] += gain
     life["stats"]["day"] = life["stats"].get("day", 0) + 1
-    return gain, _milestones(before, pet_level(life["xp"])[0])
+    ms = _milestones(before, pet_level(life["xp"])[0])
+    journal_add(state, f"day {life['streak']} in a row · +{gain} xp", "day", now=now)
+    if ms:
+        journal_add(state, "level up · " + " · ".join(ms), "level", now=now)
+    return gain, ms
 
 
-def pet_card(state, width=60):
-    """Lines [(text, kind)] for /pet: name, level bar, streak, what's next, lifetime stats, the pets and hats."""
+def pet_card(state, width=60, why=""):
+    """Lines [(text, kind)] for /pet: name, level bar, why it feels this way, streak, what's next, lifetime stats, care journal, pets and hats."""
+    import time as _t
     life = petlife(state)
     pet = state.get("pet", "cat")
     lvl, into, need = pet_level(life["xp"])
@@ -1554,8 +1626,10 @@ def pet_card(state, width=60):
     fill = round(bar_w * into / max(1, need))
     out = [(f"{name} the {pet} · level {lvl} {pet_title(lvl)}" + (f" · wearing a {pet_hat(lvl)[0]}" if pet_hat(lvl) else ""), "head"),
            (f"[{'█' * fill}{'░' * (bar_w - fill)}] {into}/{need} xp", "bar"),
-           (f"streak {life.get('streak', 0)} day{'s' if life.get('streak', 0) != 1 else ''} (best {life.get('best_streak', 0)}) · {life['xp']} xp in all", "plain"),
-           ("", "plain")]
+           (f"streak {life.get('streak', 0)} day{'s' if life.get('streak', 0) != 1 else ''} (best {life.get('best_streak', 0)}) · {life['xp']} xp in all", "plain")]
+    if why:
+        out.append((f"why: {why}"[:max(20, width)], "accent"))
+    out.append(("", "plain"))
     nxt = [(lv, f"the {n}") for lv, n, _ in HATS if lv > lvl] + [(lv, f"the {p}") for p, lv in PET_UNLOCKS.items() if lv > lvl] + \
           [(lv, f"title {t}") for lv, t in TITLES if lv > lvl]
     if nxt:
@@ -1563,6 +1637,14 @@ def pet_card(state, width=60):
         out.append((f"next: {what} at level {lv} ({xp_for(lv) - life['xp']} xp to go)", "accent"))
     out += [("", "plain"), ("earned by", "meta")]
     out += [(f"  {life['stats'].get(k, 0):>5}  {v}  (+{XP[k]} each)", "plain") for k, v in STAT_NAMES.items()]
+    out += [("", "plain"), ("care journal", "meta")]
+    journal = life.get("journal") or []
+    if journal:
+        for e in journal[-8:]:
+            day = _t.strftime("%b %d", _t.localtime(e.get("t") or 0))
+            out.append((f"  {day}  {e.get('text', '')}"[:max(24, width)], "plain"))
+    else:
+        out.append(("  nothing yet · answer, reply or finish something and it goes here", "meta"))
     pets = " ".join(p if pet_unlocked(p, lvl) else f"{p}🔒{PET_UNLOCKS[p]}" for p in PET_NAMES)
     out += [("", "plain"), (f"pets: {pets}", "plain"), ("/ pet <name> switches · /pet name <word> names it · the streak adds +2 xp a day (up to +20)", "meta")]
     return out
@@ -1755,6 +1837,8 @@ def pet_profile(state, event=None, event_until=0, cheer_until=0, now=None):
     nxt = [(lv, f"the {n}") for lv, n, _ in HATS if lv > lvl] + [(lv, f"the {p}") for p, lv in PET_UNLOCKS.items() if lv > lvl]
     prof.update(best_streak=life.get("best_streak", 0), stats={k: (life.get("stats") or {}).get(k, 0) for k in STAT_NAMES},
                 next=f"{min(nxt)[1]} at level {min(nxt)[0]}" if nxt else "",
+                journal=[{"t": int(e.get("t") or 0), "text": str(e.get("text") or "")[:140], **({"kind": str(e["kind"])[:16]} if e.get("kind") else {})}
+                         for e in (life.get("journal") or [])[-12:] if isinstance(e, dict)],
                 kinds=[{"pet": p, "level": PET_UNLOCKS.get(p, 1), "face": list(PETS[p]["idle"])} for p in PET_NAMES])
     prof["frames"] = pet_frames(pet, hat) if pet in PETS else {}
     return prof
@@ -1762,7 +1846,8 @@ def pet_profile(state, event=None, event_until=0, cheer_until=0, now=None):
 
 def pet_profile_sig(prof):
     """What counts as a change worth sending (frames follow from pet and hat)."""
-    return tuple(prof.get(k) for k in ("pet", "name", "level", "xp", "streak", "hat", "event", "event_until"))
+    j = prof.get("journal") or []
+    return tuple(prof.get(k) for k in ("pet", "name", "level", "xp", "streak", "hat", "event", "event_until")) + (len(j), (j[-1].get("t"), j[-1].get("text")) if j else None)
 
 
 def take_inbox(state, items):
@@ -1773,10 +1858,14 @@ def take_inbox(state, items):
     for x in new:
         if x["kind"] == "pet" and x["value"] in PETS and pet_unlocked(x["value"], pet_level(petlife(state)["xp"])[0]):
             state["pet"] = x["value"]
+            journal_add(state, f"switched to the {x['value']}", "pet")
         elif x["kind"] == "name":
             state["pet_name"] = x["value"]
             if not x["value"]:
                 state.pop("pet_name")
+                journal_add(state, "name cleared", "name")
+            else:
+                journal_add(state, f"named {x['value']}", "name")
         elif x["kind"] == "xp":
             ms += award(state, x["value"], max(0, int(x["n"])))[1]
     if new:

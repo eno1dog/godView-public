@@ -74,6 +74,17 @@ pre{white-space:pre-wrap;word-break:break-word}
 #net{position:sticky;top:var(--top-h,61px);z-index:11;flex:none;display:flex;align-items:center;gap:7px;padding:8px 11px;border-bottom:1px solid var(--blocked);background:var(--panel2);color:var(--blocked);font-size:12.5px;line-height:1.4;overflow-wrap:anywhere}
 #net::before{content:"▲";flex:none}
 #net.hidden{display:none}
+/* presence strip: every computer at a glance, same rule as godview, gv and the app (online / lagging / stale / view only) */
+#presence{flex:none;display:flex;align-items:center;gap:12px;padding:5px 10px;border-bottom:1px solid var(--line);background:var(--bg);font-size:11px;color:var(--sub);white-space:nowrap;overflow-x:auto;scrollbar-width:none}
+#presence:empty{display:none}
+#presence::-webkit-scrollbar{display:none}
+#presence .pr{display:inline-flex;align-items:center;gap:5px;flex:none}
+#presence .pr em{font-style:normal;color:var(--dim)}
+#presence .pr.p-lagging em{color:var(--blocked)}#presence .pr.p-stale{color:var(--dim)}#presence .pr.p-stale em{color:var(--bad)}
+#presence .pr i{display:inline-block;width:6px;height:6px;border-radius:50%;flex:none;background:var(--done);box-shadow:0 0 5px var(--done)}
+#presence .pr.p-lagging i{background:var(--blocked);box-shadow:none}
+#presence .pr.p-stale i{background:var(--bad);box-shadow:none;opacity:.75}
+body.kb-open #presence{display:none}
 
 /* quick start */
 #qs{flex:none;max-height:calc(100% - var(--top-h,61px) - var(--net-h,0px));overflow-y:auto;overscroll-behavior:contain;border-bottom:1px solid var(--line);padding:10px 10px 9px;background:var(--panel)}
@@ -128,7 +139,8 @@ pre{white-space:pre-wrap;word-break:break-word}
 #list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding-bottom:18px}
 .lsec{display:flex;align-items:baseline;gap:8px;padding:11px 12px 6px;font-size:11.5px;letter-spacing:.15em;color:var(--sub);border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5}
 .lsec b{font-weight:600;color:var(--sub)}.lsec.sec-blocked b{color:var(--blocked)}.lsec.sec-ready b{color:var(--done)}
-#l-clear{align-self:center;min-height:36px;padding:4px 9px;margin:-6px 0 -4px;font-size:12px;letter-spacing:.02em;text-transform:none;color:var(--sub)}
+#l-clear,#l-allowall,#l-endall{align-self:center;min-height:36px;padding:4px 9px;margin:-6px 0 -4px;font-size:12px;letter-spacing:.02em;text-transform:none;color:var(--sub)}
+#l-allowall{color:var(--done)}#l-endall{color:var(--working)}
 .lsec .n{margin-left:auto;letter-spacing:.04em;color:var(--sub);font-size:12px}
 .rowi{position:relative;padding:12px 12px 12px 15px;border-bottom:1px solid var(--line);cursor:pointer;min-width:0}
 .rowi::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--c,var(--line2));opacity:.7}
@@ -370,6 +382,7 @@ body.kb-open #v-read{padding:8px 10px 16px}
     <a class="full" href="/godview" title="open the full God View" aria-label="open the full God View"><span class="fl">full </span>↗</a>
   </header>
   <div id="net" class="hidden" role="status" aria-live="polite"></div>
+  <div id="presence" class="presence" aria-label="computers"></div>
 
   <section id="qs" aria-label="start or continue work">
     <button type="button" id="qs-bar"><span>＋ New task</span><span class="qbs">quick start</span></button>
@@ -604,6 +617,7 @@ const P={
   opened:OPENED,cleared:CLEARED,sel:null,tab:'read',
   hidden:(()=>{try{return JSON.parse(LS.get('pocket.hidden','{}'))||{}}catch{return{}}})(),showHidden:false,
   chat:{pane:null,next:null,msgs:[],pend:[],more:false,err:'',loaded:false,busy:false,at:0,shown:null},
+  drafts:{},draftT:0,
   term:{pane:null,shown:'',readonly:false,err:'',unlock:null,unlockSig:null,at:0,busy:false},
   qs:{tool:LS.get('gv.qstool','claude')||'claude',rows:[],order:[],sel:0,r:null,routed:null,busy:false,timer:0,seq:0,seqGo:0,mode:'new',agent:null,newOpen:false,open:false},
   rules:{open:false,rules:[],projects:[]},
@@ -663,6 +677,45 @@ function isReady(a){
   const s=stRaw(a);if(s!=='idle'&&s!=='done')return false;
   return readyNow(a.since_s,Math.max(P.opened[a.id]||0,P.cleared),P.now,READY_MAX);
 }
+// <triage>
+/* which waiting prompts can be answered "Allow once" together: not questions, not folder-trust prompts, offers Allow once + Reject, and the highlight is readable */
+const TRUST_RE=/trust this folder|asks whether to trust|folder access/i;
+function allowOnceOk(pr){
+  if(!pr||pr.kind==='question'||pr.selected==null)return false;
+  const opts=pr.options||[];if(!opts.includes('Allow once')||!opts.includes('Reject'))return false;
+  const sm=(pr.summary||[]).map(x=>String(x).trim()).filter(Boolean),lb=(pr.labels||[]).map(String);
+  if(sm.concat(lb).some(x=>TRUST_RE.test(x))||lb.some(x=>x.toLowerCase().includes('trust')))return false;
+  return true;
+}
+/* the hub call for "allow all once": one item per pane, each carrying the prompt signature the person just confirmed */
+function bulkOnceItems(list){return{items:list.map(x=>({pane:x.pane!==undefined?x.pane:x.id,sig:x.sig}))}}
+// </triage>
+// <presence>
+/* Machine presence, the same rule on every screen: the hub's own computer is always online; another computer is online
+   when its reporter was heard from in the last 30s, lagging up to 90s, stale after that. control false = view only. */
+function presenceInfo(m,local){
+  if(!m)return{name:'',local:false,age:0,level:'stale',control:false};
+  const name=m.machine||m.name||'',isLocal=!!(m.local||name===local),age=Number(m.age)||0;
+  return{name,local:isLocal,age,level:isLocal?'online':age<=30?'online':age<=90?'lagging':'stale',control:isLocal||m.control!==false};
+}
+/* one short phrase for a tooltip or screen reader, e.g. "lagging · last report 42s ago · view only" */
+function presenceText(p,ago){
+  const t=p.level==='stale'?`stale · last report ${ago(p.age)} ago`:p.level==='lagging'?`lagging · last report ${ago(p.age)} ago`:p.local?'this computer (hub)':'online';
+  return t+(p.control?'':' · view only');
+}
+/* the computers for the strip: the hub's own computer first, then each reporter */
+function presenceList(mc,local){
+  if(!mc)return[];
+  const loc=mc.local_name||local||'this computer';
+  return [presenceInfo({machine:loc,local:true,control:true},loc)].concat((mc.machines||[]).filter(m=>m.machine!==loc).map(m=>presenceInfo(m,loc)));
+}
+// </presence>
+function renderPresence(){
+  const el=$('#presence');if(!el)return;
+  const rows=presenceList(P.mc,P.localName);
+  const h=rows.map(p=>`<span class="pr p-${p.level}" title="${esc(presenceText(p,ago))}"><i></i>${esc(p.name)}${p.control?'':' <em>view only</em>'}${p.level==='lagging'?' <em>lagging</em>':p.level==='stale'?' <em>stale</em>':''}</span>`).join('');
+  if(el.dataset.h!==h){el.innerHTML=h;el.dataset.h=h}
+}
 const plain=t=>String(t==null?'':t).replace(/\x1b\[[0-9;:?]*[\x40-\x7e]|\x1b[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b./g,'');
 const JUNK=/^[\s│┃╭╮╰╯─━┌┐└┘├┤║═▌▐█░▒▓•·✻✶✳✢✽⏺⎿>❯$#*+-]+|[\s│┃╮╯┐┘║]+$/g;
 const HINT=/(for shortcuts|to interrupt|bypass permissions|accept edits|auto-accept|shift\+tab|ctrl\+[a-z] to|⏵|tokens? used|context left|^\d+% context|ctx:\d+%|^(build|plan) · |^gpt-[\w.-]+ |\/mcps?\b|enter to .*esc to|^\W*ask codex to |\/(update|restart) to |^ask anything|^try "|new task\? \/clear)/i;
@@ -709,9 +762,11 @@ async function pollMachines(){
   const t=Date.now();if(t-P.mcT<10000)return;P.mcT=t;
   const mc=await j('/api/machines');
   if(mc){P.localName=mc.local_name||P.localName;P.mc=mc;checkBuild(mc)}
+  renderPresence();
 }
 async function poll(){
   await pollMachines();
+  renderPresence();
   const w=await j('/api/wall');if(!w)return;
   P.now=w.now||Date.now()/1000;
   P.agents=(Array.isArray(w.agents)?w.agents:[]).filter(a=>AGENT_TOOLS.includes(a.tool));
@@ -815,8 +870,8 @@ function renderList(){
   const sec=(cls,label,items,btn)=>{if(!items.length)return;h+=`<div class="lsec ${cls}"><b>${label}</b><span class="n">${items.length}</span>${btn||''}</div>`;items.forEach(a=>{h+=rowHtml(a)})};
   if(!P.booted)h='<div class="listempty">loading your agents…</div>';
   else{
-    sec('sec-blocked','WAITING',g.waiting);
-    sec('sec-ready','READY',g.ready,'<button type="button" id="l-clear">mark all seen</button>');
+    sec('sec-blocked','WAITING',g.waiting,allowOnceList().length>=2?'<button type="button" id="l-allowall">allow all once</button>':'');
+    sec('sec-ready','READY',g.ready,(g.ready.length>=2?'<button type="button" id="l-endall">end all ready</button>':'')+'<button type="button" id="l-clear">mark all seen</button>');
     sec('sec-working','WORKING',g.working);
     sec('sec-idle','IDLE',g.idle);
     const nh=P.agents.filter(a=>isHidden(a,P.hidden)).length;
@@ -846,10 +901,18 @@ function sharedMerge(mine,hub,out){
   const opened={...mine.opened},hidden={...hub.hidden};
   for(const[k,t]of Object.entries(hub.opened||{}))if(t>(opened[k]||0))opened[k]=t;
   for(const[k,v]of Object.entries(out.hidden||{}))if(v==null)delete hidden[k];else hidden[k]=v;
-  return{opened,hidden,cleared:Math.max(mine.cleared||0,hub.cleared||0)};
+  return{opened,hidden,drafts:{...(hub.drafts||{})},cleared:Math.max(mine.cleared||0,hub.cleared||0)};
 }
 /* put back what couldn't be sent, under anything changed since */
-const sharedBack=(now,old)=>({cleared:Math.max(now.cleared||0,old.cleared||0)||undefined,opened:{...old.opened,...now.opened},hidden:{...old.hidden,...now.hidden}});
+const sharedBack=(now,old)=>({cleared:Math.max(now.cleared||0,old.cleared||0)||undefined,opened:{...old.opened,...now.opened},hidden:{...old.hidden,...now.hidden},drafts:{...(old.drafts||{}),...(now.drafts||{})}});
+/* the messages half-written here and on other screens, for one agent: what is still on its way here, else what was typed here, else what the hub has from another screen */
+function draftPick(id,local,drafts,out){
+  const pending=(out&&out.drafts)||{};
+  if(Object.prototype.hasOwnProperty.call(pending,id))return{text:pending[id]||'',by:'',pending:true};
+  if(local)return{text:local,by:'',local:true};
+  const d=(drafts||{})[id];
+  return d&&typeof d.text==='string'&&d.text?{text:d.text,by:d.by||''}:{text:'',by:''};
+}
 // </shared>
 // <hide>
 // Hidden sessions: {id: folder}. A hidden id whose folder changed is a new session that reused the pane id: not hidden.
@@ -978,6 +1041,54 @@ $('#cfm-no').onclick=()=>cfmClose(false);
 $('#cfm-yes').onclick=()=>{const inp=$('#cfm-in');if(inp){const v=inp.value.trim();if(!v){toast('type something first',true);inp.focus();return}cfmClose(v)}else cfmClose(true)};
 $('#cfm').addEventListener('click',e=>{if(e.target.id==='cfm')cfmClose(false)});
 $('#cfm').addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();cfmClose(false)}else if(e.key==='Enter'&&e.target.id==='cfm-in'){e.preventDefault();$('#cfm-yes').click()}});
+
+/* ---------- decide-once triage: allow every waiting approval once, or end all ready sessions ---------- */
+function allowOnceList(){
+  const out=[];
+  for(const a of groups().waiting){
+    if(!isLive(a))continue;
+    const pr=fullPrompt(a.id);
+    if(pr&&pr.sig&&allowOnceOk(pr))out.push({id:a.id,sig:pr.sig,a,pr});
+  }
+  return out;
+}
+async function allowAllOnce(){
+  if(P.busy){toast('one answer at a time…',true);return}
+  const list=allowOnceList();
+  if(list.length<2){toast('nothing to allow together right now',true);return}
+  const rows=list.map(x=>`<div class="who">${esc(whoOf(x.a))}</div><pre>${esc(short(summaryText(x.pr).replace(/\s+/g,' '),220)||'(no request text)')}</pre>`).join('');
+  const ok=await confirmAct({title:`Allow all ${list.length} once?`,tone:'ok',label:'allow all once',
+    html:`${rows}<div class="muted">Each one is allowed just this once, never always. If any prompt changed since this list was drawn, that one is left for you to review.</div>`});
+  if(!ok)return;
+  P.busy=true;
+  const r=await act('permission_all',bulkOnceItems(list));
+  P.busy=false;
+  const res=(r.d&&r.d.result)||{};
+  const done=(res.answered||[]).length,failed=res.failed||[];
+  if(done)toast(`allowed ${done} once${failed.length?` · ${failed.length} left for you`:''}`);
+  else toast((failed[0]&&failed[0].error)||(r.d&&r.d.error)||'could not allow them',true);
+  P.prompts={};P.pollT=0;setTimeout(poll,350);
+}
+async function endAllReady(){
+  if(P.busy){toast('one action at a time…',true);return}
+  const list=groups().ready.filter(a=>isLive(a));
+  if(list.length<2){toast('nothing to end together right now',true);return}
+  const ok=await confirmAct({title:`End all ${list.length} ready?`,tone:'work',label:'end all ready',
+    html:`<div class="muted">Each one wraps up first: it logs progress, updates BACKLOG and commits (no push), then closes by itself. Never forced.</div>${list.map(a=>`<div class="who">${esc(whoOf(a))}</div>`).join('')}`});
+  if(!ok)return;
+  P.busy=true;
+  let done=0;const bad=[];
+  for(const a of list){
+    const cur=agentOf(a.id);
+    if(!cur||!isLive(cur)||!isReady(cur)){bad.push(nameOf(a));continue}
+    const r=await act('end_agent',{pane:cur.id});
+    if(r.ok)done++;else bad.push(nameOf(a));
+  }
+  P.busy=false;
+  if(done)toast(`ending ${done}${bad.length?` · ${bad.length} left`:''} · they wrap up, then close by themselves`);
+  else toast('could not end them: '+short(bad.join(', '),48),true);
+  P.pollT=0;setTimeout(poll,500);
+}
 
 /* ---------- answering requests ---------- */
 const whoOf=a=>`${projOf(a)} · ${nameOf(a)} · ${a.tool||'shell'} · ${machineOf(a)}`;
@@ -1205,13 +1316,40 @@ async function switchAgent(tool){
   if(full&&agentOf(full)&&P.sel===id)openAgent(full,'chat');       // only if you are still looking at the old one
 }
 const chatMaxH=()=>Math.round(((window.visualViewport&&window.visualViewport.height)||window.innerHeight||600)*.3);
+function draftFor(id){
+  return id?draftPick(id,draftGet('chat',id),P.drafts,OUT):{text:'',by:''};
+}
+function chatDraftIdle(inp,d){
+  if(!inp)return;
+  inp.placeholder=(!d.local&&!d.pending&&d.by)?('draft from '+(d.by==='gv'?'gv':'the app')+' · message the agent…'):'message the agent…';
+}
+function adoptDrafts(hub){
+  const hd=(hub&&hub.drafts)||{};
+  for(const[id,d]of Object.entries(hd)){
+    if(!d||typeof d.text!=='string')continue;
+    if(Object.prototype.hasOwnProperty.call(OUT.drafts||{},id))continue;      // words typed here are still on their way
+    const prev=P.drafts[id];
+    if(prev&&prev.rev>=d.rev)continue;
+    const cur=draftGet('chat',id),prevText=prev&&typeof prev.text==='string'?prev.text:'';
+    if(cur===prevText||cur==='')draftSet('chat',id,d.text);
+    else if(cur!==d.text){OUT=sharedBack({drafts:{[id]:cur}},OUT);LS.set('pocket.out',JSON.stringify(OUT))}
+    if(P.chat.pane===id){
+      const inp=$('#v-chatin');if(inp){
+        const want=draftGet('chat',id)||'';
+        if(document.activeElement!==inp&&inp.value!==want){inp.value=want;inp.style.height='';if(want){inp.style.height='auto';inp.style.height=Math.min(inp.scrollHeight+2,chatMaxH())+'px'}}
+        chatDraftIdle(inp,draftFor(id));
+      }
+    }
+  }
+}
 function chatReset(id){
   Object.assign(P.chat,{pane:id,next:null,msgs:[],pend:[],more:false,err:'',loaded:false,busy:false,shown:null});
   const log=$('#v-chatlog');log.innerHTML=id?'<div class="cwk">reading the conversation<i>▌</i></div>':'';log.dataset.h='';
   const w=$('#v-chatwarn');w.textContent='';
   const inp=$('#v-chatin');
   if(inp){
-    inp.value=id?draftGet('chat',id):'';inp.style.height='';
+    const d=id?draftFor(id):{text:'',by:''};
+    inp.value=d.text;inp.style.height='';chatDraftIdle(inp,d);
     if(inp.value){inp.style.height='auto';inp.style.height=Math.min(inp.scrollHeight+2,chatMaxH())+'px'}
   }
 }
@@ -1321,7 +1459,7 @@ async function chatSend(){
   const r=await act('send_prompt',{pane:id,text});
   P.chat.busy=false;
   if(P.sel!==id)return;
-  if(r.ok){inp.value='';inp.style.height='';draftSet('chat',id,'');P.chat.pend.push({text,t:Date.now()});chatRender();P.chatT=0;setTimeout(()=>{P.pollT=0;poll()},500)}
+  if(r.ok){inp.value='';inp.style.height='';draftSet('chat',id,'');chatDraftIdle(inp,{text:'',by:''});shareOut({drafts:{[id]:''}});P.chat.pend.push({text,t:Date.now()});chatRender();P.chatT=0;setTimeout(()=>{P.pollT=0;poll()},500)}
   else $('#v-chatwarn').textContent=r.status===409&&r.d.blocked?'it is waiting on a request: answer it first':(r.d.error||'send failed');
 }
 
@@ -1933,14 +2071,15 @@ async function shareSync(){
       LS.set('pocket.shared','1');
     }
     const out=OUT;
-    if(out.cleared||Object.keys(out.opened||{}).length||Object.keys(out.hidden||{}).length){
-      OUT={};const r=await postTo('/api/shared',out);
+    if(out.cleared||Object.keys(out.opened||{}).length||Object.keys(out.hidden||{}).length||Object.keys(out.drafts||{}).length){
+      OUT={};const r=await postTo('/api/shared',{...out,by:'phone'});
       if(r.ok)hub=r.d;else if(r.status!==400)OUT=sharedBack(OUT,out);
       LS.set('pocket.out',JSON.stringify(OUT));
       if(!r.ok)return;
     }
     const was=JSON.stringify([P.opened,P.hidden,P.cleared]);
     Object.assign(P,sharedMerge({opened:P.opened,cleared:P.cleared},hub,OUT));
+    adoptDrafts(hub);
     if(was===JSON.stringify([P.opened,P.hidden,P.cleared]))return;
     LS.set('pocket.opened',JSON.stringify(P.opened));LS.set('pocket.hidden',JSON.stringify(P.hidden));LS.set('pocket.cleared',String(P.cleared));renderList();
   }finally{sharing=false}
@@ -2005,6 +2144,8 @@ $('#list').addEventListener('click',e=>{
   if(LP.fired){LP.fired=false;e.preventDefault();e.stopPropagation();return}   // the tap that ended a long press doesn't also open it
   if(e.target.closest('#l-hid')){P.showHidden=!P.showHidden;renderList();return}
   if(e.target.closest('#l-clear')){P.cleared=Math.floor(Date.now()/1000);LS.set('pocket.cleared',String(P.cleared));shareOut({cleared:P.cleared});renderList();return}
+  if(e.target.closest('#l-allowall')){allowAllOnce();return}
+  if(e.target.closest('#l-endall')){endAllReady();return}
   const btn=e.target.closest('[data-act]');
   if(btn){
     const id=btn.dataset.id,what=btn.dataset.act;
@@ -2057,7 +2198,11 @@ $('#v-chatin').addEventListener('input',()=>{
   const atEnd=log&&log.scrollHeight-log.scrollTop-log.clientHeight<90;
   i.style.height='auto';i.style.height=Math.min(i.scrollHeight+2,chatMaxH())+'px';
   if(atEnd&&log)log.scrollTop=log.scrollHeight;
-  if(P.sel)draftSet('chat',P.sel,i.value);
+  if(P.sel){
+    const id=P.sel;draftSet('chat',id,i.value);
+    OUT=sharedBack({drafts:{[id]:i.value}},OUT);LS.set('pocket.out',JSON.stringify(OUT));
+    clearTimeout(P.draftT);P.draftT=setTimeout(()=>shareSync().catch(()=>{}),600);
+  }
 });
 $('#v-chatin').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();chatSend()}});
 $('#v-chatlog').addEventListener('click',e=>{const b=e.target.closest('.copy');if(b){const box=b.closest('.mdcodebox')||b.parentElement;const c=box?box.querySelector('code'):null;try{navigator.clipboard.writeText(c?c.textContent:'');toast('copied')}catch{toast('could not copy',true)}}});

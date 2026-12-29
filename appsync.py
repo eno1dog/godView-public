@@ -1,7 +1,8 @@
 """What the phone and tablet app keeps the same on every device, and how a device hears at once that something changed.
 
 Shared: which agents you have looked at and when, which you hid or snoozed, and messages you have half written. What you read,
-hid and snoozed is kept in one owner-only file. Half-written messages stay in memory: they are gone after a hub restart, and never logged.
+hid and snoozed is kept in one owner-only file. Half-written messages stay in memory: they are gone after a hub restart, and never logged,
+and are kept the same for the app, the pages and gv.
 """
 import json
 import os

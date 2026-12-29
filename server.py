@@ -2030,11 +2030,18 @@ def clean_pet_profile(b):
         if mood not in PET_MOODS or not isinstance(fl, list):
             continue
         frames[mood] = [[str(x)[:40] for x in f[:6]] for f in fl[:60] if isinstance(f, list)]
+    journal = []
+    for e in b.get("journal") if isinstance(b.get("journal"), list) else ():
+        if isinstance(e, dict) and isinstance(e.get("text"), str):
+            row = {"t": int(e["t"]) if isinstance(e.get("t"), (int, float)) and not isinstance(e.get("t"), bool) else 0, "text": e["text"][:160]}
+            if isinstance(e.get("kind"), str):
+                row["kind"] = e["kind"][:16]
+            journal.append(row)
     return {"pet": s("pet", 20), "name": s("name", 20), "level": i("level"), "title": s("title", 30), "xp": i("xp"),
             "xp_into": i("xp_into"), "xp_need": i("xp_need"), "streak": i("streak"), "hat": s("hat", 30),
             "event": s("event", 10) if b.get("event") in PET_MOODS else "", "event_until": float(i("event_until")),
             "utc_offset": max(-50400, min(50400, i("utc_offset"))), "fps": max(1, min(10, i("fps") or 5)),
-            "best_streak": i("best_streak"), "next": s("next", 80),
+            "best_streak": i("best_streak"), "next": s("next", 80), "journal": journal[-20:],
             "stats": {str(k)[:20]: int(v) for k, v in list((b.get("stats") if isinstance(b.get("stats"), dict) else {}).items())[:12] if isinstance(v, (int, float))},
             "kinds": [{"pet": str(k["pet"])[:20], "level": int(k["level"]), "face": [str(x)[:40] for x in k["face"][:6]]} for k in (b.get("kinds") if isinstance(b.get("kinds"), list) else [])[:20]
                       if isinstance(k, dict) and k.get("pet") and isinstance(k.get("level"), int) and isinstance(k.get("face"), list)],
@@ -2178,7 +2185,7 @@ def pet_digest(d, now=None, moving=False):
     else:
         mood = "yawn" if hour < 6 else "idle"
     frames = (prof.get("frames") or {}).get(mood) or (prof.get("frames") or {}).get("idle") or []
-    out = {k: prof.get(k) for k in ("pet", "name", "level", "title", "xp", "xp_into", "xp_need", "streak", "best_streak", "stats", "next", "kinds", "hat", "fps", "updated")}
+    out = {k: prof.get(k) for k in ("pet", "name", "level", "title", "xp", "xp_into", "xp_need", "streak", "best_streak", "stats", "next", "kinds", "hat", "fps", "updated", "journal")}
     wish = pet_wish()
     if "name" in wish:
         out["name"] = wish.pop("name")
@@ -2187,6 +2194,9 @@ def pet_digest(d, now=None, moving=False):
     show = pet_show(now) if moving else None                  # for a display that only loops frames
     if show and show["t"] <= now and prof["pet"] in petmoves.PETS and (mood == "idle" or not show["own"]):
         out.update(mood="dance", fps=petmoves.FPS, frames=petmoves.frames(prof["pet"], show["move"], petmoves.hat_named(prof.get("hat"))))
+    c = d.get("counts") or {}
+    out["why"] = petmoves.why_line(out["mood"], c.get("blocked") or 0, c.get("working") or 0)
+    out["journal"] = list(prof.get("journal") or [])
     return out
 
 
@@ -4175,7 +4185,7 @@ def digest_now():
 
 def shared_view():
     v = SHARED.view()
-    return {**{k: v[k] for k in ("rev", "cleared", "opened", "hidden", "snoozed", "carry_on")}, "later": LATER.view()}
+    return {**{k: v[k] for k in ("rev", "cleared", "opened", "hidden", "snoozed", "carry_on", "drafts")}, "later": LATER.view()}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -4761,10 +4771,11 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, {"ok": True, "path": msg})
 
     def _shared(self):
-        """Take in what was read or hidden on a page or in gv. Half-written messages are only for the app's own call."""
+        """Take in what was read, hidden or half-written on a page or in gv; the app, gv and every page share drafts."""
         b = self._read_json()
+        by = b.get("by") if isinstance(b, dict) and b.get("by") in ("phone", "web", "gv") else None
         try:
-            SHARED.merge({k: b.get(k) for k in ("cleared", "opened", "hidden")} if isinstance(b, dict) else b, None, time.time())
+            SHARED.merge({k: b.get(k) for k in ("cleared", "opened", "hidden", "drafts")} if isinstance(b, dict) else b, by, time.time())
         except appsync.SyncError as e:
             return self._send(400, {"ok": False, "error": str(e)})
         except OSError:
@@ -5276,8 +5287,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def _act(self, body, req_id):
         try:
-            audit(body.get("op"), body.get("args"), self)
             args = body.get("args") if isinstance(body.get("args"), dict) else {}
+            audit_args = args
+            if body.get("op") == "permission_all" and isinstance(args.get("items"), list):
+                audit_args = {"choice": "once", "panes": [x.get("pane") for x in args["items"][:30] if isinstance(x, dict)]}
+            audit(body.get("op"), audit_args, self)
             if isinstance(args.get("pane"), str) and args["pane"].startswith("oc:"):
                 return self._send(400, {"ok": False, "error": "OpenCode sessions found outside herdr are view-only: there is no pane to type into"})
             if isinstance(args.get("pane"), str) and "/" in args["pane"]:
@@ -5286,6 +5300,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"ok": False, "error": "messaging several agents is only available for agents on this computer"})
             if body.get("op") == "permission":
                 return self._permission(body.get("args") or {})
+            if body.get("op") == "permission_all":
+                return self._permission_all(body.get("args") or {})
             if body.get("op") == "send_keys":
                 ks = (body.get("args") or {}).get("keys")
                 if not isinstance(ks, list) or len(ks) > 12 or not all(isinstance(k, str) and k in beacon.TERM_KEYS for k in ks):
@@ -5367,6 +5383,106 @@ def _permission(self, a):
         return self._send(409, {"ok": False, "error": why})
     ok, d = herdr("pane", "send-keys", pane, *keys)
     return self._send(200 if ok else 502, {"ok": ok, "result": d})
+
+
+def _permission_all(self, a):
+    """Allow once every waiting approval the person just confirmed, each only if its prompt is still exactly the one they
+    saw (same sig), offers Allow once + Reject, has a readable highlight, and is not a question or folder-trust prompt.
+    Never Allow always. Local panes are answered directly; other machines get a once-only permission command."""
+    if a.get("choice", "once") != "once":
+        return self._send(400, {"ok": False, "error": "allow all only answers once; never always"})
+    items = a.get("items")
+    if not isinstance(items, list) or not items or len(items) > 30:
+        return self._send(400, {"ok": False, "error": "items: a list of 1-30 waiting requests"})
+    clean, seen = [], set()
+    for it in items:
+        if not isinstance(it, dict) or not isinstance(it.get("pane"), str) or not isinstance(it.get("sig"), str) or not it["sig"]:
+            return self._send(400, {"ok": False, "error": "each item needs a pane and a sig"})
+        pane = it["pane"]
+        if "/" in pane:
+            machine, _, local = pane.partition("/")
+            if not beacon.NAME_RE.match(machine) or not beacon.ID_RE.match(local) or ".." in pane:
+                return self._send(400, {"ok": False, "error": "bad pane id"})
+        else:
+            try:
+                need_id(pane)
+            except ValueError:
+                return self._send(400, {"ok": False, "error": "bad pane id"})
+            if ".." in pane:
+                return self._send(400, {"ok": False, "error": "bad pane id"})
+        if pane in seen:
+            continue
+        seen.add(pane)
+        clean.append({"pane": pane, "sig": it["sig"]})
+
+    answered, failed, remote_pending = [], [], []
+    not_eligible = "only approvals that offer Allow once and Reject (not questions or trust prompts, and with a readable highlight) can be allowed here"
+    for it in clean:
+        pane, sig = it["pane"], it["sig"]
+        if "/" in pane:
+            machine, _, local = pane.partition("/")
+            rec = MACHINES.get(machine)
+            if not rec:
+                failed.append({"pane": pane, "error": "unknown machine"})
+                continue
+            if not rec["data"].get("control"):
+                failed.append({"pane": pane, "error": f"{machine} is observer-only. Start its beacon with --allow-control to enable this."})
+                continue
+            if time.time() - rec["t"] > STALE_S:
+                failed.append({"pane": pane, "error": f"{machine} is not reporting right now"})
+                continue
+            rpane = next((p for p in rec["data"].get("panes") or [] if p.get("pane_id") == local), None)
+            pr = rpane.get("prompt") if rpane and rpane.get("agent_status") == "blocked" else None
+            if not pr:
+                failed.append({"pane": pane, "error": "No permission prompt is showing in that pane any more."})
+                continue
+            if pr.get("sig") != sig:
+                failed.append({"pane": pane, "error": "The prompt changed since you looked. Review it and try again."})
+                continue
+            if not rules_mod.is_eligible(pr):
+                failed.append({"pane": pane, "error": not_eligible})
+                continue
+            try:
+                cid = enqueue_command(machine, "permission", {"pane": local, "choice": "once", "sig": sig})
+                remote_pending.append((pane, sig, machine, cid))
+            except ValueError as e:
+                failed.append({"pane": pane, "error": str(e)})
+            continue
+        pr = read_prompt(pane)
+        if not pr:
+            failed.append({"pane": pane, "error": "No permission prompt is showing in that pane any more."})
+            continue
+        if pr.get("sig") != sig:
+            failed.append({"pane": pane, "error": "The prompt changed since you looked. Review it and try again."})
+            continue
+        if not rules_mod.is_eligible(pr):
+            failed.append({"pane": pane, "error": not_eligible})
+            continue
+        keys, why = keys_for_choice(pr, "once")
+        if not keys:
+            failed.append({"pane": pane, "error": why or "could not answer that prompt"})
+            continue
+        ok, d = herdr("pane", "send-keys", pane, *keys)
+        if not ok:
+            failed.append({"pane": pane, "error": d if isinstance(d, str) and d else "herdr failed"})
+            continue
+        audit("permission", {"pane": pane, "choice": "once", "sig": sig}, self)
+        answered.append(pane)
+    for pane, sig, machine, cid in remote_pending:
+        rec2, still = await_command(cid, machine, CMD_WAIT_S)
+        if rec2 is None:
+            failed.append({"pane": pane, "error": "the machine did not pick it up in time, so it was cancelled" if still else "the machine got it but has not confirmed yet"})
+            continue
+        if not rec2.get("ok"):
+            failed.append({"pane": pane, "error": str(rec2.get("result") or "the machine refused it")})
+            continue
+        audit("permission", {"pane": pane, "choice": "once", "sig": sig}, self)
+        answered.append(pane)
+    result = {"answered": answered, "failed": failed}
+    if not answered:
+        err = failed[0]["error"] if failed else "no waiting requests matched"
+        return self._send(409, {"ok": False, "error": err, "result": result})
+    return self._send(200, {"ok": True, "result": result})
 
 
 def _spinup(self, a):
@@ -5850,6 +5966,7 @@ def _manager_ui(self):
 
 
 Handler._permission = _permission
+Handler._permission_all = _permission_all
 Handler._spinup = _spinup
 Handler._resume = _resume
 Handler._wait_remote = _wait_remote

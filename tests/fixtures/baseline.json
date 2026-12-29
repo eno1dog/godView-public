@@ -215,6 +215,7 @@
     ]
    ],
    "hat": "str",
+   "journal": [],
    "kinds": [
     {
      "face": [
@@ -241,6 +242,7 @@
    "streak": "number",
    "title": "str",
    "updated": "number",
+   "why": "str",
    "wish": "null",
    "xp": "number",
    "xp_into": "number",

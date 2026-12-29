@@ -921,3 +921,108 @@ def test_repo_for_matches_whole_paths_and_home_paths_alike():
     assert gv.repo_for(git, "laptop", "/Users/user/Projects/app/src")["path"] == "/Users/user/Projects/app"
     assert gv.repo_for(git, "studio", "/Users/agent/Projects/app")["path"] == "~/Projects/app"
     assert gv.repo_for(git, "laptop", "/Users/user/Projects/apple") is None                  # a prefix of the name is not inside it
+
+
+def test_allow_once_rule_matches_the_hub_without_requiring_a_readable_highlight_on_the_wall():
+    ok = gv.gvtools.allow_once_ok
+    base = {"options": ["Allow once", "Allow always", "Reject"], "selected": 0, "summary": ["Bash command", "ls"]}
+    assert ok(base) and ok(dict(base, options=["Allow once", "Reject"]))
+    assert not ok(dict(base, selected=None))                       # readable highlight required when the caller can see it
+    assert ok(dict(base, selected=None), readable=False)           # gv's wall rows never carry `selected`: the hub re-checks
+    assert not ok(dict(base, kind="question"))
+    assert not ok(dict(base, options=["Allow always", "Reject"]))
+    assert not ok(dict(base, options=["Allow once"]))
+    assert not ok(dict(base, summary=["Codex asks whether to trust this folder"]))
+    assert not ok(dict(base, labels=["Trust this folder", "No"]))
+    assert not ok(None)
+
+
+def test_Y_allows_every_waiting_approval_once_after_listing_them():
+    rows = [_ask_row("w1:p1", sig="s1"), _ask_row("w2:p1", sig="s2"), _ask_row("w3:p1", sig="s3")]
+    for r in rows[:2]:
+        r["ask"].update(selected=0, options=["Allow once", "Allow always", "Reject"])
+    rows[2]["ask"].update(selected=0, kind="question", summary=["Which colour?", "Red", "Blue"])
+    app = _list_app(rows)
+    app.C = {k: 0 for k in ("white", "dim", "accent", "ok", "warn", "bad")}
+    seen = {}
+
+    def fake_card(title, lines):
+        seen["title"], seen["lines"] = title, [t for t, _ in lines]
+        return True
+
+    def fake_act(op, args, request_id=None):
+        app.hub.calls.append((op, args))
+        return {"ok": True, "result": {"answered": ["w1:p1", "w2:p1"], "failed": [{"pane": "w3:p1", "error": "no"}]}}
+
+    app.confirm_card = fake_card
+    app.hub.act = fake_act
+    gv.App.do_allow_all(app)
+    assert seen["title"] == "allow all once"
+    assert any("just this once" in t and "never always" in t for t in seen["lines"])
+    assert any("w1" in t for t in seen["lines"]) and any("w2" in t for t in seen["lines"])
+    assert not any("w3" in t for t in seen["lines"])             # the question is not in the batch
+    assert app.hub.calls == [("permission_all", {"items": [{"pane": "w1:p1", "sig": "s1"}, {"pane": "w2:p1", "sig": "s2"}]})]
+    assert rows[0]["status"] == "working" and rows[0]["ask"] is None
+    assert "allowed 2 once" in app.msg and "left for you" in app.msg
+
+
+def test_Y_stops_when_cancelled_or_when_fewer_than_two_can_be_allowed():
+    rows = [_ask_row("w1:p1", sig="s1"), _ask_row("w2:p1", sig="s2"), _ask_row("w3:p1", sig="s3")]
+    rows[0]["ask"]["summary"] = ["Codex asks whether to trust this folder"]
+    rows[1]["view_only"] = True
+    app = _list_app(rows)
+    app.C = {k: 0 for k in ("white", "dim", "accent", "ok", "warn", "bad")}
+    app.confirm_card = lambda title, lines: True
+    gv.App.do_allow_all(app)
+    assert app.hub.calls == [] and "only one approval" in app.msg  # only w3:p1 is eligible
+    rows.append(_ask_row("w4:p1", sig="s4"))
+    app.confirm_card = lambda title, lines: False
+    app.hub.act = lambda op, args, request_id=None: app.hub.calls.append((op, args)) or {"ok": True}
+    gv.App.do_allow_all(app)
+    assert app.hub.calls == [] and app.msg == "nothing allowed"
+    called = []
+    app.do_allow_all = lambda: called.append(True)
+    app.handle("Y")
+    assert called == [True]
+
+
+def test_palette_and_help_offer_allow_all_once():
+    app = _list_app([])
+    app.projects = []
+    seen = []
+    app.pick = lambda title, items, label, **k: (seen.append([it[1] for it in items if it[0] == "cmd"]) or None, "")
+    gv.App.palette(app, None)
+    assert any(c[0] == "allow all once" and c[1] == "Y" for c in seen[0])
+    src = (ROOT / "gv").read_text()
+    assert '("Y", "allow once every waiting approval together' in src
+
+
+def test_presence_levels_are_the_same_rule_as_the_pages_and_the_app():
+    lv = gv.gvtools.presence_level
+    assert lv({"age": 0}) == "online" and lv({"age": 30}) == "online"
+    assert lv({"age": 31}) == "lagging" and lv({"age": 90}) == "lagging"
+    assert lv({"age": 91}) == "stale" and lv(None) == "online"
+    assert lv({"age": 999}, local=True) == "online"          # the hub's own computer is always online
+
+
+def test_health_shows_lagging_stale_and_view_only_and_the_machines_panel_matches():
+    mach = {"local_name": "homeserver", "local_tools": {}, "machines": [
+        {"machine": "studio", "age": 20, "control": False, "tools": {}},
+        {"machine": "slow", "age": 45, "control": True, "tools": {}},
+        {"machine": "gone", "age": 200, "control": True, "tools": {}}]}
+    h = gv.health(mach, None, CFG)
+    lvl = {t.split(":")[0]: l for l, t in h}
+    assert lvl["studio"] == "ok" and "view only" in next(t for _, t in h if t.startswith("studio:"))
+    assert lvl["slow"] == "warn" and "lagging" in next(t for _, t in h if t.startswith("slow:"))
+    assert lvl["gone"] == "bad" and "view only" not in next(t for _, t in h if t.startswith("gone:"))
+    app = _list_app([])
+    app.machines = mach
+    app.C = {k: 0 for k in ("ok", "warn", "bad", "white", "dim", "accent")}
+    app.cfg = {**app.cfg, "skip": []}
+    lines = gv.App._machine_lines(app, [])
+    text = ["".join(t for t, _ in parts) for parts in lines]
+    by = {t.split()[1]: t for t in text}
+    assert "● tserver" in by["tserver"]                               # the hub's own computer is online (short("homeserver"))
+    assert "● studio" in by["studio"] and "view only" in by["studio"]
+    assert "◐ slow" in by["slow"] and "lagging · last report 45s ago" in by["slow"]
+    assert "✕ gone" in by["gone"] and "stale · not reporting for 3m" in by["gone"]

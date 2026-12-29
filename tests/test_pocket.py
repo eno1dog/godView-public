@@ -250,3 +250,18 @@ def test_login_remembers_the_device_by_default():
     assert 'name="remember"' in login and "checked" in login and "Keep me signed in" in login
     auth = (ROOT / "auth.py").read_text()
     assert "REMEMBER_TTL" in auth and "_token_key" in auth and "sessions_path" in auth
+
+
+def test_pocket_triage_buttons_allow_all_once_and_end_all_ready():
+    # WAITING gets "allow all once" only when 2+ eligible approvals are waiting; READY gets "end all ready" only with 2+
+    assert "allowOnceList().length>=2?'<button type=\"button\" id=\"l-allowall\">allow all once</button>':''" in HTML
+    assert "g.ready.length>=2?'<button type=\"button\" id=\"l-endall\">end all ready</button>':''" in HTML
+    assert "if(e.target.closest('#l-allowall')){allowAllOnce();return}" in HTML
+    assert "if(e.target.closest('#l-endall')){endAllReady();return}" in HTML
+    assert "act('permission_all',bulkOnceItems(list))" in HTML
+    # allow-all's confirm says just this once, never always; end-all's confirm says each wraps up first and never forces
+    assert "Each one is allowed just this once, never always." in HTML
+    assert "Never forced." in HTML
+    endall = HTML.split("async function endAllReady(){")[1].split("\nasync function ")[0]
+    assert "act('end_agent',{pane:cur.id})" in endall and "force_end_agent" not in endall
+    assert "one action at a time" in endall

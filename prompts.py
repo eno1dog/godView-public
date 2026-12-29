@@ -10,6 +10,86 @@ BORDER_RE = re.compile(r"[┃╹▀▄█│╭╮╰╯─━┏┓┗┛■⬝
 ANSI_RE = re.compile(r"\x1b\[([0-9;]*)m")
 
 OPTION_NAMES = {"once": "Allow once", "always": "Allow always", "reject": "Reject"}
+OPENCODE_NAMES = {"Allow once": "Allow once", "Always allow": "Allow always", "Allow always": "Allow always", "Reject": "Reject"}
+OPENCODE_OPT_RE = re.compile(r"\b(Allow once|Always allow|Allow always|Reject)\b")
+
+
+def _ansi_runs(line):
+    """(text, fg, bg) pieces of one ANSI line, with SGR colours resolved (fg/bg are the SGR parameter strings)."""
+    runs, fg, bg = [], None, None
+    for m in re.finditer(r"\x1b\[([0-9;?]*)([A-Za-z])|([^\x1b]+)", line):
+        if m.group(3) is not None:
+            runs.append((m.group(3), fg, bg))
+            continue
+        if m.group(2) != "m":
+            continue
+        parts = (m.group(1) or "0").split(";")
+        i = 0
+        while i < len(parts):
+            p = parts[i] or "0"
+            if p == "0":
+                fg = bg = None
+            elif p == "39":
+                fg = None
+            elif p == "49":
+                bg = None
+            elif p in ("38", "48") and i + 1 < len(parts):
+                if parts[i + 1] == "2" and i + 4 < len(parts):
+                    val = f"{p};2;" + ";".join(parts[i + 2:i + 5])
+                    if p == "38":
+                        fg = val
+                    else:
+                        bg = val
+                    i += 4
+                elif parts[i + 1] == "5" and i + 2 < len(parts):
+                    val = f"{p};5;" + parts[i + 2]
+                    if p == "38":
+                        fg = val
+                    else:
+                        bg = val
+                    i += 2
+            elif p == "7":
+                fg, bg = bg, fg
+            i += 1
+    return runs
+
+
+def _run_chars(runs):
+    return [(ch, fg, bg) for text, fg, bg in runs for ch in text]
+
+
+def _pick_selected(option_bgs, option_fgs, panel_bg=None, text_fg=None):
+    """Which option row stands out: its background differs from the rest (or the panel's), or its label colour does."""
+    n = len(option_bgs)
+    if n >= 2 and all(b is not None for b in option_bgs):
+        if panel_bg is not None:
+            odd = [i for i, b in enumerate(option_bgs) if b != panel_bg]
+            if len(odd) == 1 and all(b == panel_bg for i, b in enumerate(option_bgs) if i != odd[0]):
+                return odd[0]
+        counts = {b: option_bgs.count(b) for b in set(option_bgs)}
+        ones = [b for b, c in counts.items() if c == 1]
+        if len(counts) == 2 and len(ones) == 1:
+            return option_bgs.index(ones[0])
+    if n >= 2 and all(f is not None for f in option_fgs):
+        if text_fg is not None:
+            odd = [i for i, f in enumerate(option_fgs) if f != text_fg]
+            if len(odd) == 1 and all(f == text_fg for i, f in enumerate(option_fgs) if i != odd[0]):
+                return odd[0]
+        counts = {f: option_fgs.count(f) for f in set(option_fgs)}
+        ones = [f for f, c in counts.items() if c == 1]
+        if len(counts) == 2 and len(ones) == 1:
+            return option_fgs.index(ones[0])
+    return None
+
+
+def _panel_bg(ansi):
+    """The background colour most of the screen is drawn in, so a highlighted row can be told from the rest."""
+    counts = {}
+    for raw in (ansi or "").splitlines():
+        for ch, fg, bg in _run_chars(_ansi_runs(raw)):
+            if bg is not None and ch not in "\r\n":
+                counts[bg] = counts.get(bg, 0) + 1
+    return max(counts, key=counts.get) if counts else None
 
 
 def parse_opencode_prompt(plain, ansi):
@@ -28,31 +108,114 @@ def parse_opencode_prompt(plain, ansi):
         l = BORDER_RE.sub(" ", l).strip()
         if l and l != "Patterns":
             summary.append(l[:600])
-    options = [n for n in OPTION_NAMES.values() if n in lines[opt_i]]
-    options.sort(key=lambda n: lines[opt_i].index(n))
+    shown = [OPENCODE_NAMES[m.group(1)] for m in OPENCODE_OPT_RE.finditer(lines[opt_i])]
+    shown = [n for n in shown if n in OPTION_NAMES.values()]
+    options = [n for n in OPTION_NAMES.values() if n in shown]
+    if "Allow once" not in options or "Reject" not in options:
+        return None
+    options.sort(key=shown.index)
     selected = None
-    for al in ansi.splitlines():
-        if "Allow once" not in ANSI_RE.sub("", al):
+    for raw in (ansi or "").splitlines():
+        runs = _ansi_runs(raw)
+        chars = _run_chars(runs)
+        if any(c[0] for c in chars) and "Allow once" not in "".join(c[0] for c in chars):
             continue
-        bgs, bg = {}, None
-        for m in re.finditer(r"\x1b\[([0-9;]*)m|([^\x1b]+)", al):
-            if m.group(1) is not None:
-                code = m.group(1)
-                if code in ("0", ""):
-                    bg = None
-                elif code.startswith("48;2;"):
-                    bg = code
-            else:
-                for n in options:
-                    if m.group(2).strip() == n:
-                        bgs[n] = bg
-        if len(bgs) == len(options) and len(set(bgs.values())) == 2:
-            odd = [n for n in options if list(bgs.values()).count(bgs[n]) == 1]
-            if len(odd) == 1:
-                selected = options.index(odd[0])
+        text = "".join(c[0] for c in chars)
+        bgs, fgs = [], []
+        for n in options:
+            disp = next((d for d, c in OPENCODE_NAMES.items() if c == n and d in text), None)
+            if disp is None:
+                continue
+            at = text.index(disp)
+            seg = chars[at:at + len(disp)]
+            bg = next((c[2] for c in seg if c[0].strip()), None)
+            fg = next((c[1] for c in seg if c[0].strip()), None)
+            bgs.append(bg)
+            fgs.append(fg)
+        if len(bgs) != len(options):
+            continue
+        selected = _pick_selected(bgs, fgs, _panel_bg(ansi))
         break
     sig = hashlib.sha1("\n".join(summary + options).encode()).hexdigest()[:12]
     return {"summary": summary, "options": options, "selected": selected, "sig": sig, "axis": "h", "agent": "opencode"}
+
+
+OPENCODE_Q_HEAD_RE = re.compile(r"◆\s*Questions\b")
+OPENCODE_Q_FOOT_RE = re.compile(r"(?:↑↓|↑/↓)\s*select.*(?:enter\s+(?:choose|select)|tab\s+next)|enter\s+(?:choose|submit).*esc\s+dismiss", re.I)
+OPENCODE_Q_OPT_RE = re.compile(r"^\s*(\d+)\.\s+(\S.*?)\s*$")
+OPENCODE_Q_FREE_RE = re.compile(r"^Type your (?:own )?answer\b", re.I)
+OPENCODE_Q_DESC_FG = "38;2;109;109;109"
+
+
+def parse_opencode_question(plain, ansi):
+    """OpenCode's question dialog (the `question` tool): a numbered list, up/down, Enter to choose, and a free answer
+    option. The highlight is a background colour on the row, not a marker, so without ANSI it is None (never guessed)."""
+    lines = plain.splitlines()
+    head = next((i for i, l in enumerate(lines) if OPENCODE_Q_HEAD_RE.search(l)), None)
+    if head is None:
+        return None
+    foot = next((i for i in range(head + 1, len(lines)) if OPENCODE_Q_FOOT_RE.search(lines[i])), None)
+    if foot is None:
+        return None
+    first = next((i for i in range(head + 1, foot) if re.match(r"^\s*1\.\s+\S", lines[i])), None)
+    if first is None:
+        return None
+    raw_opts, i = [], first
+    while i < foot:
+        m = OPENCODE_Q_OPT_RE.match(lines[i])
+        if not m:
+            if raw_opts and lines[i].strip():
+                break
+            i += 1
+            continue
+        if int(m.group(1)) != len(raw_opts) + 1:
+            return None
+        raw_opts.append((len(raw_opts), lines[i], m.group(2)))
+        i += 1
+    if len(raw_opts) < 2:
+        return None
+    qlines = [re.sub(r"^[│┃]\s*", "", l).strip() for l in lines[head + 1:first]]
+    qtext = " ".join(x for x in qlines if x)
+    if not qtext or len(qtext) > 1000:
+        return None
+    styled = [_run_chars(_ansi_runs(raw)) for raw in (ansi or "").splitlines()]
+    labels, descs, bgs, fgs = [], [], [], []
+    for k, raw, plain_label in raw_opts:
+        chars, label, desc, bg, fg = None, plain_label.strip(), "", None, None
+        for cand in styled:
+            txt = "".join(c[0] for c in cand)
+            if txt.strip() == raw.strip():
+                chars = cand
+                break
+        if chars is not None:
+            txt = "".join(c[0] for c in chars)
+            m = re.match(r"^\s*\d+\.\s+", txt)
+            body = chars[m.end():]
+            while body and not body[-1][0].strip():
+                body = body[:-1]
+            split = next((j for j, c in enumerate(body) if c[1] == OPENCODE_Q_DESC_FG), len(body))
+            lab_chars, desc_chars = body[:split], body[split:]
+            label = "".join(c[0] for c in lab_chars).strip()
+            desc = "".join(c[0] for c in desc_chars).strip()[:LINE_MAX]
+            first_ch = next((c for c in lab_chars if c[0].strip()), None)
+            if first_ch:
+                fg, bg = first_ch[1], first_ch[2]
+        labels.append(label)
+        descs.append(desc)
+        bgs.append(bg)
+        fgs.append(fg)
+    text_fg = None
+    for cand in styled:
+        txt = "".join(c[0] for c in cand).strip()
+        if txt and qtext.startswith(txt[: min(len(txt), 12)]) and len(txt) >= min(12, len(qtext)):
+            text_fg = next((c[1] for c in cand if c[0].strip()), None)
+            break
+    selected = _pick_selected(bgs, fgs, _panel_bg(ansi), text_fg)
+    free = next((k for k, lab in enumerate(labels) if OPENCODE_Q_FREE_RE.match(lab) or FREE_RE.match(lab)), None)
+    summary = [qtext[:LINE_MAX]]
+    sig = hashlib.sha1("\n".join(summary + labels + descs).encode()).hexdigest()[:12]
+    return {"kind": "question", "summary": summary, "options": labels, "labels": labels, "descs": descs, "selected": selected,
+            "free": free, "sig": sig, "axis": "v", "agent": "opencode"}
 
 
 CLAUDE_Q_RE = re.compile(r"^\s*Do you want to\b.*\?\s*$")
@@ -359,8 +522,8 @@ def answer_codex(pr, choice, index, text, press, look):
 
 def parse_prompt(plain, ansi, waiting=None):
     """Detect a permission prompt or a question from any supported agent. None if the pane isn't showing one."""
-    return (parse_opencode_prompt(plain, ansi) or parse_claude_prompt(plain) or parse_codex_prompt(plain)
-            or codex_prompt(plain, waiting or (lambda: [])) or parse_question(plain))
+    return (parse_opencode_question(plain, ansi) or parse_opencode_prompt(plain, ansi) or parse_claude_prompt(plain)
+            or parse_codex_prompt(plain) or codex_prompt(plain, waiting or (lambda: [])) or parse_question(plain))
 
 
 TEXT_MAX = 500

@@ -1,4 +1,4 @@
-"""What you have read and hidden is kept by the hub, so the app, the pages and gv show the same."""
+"""What you have read, hidden and half-written is kept by the hub, so the app, the pages and gv show the same."""
 import copy
 import importlib.machinery
 import importlib.util
@@ -19,14 +19,18 @@ gv = importlib.util.module_from_spec(importlib.util.spec_from_loader("gv_shared"
 _loader.exec_module(gv)
 
 
-def test_the_pages_share_the_apps_list_and_never_its_drafts(hub, monkeypatch):  # noqa: F811
+def test_the_pages_and_the_app_share_the_list_and_its_drafts(hub, monkeypatch):  # noqa: F811
     monkeypatch.setattr(server, "SHARED", appsync.Shared())
     t, now = sign_in(hub)[0], time.time()
     assert post(hub, "/api/app/sync", {"drafts": {"w1:p1": "half a thought"}, "hidden": {"w2:p1": "/b"}}, t)[0] == 200
-    code, _, out = post(hub, "/api/shared", {"opened": {"w1:p1": now - 5}, "hidden": {"w3:p1": "/c", "w2:p1": None}, "drafts": {"w1:p1": "no"}}, t)
+    code, _, out = post(hub, "/api/shared", {"opened": {"w1:p1": now - 5}, "hidden": {"w3:p1": "/c", "w2:p1": None},
+                                              "drafts": {"w1:p1": "no"}, "by": "phone"}, t)
     assert code == 200 and out["hidden"] == {"w3:p1": "/c"} and out["opened"]["w1:p1"] == pytest.approx(now - 5)
-    assert "drafts" not in get(hub, "/api/shared", t)[1]
-    assert get(hub, "/api/app/sync", t)[1]["shared"]["drafts"]["w1:p1"]["text"] == "half a thought"
+    assert out["drafts"]["w1:p1"]["text"] == "no" and out["drafts"]["w1:p1"]["by"] == "phone"
+    assert get(hub, "/api/shared", t)[1]["drafts"]["w1:p1"]["text"] == "no"
+    assert get(hub, "/api/app/sync", t)[1]["shared"]["drafts"]["w1:p1"]["text"] == "no"
+    assert post(hub, "/api/shared", {"drafts": {"w1:p1": "from gv"}, "by": "gv"}, t)[2]["drafts"]["w1:p1"]["by"] == "gv"
+    assert post(hub, "/api/shared", {"drafts": {"w1:p1": 5}}, t)[0] == 400
     assert post(hub, "/api/shared", {"opened": {"w1:p1": "x"}}, t)[0] == 400 and post(hub, "/api/shared", [1], t)[0] == 400
     assert "shared" in get(hub, "/api/app/hello", t)[1]["features"]
 
@@ -43,7 +47,7 @@ class Hub:
 
     def view(self):
         v = self.shared.view()
-        return {k: v[k] for k in ("rev", "cleared", "opened", "hidden")}
+        return {k: v[k] for k in ("rev", "cleared", "opened", "hidden", "drafts")}
 
     def get(self, path):
         if self.down:
@@ -57,7 +61,7 @@ class Hub:
 
     def post(self, path, body, timeout=40):
         self.posts.append(copy.deepcopy(body))
-        self.shared.merge(body, None, time.time())
+        self.shared.merge(body, body.get("by") if isinstance(body, dict) else None, time.time())
         return self.view()
 
 
@@ -199,3 +203,35 @@ def test_a_key_press_while_the_answer_is_taken_in_is_never_lost(make, monkeypatc
     assert set(a.state["hidden"]) == {"w1:p1", "w2:p1"}
     a.share_sync(now + 6)
     assert set(h.view()["hidden"]) == {"w1:p1", "w2:p1"} == set(a.state["hidden"])
+
+
+def test_a_draft_from_the_phone_is_there_in_gv_and_a_draft_from_gv_goes_back(make):
+    now, h = time.time(), Hub()
+    h.shared.merge({"drafts": {"w1:p1": "half a thought"}}, "phone", now)
+    h.shared.merge({"drafts": {"w2:p1": "older words"}, "hidden": {"w2:p1": "/b"}}, "dev_app_1", now)
+    a = make(h)
+    a.share_sync(now)
+    assert gv.draft_text(a.state, "w1:p1") == "half a thought" and gv.draft_note(a.state, "w1:p1") == "draft from the phone"
+    assert gv.draft_note(a.state, "w2:p1") == "draft from the app"
+    a.state["draft_out"] = {"w1:p1": "from gv"}
+    a.share_sync(now + 3)
+    assert h.posts[-1] == {"drafts": {"w1:p1": "from gv"}, "by": "gv"}
+    assert h.view()["drafts"]["w1:p1"]["text"] == "from gv" and h.view()["drafts"]["w1:p1"]["by"] == "gv"
+    assert a.state.get("draft_out") == {} and gv.draft_text(a.state, "w1:p1") == "from gv"
+    a.state["draft_out"] = {"w1:p1": ""}                          # sent or cleared: it empties everywhere
+    a.share_sync(now + 6)
+    assert h.view()["drafts"]["w1:p1"]["text"] == "" and gv.draft_note(a.state, "w1:p1") == ""
+
+
+def test_a_draft_typed_in_gv_survives_a_failed_post_and_is_sent_again(make):
+    now, h = time.time(), Hub()
+    a = make(h)
+    a.share_sync(now)
+    a.state["draft_out"] = {"w1:p1": "still typing"}
+    h.down = True
+    with pytest.raises(gv.HubError):
+        a.share_sync(now + 3)
+    assert a.state["draft_out"] == {"w1:p1": "still typing"}
+    h.down = False
+    a.share_sync(now + 6)
+    assert h.view()["drafts"]["w1:p1"]["text"] == "still typing"

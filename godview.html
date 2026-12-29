@@ -190,7 +190,7 @@ aside{border-left:1px solid var(--line);background:var(--panel);display:flex;fle
 #inbox .ir .tx{color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}#inbox .ir .bt{display:flex;gap:4px;flex:none}
 #inbox .ir.k-idea{--c:var(--text)}#inbox .ir.k-building{--c:var(--working)}#inbox .ir.k-failed{--c:var(--blocked)}
 #inbox .ix{padding:4px 10px 8px calc(11ch + 23px);font-size:12px;color:var(--dim);border-left:3px solid var(--text);line-height:1.5}#inbox .ix b{color:var(--text);font-weight:normal}
-#inbox .ir.k-blocked{--c:var(--blocked)}#inbox .ir.k-done{--c:var(--done)}#inbox .ir.k-review{--c:var(--working)}
+#inbox .ir.k-blocked{--c:var(--blocked)}#inbox .ir.k-done{--c:var(--done)}#inbox .ir.k-review{--c:var(--working)}#inbox .ir.k-all{--c:var(--blocked);border-top:1px solid var(--line2);border-bottom:1px solid var(--line2)}
 @media (max-width:720px){#inbox .ir{flex-wrap:wrap}#inbox .ir .tx{flex-basis:100%;order:3;white-space:normal}}
 #gd{position:fixed;inset:0;background:color-mix(in srgb,var(--bg) 78%,transparent);display:none;align-items:flex-start;justify-content:center;padding:5vh 3vw;z-index:50}#gd.on{display:flex}
 .gdb{width:min(1000px,100%);max-height:88vh;display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--line2)}.gdh{display:flex;gap:10px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);font-size:12px}.gdh b{color:var(--working);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.gdh .sp{flex:1}
@@ -356,6 +356,16 @@ body.lock .logo::after{content:" // SPECTATOR";color:var(--blocked);letter-spaci
 .chip.stale{color:var(--dim);border-style:dashed}
 #mchips{padding-left:10px;border-left:1px solid var(--line2)}
 #mchips:empty{display:none}
+/* presence strip: every computer at a glance, same rule as gv, the phone page and the app (online / lagging / stale / view only) */
+.presence{display:flex;align-items:center;gap:10px;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;min-width:0;flex:0 1 auto}
+.presence:empty{display:none}
+.presence .pr{display:inline-flex;align-items:center;gap:4px;flex:none}
+.presence .pr em{font-style:normal;color:var(--dim)}
+.presence .pr.p-lagging em{color:var(--blocked)}.presence .pr.p-stale{color:var(--dim)}.presence .pr.p-stale em{color:var(--bad)}
+.pdot,.presence .pr i{display:inline-block;width:6px;height:6px;border-radius:50%;flex:none;background:var(--done);box-shadow:0 0 5px var(--done)}
+.p-lagging>.pdot,.pr.p-lagging i{background:var(--blocked);box-shadow:none}
+.p-stale>.pdot,.pr.p-stale i{background:var(--bad);box-shadow:none;opacity:.75}
+.chip.lagging{color:var(--blocked);border-style:dashed}.chip.lagging .pdot{background:var(--blocked)}
 #mgrp.off,#usep.off{display:none}
 #usep{padding:14px 16px;font-size:12px;overflow:auto}
 .rt{margin:8px 0}.rt b{color:var(--green);font-size:12px}.rrow{display:flex;gap:6px;margin-top:4px}.rin{flex:1;min-width:0;background:var(--bg);border:1px solid var(--line2);color:var(--text);font:11px var(--mono);padding:4px 6px}
@@ -536,6 +546,7 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
     <div class="sp"></div>
     <button id="spec" title="spectator mode hides every control (s)">spectate: off</button>
     <div class="nav"><a href="#" id="refbtn" title="quick reference: start work, chat, commands, keys (?)">guide</a><a href="#" id="thmbtn" class="n3" title="color theme (t)">theme</a><a href="#" id="wallbtn" title="every terminal at once, with approve and deny (w)">wall</a><a href="/godview/desk" id="deskbtn" target="desk" title="the desk: every session as a terminal to type into (/desk)">desk</a><a href="#" id="focusbtn" title="focus: only the globe and the git trees (f)">focus</a><a href="#" id="pbtn" title="show / hide the planet (p)">planet</a><a href="#" id="abtn" title="show / hide the agent list under the planet (a)">agents</a><a href="#" id="panelbtn" class="mobile-only" title="changes, agent, manager and usage">panel</a><a href="/godview/docs" class="n3" target="_blank" rel="noopener" title="documentation: how everything works">docs</a><a href="/#/overview" class="n2" title="the original herdr-web overview">overview</a><a href="/" class="n2" title="the original herdr-web chat view">chat</a></div>
+    <div id="presence" class="presence" aria-label="computers"></div>
     <div class="conn"><span class="pip" id="pip"></span><span id="ctext">connecting</span><span id="clock"></span></div>
   </header>
 
@@ -666,7 +677,62 @@ const thm=k=>((window.GV_THEME&&GV_THEME.rgb[k])||(k==='loop'?[183,156,255]:[214
 function syncCol(){if(!window.GV_THEME)return;for(const k in COL)COL[k]=GV_THEME.rgb[k].slice()}
 syncCol();
 const RM=matchMedia('(prefers-reduced-motion:reduce)').matches;
-const S={panes:[],wsInfo:{},sess:{},sessNow:0,last:{},prompts:{},hist:{},since:{},now:0,events:[],seq:0,known:null,sel:null,filter:'all',q:'',rings:[],children:{},machines:[],machine:'all',localName:'this machine',git:null,gitSeen:new Set(),gitInit:{},chg:{},born:{},mgr:null,booted:false,booting:false};
+const S={panes:[],wsInfo:{},sess:{},sessNow:0,last:{},prompts:{},hist:{},since:{},now:0,events:[],seq:0,known:null,sel:null,filter:'all',q:'',rings:[],children:{},machines:[],machine:'all',localName:'this machine',git:null,gitSeen:new Set(),gitInit:{},chg:{},born:{},mgr:null,booted:false,booting:false,drafts:{}};
+// <draftpick>
+/* the messages half-written here and on other screens, for one agent: what is still on its way here, else what was typed here, else what the hub has from another screen */
+function draftPick(id,local,drafts,out){
+  const pending=(out&&out.drafts)||{};
+  if(Object.prototype.hasOwnProperty.call(pending,id))return{text:pending[id]||'',by:'',pending:true};
+  if(local)return{text:local,by:'',local:true};
+  const d=(drafts||{})[id];
+  return d&&typeof d.text==='string'&&d.text?{text:d.text,by:d.by||''}:{text:'',by:''};
+}
+function draftByLabel(by){return by==='phone'?'the phone':by==='gv'?'gv':by==='web'?'the web page':'the app'}
+// </draftpick>
+const DRAFT={out:{},sending:false,again:false,timer:0,prev:{}};
+try{DRAFT.out=JSON.parse(localStorage.getItem('gv.draftOut')||'{}')||{}}catch{DRAFT.out={}}
+const draftStore={
+  get:id=>{try{return localStorage.getItem('gv.draft.'+id)||''}catch{return''}},
+  set:(id,v)=>{try{v?localStorage.setItem('gv.draft.'+id,v):localStorage.removeItem('gv.draft.'+id)}catch{}},
+};
+const draftSave=()=>{try{localStorage.setItem('gv.draftOut',JSON.stringify(DRAFT.out))}catch{}};
+function draftFor(id){return id?draftPick(id,draftStore.get(id),S.drafts,DRAFT.out):{text:'',by:''}}
+function draftSet(id,v,share=true){
+  if(!id)return;v=String(v==null?'':v).slice(0,20000);
+  draftStore.set(id,v);DRAFT.out[id]=v;draftSave();
+  if(share){clearTimeout(DRAFT.timer);DRAFT.timer=setTimeout(flushDrafts,600)}
+}
+async function flushDrafts(){
+  if(DRAFT.sending){DRAFT.again=true;return}
+  const out={...DRAFT.out};if(!Object.keys(out).length)return;
+  DRAFT.out={};draftSave();DRAFT.sending=true;
+  try{
+    const r=await postTo('/api/shared',{drafts:out,by:'web'});
+    if(r.ok&&r.d)applyHubDrafts(r.d);
+    else if(r.status!==400){for(const[k,v]of Object.entries(out))if(DRAFT.out[k]===undefined)DRAFT.out[k]=v;draftSave()}
+  }catch{for(const[k,v]of Object.entries(out))if(DRAFT.out[k]===undefined)DRAFT.out[k]=v;draftSave()}
+  finally{DRAFT.sending=false;if(DRAFT.again){DRAFT.again=false;clearTimeout(DRAFT.timer);DRAFT.timer=setTimeout(flushDrafts,300)}}
+}
+function draftSyncInput(id){
+  const dta=$('#d-text');if(dta&&S.sel===id&&document.activeElement!==dta)dta.value=draftFor(id).text;
+  const ci=$('#chat-in');if(ci&&CHAT.on&&CHAT.pane===id&&document.activeElement!==ci){ci.value=draftFor(id).text;if(ci.value)chatGrow();else ci.style.height=''}
+  const ni=$('#nc-in');if(ni&&S.cmd===id&&document.activeElement!==ni)ni.value=draftFor(id).text;
+}
+function applyHubDrafts(sh){
+  const hd=(sh&&sh.drafts)||{};S.drafts=hd;
+  for(const[id,d]of Object.entries(hd)){
+    if(!d||typeof d.text!=='string')continue;
+    if(Object.prototype.hasOwnProperty.call(DRAFT.out,id))continue;           // words typed here are still on their way
+    const prev=DRAFT.prev[id];
+    if(prev&&prev.rev>=d.rev)continue;
+    const cur=draftStore.get(id),prevText=(prev&&prev.text)||'';
+    if(cur===prevText||cur==='')draftStore.set(id,d.text);
+    else if(cur!==d.text){DRAFT.out[id]=cur;draftSave()}
+    DRAFT.prev[id]={text:d.text,rev:d.rev};
+    draftSyncInput(id);
+  }
+  if(Object.keys(DRAFT.out).length){clearTimeout(DRAFT.timer);DRAFT.timer=setTimeout(flushDrafts,300)}
+}
 
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const clean=t=>(t||'').replace(/^OC\s*\|\s*/,'');
@@ -766,17 +832,44 @@ function remoteLines(){
   }));
   Object.entries(S._disc).forEach(([id,x])=>{S.sess[id]={title:x.title,model:x.model,parent:null,updated:x.updated||0,tokens:{in:x.tokens||0,out:0,reasoning:0}};S.sessIds[id]=id});
 }
+// <presence>
+/* Machine presence, the same rule on every screen: the hub's own computer is always online; another computer is online
+   when its reporter was heard from in the last 30s, lagging up to 90s, stale after that. control false = view only. */
+function presenceInfo(m,local){
+  if(!m)return{name:'',local:false,age:0,level:'stale',control:false};
+  const name=m.machine||m.name||'',isLocal=!!(m.local||name===local),age=Number(m.age)||0;
+  return{name,local:isLocal,age,level:isLocal?'online':age<=30?'online':age<=90?'lagging':'stale',control:isLocal||m.control!==false};
+}
+/* one short phrase for a tooltip or screen reader, e.g. "lagging · last report 42s ago · view only" */
+function presenceText(p,ago){
+  const t=p.level==='stale'?`stale · last report ${ago(p.age)} ago`:p.level==='lagging'?`lagging · last report ${ago(p.age)} ago`:p.local?'this computer (hub)':'online';
+  return t+(p.control?'':' · view only');
+}
+/* the computers for a presence strip: the hub's own computer first, then each reporter */
+function presenceList(mc,local){
+  if(!mc)return[];
+  const loc=mc.local_name||local||'this computer';
+  return [presenceInfo({machine:loc,local:true,control:true},loc)].concat((mc.machines||[]).filter(m=>m.machine!==loc).map(m=>presenceInfo(m,loc)));
+}
+// </presence>
+function renderPresence(){
+  const el=$('#presence');if(!el)return;
+  const rows=presenceList(S._mc,S.localName);
+  const h=rows.map(p=>`<span class="pr p-${p.level}" title="${esc(presenceText(p,ago))}"><i></i>${esc(short(p.name,16))}${p.control?'':' <em>view only</em>'}${p.level==='lagging'?' <em>lagging</em>':p.level==='stale'?' <em>stale</em>':''}</span>`).join('');
+  if(el.dataset.h!==h){el.innerHTML=h;el.dataset.h=h}
+}
 function renderMachines(){
   const el=$('#mchips');
-  if(!S.machines.length){el.innerHTML='';el.dataset.h='';S.machine='all';return}
-  const cs=[{id:'all',label:'all machines',n:S.panes.length},...(S.herdr?[{id:'local',label:S.localName,n:S.panes.filter(p=>!p.machine).length}]:[]),
-    ...S.machines.map(m=>({id:m.machine,label:m.machine,n:m.panes.length+(m.discovered||[]).length,stale:m.age>90}))];
-  const h=cs.map(c=>`<button class="chip${c.stale?' stale':''}${S.machine===c.id?' on':''}" data-m="${esc(c.id)}" title="${c.stale?'no update for '+ago(S.machines.find(m=>m.machine===c.id).age):''}">${esc(short(c.label,22))} ${c.n}${c.stale?' · stale':''}</button>`).join('');
+  if(!S.machines.length&&!S.herdr){el.innerHTML='';el.dataset.h='';S.machine='all';return}
+  const cs=[{id:'all',label:'all machines',n:S.panes.length,pr:null},...(S.herdr?[{id:'local',label:S.localName,n:S.panes.filter(p=>!p.machine).length,pr:presenceInfo({machine:S.localName,local:true,control:true},S.localName)}]:[]),
+    ...S.machines.map(m=>{const pr=presenceInfo(m,S.localName);return{id:m.machine,label:m.machine,n:m.panes.length+(m.discovered||[]).length,pr}})];
+  const h=cs.map(c=>{const pr=c.pr,bad=pr&&pr.level!=='online';return`<button class="chip${bad?' '+pr.level:''}${S.machine===c.id?' on':''}" data-m="${esc(c.id)}" title="${pr?esc(presenceText(pr,ago)):'every computer'}"><span class="pdot p-${pr?pr.level:'online'}"></span>${esc(short(c.label,22))} ${c.n}${pr&&pr.level==='stale'?' · stale':''}${pr&&!pr.control?' · view':''}</button>`}).join('');
   if(el.dataset.h!==h){el.innerHTML=h;el.dataset.h=h}
 }
 async function poll(){
   const [st,se,la,ac,mg,mc,lo,au,sh]=await Promise.all([j('/api/state'),j('/api/sessions'),j('/api/last'),j('/api/activity?since='+S.seq),j('/api/manager'),j('/api/machines'+(statsOn()&&!document.hidden?'?hw=1':'')),j('/api/loops'),j('/api/audit?n=40'),j('/api/shared')]);   // shared: what you've read in the app, on the phone page or in gv
   if(sh&&sh.opened){S.read=sh.opened;S.cleared=sh.cleared||0;S.hid=sh.hidden||{}}
+  if(sh&&sh.drafts)applyHubDrafts(sh);
   if(!st){$('#pip').className='pip off';$('#ctext').textContent='disconnected';return}
   $('#pip').className='pip on';$('#ctext').textContent='live';
   S.now=st.now||Date.now()/1000;S.since=st.since||{};S.hist=st.history||{};
@@ -951,6 +1044,19 @@ function renderHeadless(){
 }
 /* ---------- needs you: blocked agents, finished agents, agent branches to review. The first thing on the page. ---------- */
 const INBOX={seen:(()=>{try{return JSON.parse(localStorage.getItem('gv.inboxseen')||'{}')}catch{return{}}})(),closed:(()=>{try{return localStorage.getItem('gv.inboxclosed')==='1'}catch{return false}})()};
+// <triage>
+/* which waiting prompts can be answered "Allow once" together: not questions, not folder-trust prompts, offers Allow once + Reject, and the highlight is readable */
+const TRUST_RE=/trust this folder|asks whether to trust|folder access/i;
+function allowOnceOk(pr){
+  if(!pr||pr.kind==='question'||pr.selected==null)return false;
+  const opts=pr.options||[];if(!opts.includes('Allow once')||!opts.includes('Reject'))return false;
+  const sm=(pr.summary||[]).map(x=>String(x).trim()).filter(Boolean),lb=(pr.labels||[]).map(String);
+  if(sm.concat(lb).some(x=>TRUST_RE.test(x))||lb.some(x=>x.toLowerCase().includes('trust')))return false;
+  return true;
+}
+/* the hub call for "allow all once": one item per pane, each carrying the prompt signature the person just confirmed */
+function bulkOnceItems(list){return{items:list.map(x=>({pane:x.pane!==undefined?x.pane:x.id,sig:x.sig}))}}
+// </triage>
 const TUI_CHROME=/shift\+tab|esc to|ctrl\+|for shortcuts|auto mode|bypass permissions|⏵|^[\s─━│┃╭╮╰╯>›❯]*$|tokens? used|context left|ctx:\s*\d|\s\|\s.*\s\|\s/i;
 function saidLast(p){return(lastLines(p)||[]).map(x=>String(x).trim()).filter(x=>x&&!TUI_CHROME.test(x)).slice(-1).join('')}
 function inboxItems(){
@@ -975,6 +1081,8 @@ function renderInbox(){
   const think=((S.ideas&&S.ideas.running)||[]).length;
   const sum=[n.blocked&&n.blocked+' waiting',n.idea&&n.idea+' idea'+(n.idea>1?'s':''),n.review&&n.review+' to review',n.building&&n.building+' building',n.done&&n.done+' finished',think&&'thinking up ideas…'].filter(Boolean).join(' · ');
   let h=`<div class="ih" data-inbox-toggle role="button" tabindex="0"><span>${it.length?'▲ NEEDS YOU':'○ NOTHING NEEDS YOU'}</span><span class="dim">${sum}</span><span class="sp"></span>${SPEC?'':`<button class="nb" data-ideas title="ask the local model for improvement ideas for your most active projects (or /ideas PROJECT)">+ ideas</button>`}${notifyBtn()}<span class="dim">${it.length?(INBOX.closed?'show ▸':'hide ▾'):''}</span></div>`;
+  const picks=allowOncePicks();
+  if(picks.length>=2)h+=`<div class="ir k-all"><span class="tg">[ALL]</span><span class="nm">${picks.length} approvals waiting</span><span class="tx">allow each once — never always; any prompt that changed since this list was drawn is left for you</span><span class="bt"><button class="btn-ok" data-perm-all="once" data-ctl>allow all once</button></span></div>`;
   for(const i of it){
     if(i.k==='idea'||i.k==='building'||i.k==='failed'){
       const d=i.d,id=esc(d.id),open=INBOX.open===d.id;
@@ -1193,6 +1301,7 @@ $('#inbox').addEventListener('click',e=>{
   if(e.target.closest('[data-ideas]')){e.stopPropagation();ideasAsk('');return}
   const io=e.target.closest('[data-iopen]');if(io){e.stopPropagation();INBOX.open=INBOX.open===io.dataset.iopen?null:io.dataset.iopen;renderInbox();return}
   const idc=e.target.closest('[data-idec]');if(idc){e.stopPropagation();ideaDecide(idc.dataset.iid,idc.dataset.idec);return}
+  const pab=e.target.closest('[data-perm-all]');if(pab){e.stopPropagation();permAllOnce();return}
   const t=e.target.closest('[data-inbox-toggle],[data-ia],[data-ichat],[data-iseen]');if(!t)return;
   if(t.dataset.inboxToggle!==undefined){INBOX.closed=!INBOX.closed;LS.set('gv.inboxclosed',INBOX.closed?'1':'0');renderInbox();return}
   e.stopPropagation();
@@ -1201,7 +1310,7 @@ $('#inbox').addEventListener('click',e=>{
   if(t.dataset.ia)inboxBranch(t.dataset.ia,t.dataset.im,t.dataset.ip,t.dataset.ib,!!t.dataset.il);
 });
 $('#inbox').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset&&e.target.dataset.inboxToggle!==undefined)e.target.click()});
-function renderAll(){renderInbox();renderStats();renderChips();renderMachines();renderHeadless();renderPast();if(!$('#usep').classList.contains('off'))renderUsage();renderHwHud();renderHwBars();if(!$('#hwp').classList.contains('off'))renderHw();if(!$('#drvp').classList.contains('off'))renderDrives();renderCards();renderFeed();document.title=((S.machines||[]).some(m=>m.age>300||(m.services||[]).some(s=>s.state==='bad'))?'⚠ ':'')+(inboxItems().length?'('+inboxItems().length+') needs you · ':'')+'God View'}
+function renderAll(){renderInbox();renderStats();renderChips();renderMachines();renderPresence();renderHeadless();renderPast();if(!$('#usep').classList.contains('off'))renderUsage();renderHwHud();renderHwBars();if(!$('#hwp').classList.contains('off'))renderHw();if(!$('#drvp').classList.contains('off'))renderDrives();renderCards();renderFeed();document.title=((S.machines||[]).some(m=>m.age>300||(m.services||[]).some(s=>s.state==='bad'))?'⚠ ':'')+(inboxItems().length?'('+inboxItems().length+') needs you · ':'')+'God View'}
 const STALL_S=300;                                        // 'working' but its session has not changed for this long
 function quietOf(p){const s=info(p);return s&&s.updated?Math.max(0,(S.now*1000-s.updated)/1000):null}
 function stalled(p){if(stOf(p)!=='working'||activeKids(p))return false;const q=quietOf(p);return q!=null&&q>STALL_S}
@@ -1306,7 +1415,7 @@ function feedRows(events,audit,paneIds,ff){
 function overviewLines(o){
   const L=[],c=o.counts,n=o.agents;
   L.push({k:'now',cls:c.blocked?'bad':c.working?'work':'ok',text:c.blocked?`▲ ${c.blocked} waiting on you`:c.working?`◉ ${c.working} working`:'ALL QUIET',more:`${n} agent${n===1?'':'s'} on ${o.computers.length} computer${o.computers.length===1?'':'s'}`});
-  for(const m of o.computers)L.push({k:'pc',cls:m.stale?'bad':'ok',text:`${m.stale?'✕':'●'} ${m.name}`,more:`${m.stale?'silent '+m.age:m.local?'this computer':m.age+' ago'} · ${m.agents} agent${m.agents===1?'':'s'}${m.local||m.control?'':' · view only'}`});
+  for(const m of o.computers){const lv=m.level||(m.stale?'stale':'online');L.push({k:'pc',cls:lv==='stale'?'bad':lv==='lagging'?'work':'ok',text:`${lv==='stale'?'✕':lv==='lagging'?'◐':'●'} ${m.name}`,more:`${lv==='stale'?'silent '+m.age:lv==='lagging'?'lagging '+m.age:m.local?'this computer':m.age+' ago'} · ${m.agents} agent${m.agents===1?'':'s'}${m.local||m.control?'':' · view only'}`})}
   L.push({k:'mgr',cls:o.lease&&o.lease.holder?'ok':'',text:'manager',more:o.lease&&o.lease.holder?`${o.lease.holder}${o.lease.expires_in?' · lease '+o.lease.expires_in+'s':''}`:'none holding the lease'});
   if(o.git&&o.git.repos)L.push({k:'git',cls:o.git.dirty||o.git.ahead||o.git.behind?'work':'ok',text:'git',more:`${o.git.dirty} uncommitted · ${o.git.ahead} unpushed · ${o.git.behind} behind`});
   for(const l of o.loops||[])L.push({k:'loop',cls:l.paused?'bad':'work',text:'↻ '+l.name,more:l.paused?'paused':l.more});
@@ -1318,8 +1427,8 @@ function overviewLines(o){
 const FEED_FF=[['all','all'],['agents','agents'],['you','you'],['git','git']];
 function feedBadge(){return S.events.concat(S.audit||[]).filter(e=>e.t>(S.feedSeen||0)&&(e.kind!=='audit'||e.who!=='you')).length}
 function renderOverview(){
-  const c=counts(),ml=(S.machines||[]).map(m=>({name:m.machine,stale:m.age>90,age:ago(m.age),agents:m.panes.length+(m.discovered||[]).length,control:!!m.control,local:false}));
-  const loc=S.panes.filter(p=>!p.machine).length,computers=(S.herdr||loc?[{name:S.localName,stale:false,age:'',agents:loc,control:true,local:true}]:[]).concat(ml);
+  const c=counts(),ml=(S.machines||[]).map(m=>{const pr=presenceInfo(m,S.localName);return{name:m.machine,level:pr.level,stale:pr.level==='stale',age:ago(m.age),agents:m.panes.length+(m.discovered||[]).length,control:pr.control,local:false}});
+  const loc=S.panes.filter(p=>!p.machine).length,computers=(S.herdr||loc?[{name:S.localName,level:'online',stale:false,age:'',agents:loc,control:true,local:true}]:[]).concat(ml);
   const g=S.git&&S.git.machines?gitRepos(S.git):[],git={repos:g.length,dirty:g.filter(x=>x.r.dirty>0).length,ahead:g.filter(canPush).length,behind:g.filter(x=>x.r.behind>0).length};
   const loops=(S.loops||[]).filter(l=>l.active).map(l=>({name:(S.panes.find(p=>(l.machine?l.machine+'/'+l.pane:l.pane)===p.pane_id)?nameOf(S.panes.find(p=>(l.machine?l.machine+'/'+l.pane:l.pane)===p.pane_id)):l.pane),paused:l.paused,more:`${lk(l).n} · round ${Math.min(l.iter,l.max_rounds)}/${l.max_rounds} · ${l.phase} · ${hm(l.time_left)} left`}));
   const previews=(S.previews||[]).filter(p=>p.running).map(p=>({name:p.name,url:p.url,more:`${p.machine} · up ${hm(p.uptime||0)}${p.behind?' · '+p.behind+' newer commit'+(p.behind===1?'':'s'):''}`}));
@@ -1369,6 +1478,7 @@ function panel(open){const app=document.querySelector('.app');if(!narrow()){app.
 function select(id){
   S.sel=id;
   if(!id){tab('feed');renderCards();panel(false);return}
+  const dt=$('#d-text');if(dt)dt.value=draftFor(id).text;
   tab('agent');$('#d-err').textContent='';renderCards();refreshDrawer(true);panel(true);
 }
 const isShell=p=>!p.agent||p.agent==='shell';
@@ -1456,7 +1566,7 @@ async function refreshDrawer(force){
   const p=S.panes.find(x=>x.pane_id===S.sel);if(!p)return;
   const st=stOf(p),s=info(p)||{};
   $('#d-send').classList.toggle('rem',viewOnly(p));
-  const sh=isShell(p);$('#d-text').placeholder=sh?'type a command to run in this terminal  (Enter runs it, Shift+Enter newline)':'message this agent  (Enter sends, Shift+Enter newline)';
+  const sh=isShell(p),dd=draftFor(p.pane_id);$('#d-text').placeholder=(dd.by&&!dd.text?'':(dd.by&&!dd.pending?'draft from '+draftByLabel(dd.by)+' · ':''))+(sh?'type a command to run in this terminal  (Enter runs it, Shift+Enter newline)':'message this agent  (Enter sends, Shift+Enter newline)');
   if(sh&&refreshDrawer.shp!==p.pane_id){$('#d-conf').checked=false}
   if(!sh&&refreshDrawer.shp&&refreshDrawer.shp!==p.pane_id&&refreshDrawer.shs){$('#d-conf').checked=true}
   refreshDrawer.shp=p.pane_id;refreshDrawer.shs=sh;
@@ -1534,8 +1644,8 @@ async function sendMsg(){
   $('#d-err').textContent='';
   if(isShell(p)&&!await askShell(p,t))return;
   if(!isShell(p)&&$('#d-conf').checked&&!await ask({title:'Send message',who:'to '+nameOf(p)+' · '+p.pane_id+(stOf(p)!=='idle'?' · currently '+stOf(p):''),text:t,label:'Send',tone:'working'}))return;
-  const r=await post('send_prompt',{pane:S.sel,text:t});
-  if(r.ok){$('#d-text').value='';toast('sent');setTimeout(poll,800)}
+  const pane=S.sel,r=await post('send_prompt',{pane,text:t});
+  if(r.ok){if(S.sel===pane)$('#d-text').value='';draftSet(pane,'');toast('sent');setTimeout(poll,800)}
   else $('#d-err').textContent=r.status===409&&r.d.blocked?'agent is waiting on a permission prompt — answer it first':(r.d.error||'send failed');
 }
 async function perm(pane,choice,sig){
@@ -1545,6 +1655,28 @@ async function perm(pane,choice,sig){
   const r=await post('permission',{pane,choice,sig});
   toast(r.ok?(choice==='once'?'allowed once':'rejected'):(r.d.error||'could not answer'));
   setTimeout(poll,600);
+}
+/* every waiting approval that can be answered once together (never questions, trust prompts, view-only panes, or prompts with no readable highlight) */
+function allowOncePicks(){
+  const out=[];
+  S.panes.forEach(p=>{
+    if(stOf(p)!=='blocked'||viewOnly(p))return;
+    const pr=S.prompts[p.pane_id];
+    if(pr&&pr.sig&&allowOnceOk(pr))out.push({pane:p.pane_id,sig:pr.sig,p,pr});
+  });
+  return out;
+}
+async function permAllOnce(){
+  if(SPEC)return;
+  const picks=allowOncePicks();
+  if(picks.length<2){toast('nothing to allow together right now');return}
+  const text=picks.map(x=>nameOf(x.p)+' · '+x.pane+'\n  '+(x.pr.summary||'')).join('\n\n');
+  if(!await ask({title:`Allow all ${picks.length} once?`,who:'each one is allowed once, never always. A prompt that changed since this list was drawn is left for you to review.',text,label:'Allow all once',tone:'done'}))return;
+  const r=await post('permission_all',bulkOnceItems(picks));
+  const res=(r.d&&r.d.result)||{},n=(res.answered||[]).length,f=res.failed||[];
+  toast(n?`allowed ${n} once${f.length?` · ${f.length} left for you`:''}`:((f[0]||{}).error||(r.d&&r.d.error)||'could not allow them'));
+  if(n&&f.length)setTimeout(()=>toast('left for you: '+f.map(x=>x.pane).join(', ')),3300);
+  S.prompts={};setTimeout(poll,500);
 }
 
 /* ---------- interaction ---------- */
@@ -1628,6 +1760,7 @@ async function boxGo(){
 }
 $('#d-go').onclick=sendMsg;
 $('#d-text').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendMsg()}});
+$('#d-text').addEventListener('input',()=>{if(S.sel&&!SPEC){draftSet(S.sel,$('#d-text').value)}});
 document.addEventListener('keydown',e=>{
   if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'&&!modalOpen){e.preventDefault();pal.classList.contains('on')?palClose():palOpen('');return}
   if(CHAT.on||QS.on||$('#qref').classList.contains('on'))return;                                   // the chat view and quick start own the keyboard while open
@@ -2471,6 +2604,7 @@ function chatOpen(paneId){
   const p=S.panes.find(x=>x.pane_id===paneId);if(!p){toast('no such agent');return}
   if(isShell(p)){termOpen(paneId);return}
   Object.assign(CHAT,{on:true,pane:paneId,next:null,msgs:[],pend:[],err:'',more:false});
+  const ci=$('#chat-in'),dd=draftFor(paneId);ci.value=dd.text;ci.placeholder=(dd.by&&!dd.pending?'draft from '+draftByLabel(dd.by)+' · ':'')+'message  (Enter sends · Shift+Enter newline · Esc closes)';ci.style.height='';if(ci.value)chatGrow();
   $('#chat').classList.add('on');$('#chat-log').innerHTML='<div class="cwk">reading the conversation<i>▌</i></div>';$('#chat-e').textContent='';
   chatHead();chatPoll();setTimeout(()=>{if(!SPEC&&!viewOnly(p))$('#chat-in').focus()},30);
 }
@@ -2548,7 +2682,7 @@ async function chatSend(){
   CHAT.busy=true;$('#chat-e').textContent='';
   const r=await post('send_prompt',{pane:p.pane_id,text:t});
   CHAT.busy=false;
-  if(r.ok){inp.value='';chatGrow();CHAT.pend.push({text:t,t:Date.now()});chatRender();clearTimeout(CHAT.timer);CHAT.timer=setTimeout(chatPoll,700);setTimeout(poll,800)}
+  if(r.ok){inp.value='';chatGrow();draftSet(p.pane_id,'');CHAT.pend.push({text:t,t:Date.now()});chatRender();clearTimeout(CHAT.timer);CHAT.timer=setTimeout(chatPoll,700);setTimeout(poll,800)}
   else $('#chat-e').textContent=r.status===409&&r.d.blocked?'it is waiting on a permission prompt: answer it first':(r.d.error||'send failed');
 }
 function chatGrow(){const i=$('#chat-in');i.style.height='auto';i.style.height=Math.min(i.scrollHeight+2,window.innerHeight*.4)+'px'}
@@ -2559,7 +2693,7 @@ $('#chat-jump').onclick=()=>jumpTo(CHAT.pane);
 $('#chat-term').onclick=()=>{const id=CHAT.pane;chatClose();termOpen(id)};
 $('#chat-esc').onclick=async()=>{const p=chatPane();if(!p||SPEC)return;const r=await sendInterrupt(p);toast(r.ok?'esc sent':'interrupt failed');setTimeout(poll,600)};
 $('#chat-take').onclick=()=>{const p=chatPane();const d=p&&S._disc[p.pane_id];if(d&&d.session)resumeSession(d.session)};
-$('#chat-in').addEventListener('input',chatGrow);
+$('#chat-in').addEventListener('input',()=>{chatGrow();if(CHAT.on&&CHAT.pane&&!SPEC)draftSet(CHAT.pane,$('#chat-in').value)});
 $('#chat-in').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();chatSend()}});
 $('#chat').addEventListener('keydown',e=>{if(e.key==='Escape'&&!modalOpen){e.stopPropagation();e.preventDefault();chatClose()}},true);
 $('#chat-log').addEventListener('click',e=>{const b=e.target.closest('.copy');if(b){const c=b.parentElement.querySelector('code');try{navigator.clipboard.writeText(c?c.textContent:'');toast('copied')}catch{}}});
@@ -3451,7 +3585,7 @@ function posCmd(force){
   if(!n||!p||$('#hero').offsetHeight<60){ncmdClose();return}
   const sig=[stOf(p),(S.prompts[p.pane_id]||{}).sig,SPEC,Math.floor((sinceOf(p)||0)/30)].join('|');
   if(force||sig!==ncSig){
-    const keep=$('#nc-in')?$('#nc-in').value:'',had=document.activeElement&&document.activeElement.id==='nc-in';
+    const keep=$('#nc-in')?$('#nc-in').value:draftFor(p.pane_id).text,had=document.activeElement&&document.activeElement.id==='nc-in';
     ncmd.innerHTML=ncmdBody(p);ncSig=sig;ncmd.style.setProperty('--tone','rgb('+(COL[stOf(p)]||COL.unknown)+')');
     const i=$('#nc-in');if(i&&keep){i.value=keep;if(had)i.focus()}
   }
@@ -3477,6 +3611,7 @@ ncmd.addEventListener('click',e=>{
   else if(t.id==='nc-ren')renameAgent(S.cmd)
   else if(t.id==='nc-term'){const id=S.cmd;ncmdClose();termOpen(id)}
 });
+ncmd.addEventListener('input',e=>{if(e.target&&e.target.id==='nc-in'&&S.cmd&&!SPEC)draftSet(S.cmd,e.target.value)});
 ncmd.addEventListener('keydown',e=>{
   e.stopPropagation();
   if(e.key==='Enter'&&e.target.id==='nc-in'){e.preventDefault();ncmdSend()}
@@ -3651,7 +3786,7 @@ async function renderMgr(force){
   h+=L.holder?`<div class="kv"><span>holder</span><b>${esc(L.holder)}</b></div><div class="kv"><span>expires in</span>${fmtT(L.expires_in)}</div><div class="kv"><span>caps</span>${esc((L.caps||[]).join(' · '))}</div>${L.note?`<div class="kv"><span>note</span>${esc(L.note)}</div>`:''}<div data-ctl style="margin-top:6px"><button id="m-rev" class="btn-no">revoke manager</button></div>`:'<div class="muted">no agent is managing right now.</div>';
   h+=`<div class="sec">policy</div><label class="cf" data-ctl><input type="checkbox" id="m-app" ${L.approve_granted?'checked':''}> manager may answer permission prompts (once / reject only)</label><div class="muted">${L.approve_granted?'approvals ON':'approvals OFF: a manager can read, message and interrupt only'}</div>`;
   h+=`<div class="sec">hand it to any agent</div><div class="muted">1. give it the key in <b>agent.key</b> (godView folder)<br>2. point it at <b>${esc(origin)}/agent.md</b> (or give it the <b>godctl</b> CLI / MCP server)</div><pre class="code" id="m-prompt">${esc(starter)}</pre><div data-ctl><button id="m-copy">copy prompt</button></div>`;
-  h+='<div class="sec">machines</div>'+(S.machines.length?S.machines.map(m=>`<div class="kv"><span>${esc(short(m.machine,14))}</span>${m.age>90?'<b style="color:var(--blocked)">stale</b>':'live'} · ${m.panes.length+(m.discovered||[]).length} agents · ${m.control?'<span style="color:var(--working)">control on</span>':'observer-only'} · ${ago(m.age)} ago</div>`).join(''):'<div class="muted">only this machine so far.</div>');
+  h+='<div class="sec">machines</div>'+(S.machines.length?S.machines.map(m=>{const pr=presenceInfo(m,S.localName);return`<div class="kv"><span>${esc(short(m.machine,14))}</span><span class="pdot p-${pr.level}"></span> ${esc(presenceText(pr,ago))} · ${m.panes.length+(m.discovered||[]).length} agents · ${pr.control?'<span style="color:var(--working)">control on</span>':'observer-only'}</div>`}).join(''):'<div class="muted">only this machine so far.</div>');
   h+=`<div class="muted">to add one: on this hub run <b>./godctl bundle reporter</b>, copy the .tgz and <b>beacon.key</b> to that computer (needs Python 3; herdr optional), then run:</div><pre class="code">GODVIEW_URL=http://&lt;hub address&gt;:8787 GODVIEW_KEY=$(cat beacon.key) ./godctl beacon --machine NAME [--allow-control]</pre><div class="muted"><b>--allow-control</b> lets people at the hub message or interrupt agents on that computer. Leave it off for read-only.</div>`;
   h+='<div class="sec">project folders</div><div class="muted">Projects are found by themselves in every folder OpenCode, Claude Code and Codex have been used in. Add a folder here to search it as well, for example ~/Projects. On another machine this applies only if its reporter runs with <b>--allow-control</b>.</div>';
   for(const mn of (rt&&rt.machines)||[]){

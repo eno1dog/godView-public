@@ -855,11 +855,15 @@ def health(machines, controllers, cfg, now=None):
         if name in cfg["skip"]:
             continue
         age = m.get("age") or 0
-        if age > 90:
-            out.append(("bad", f"{short(cfg, name)}: not reporting for {ago(age)} (asleep, off, or its reporter stopped)"))
+        lvl = gvtools.presence_level(m)
+        extra = "" if m.get("control") else " · view only (reporter lacks --allow-control)"
+        if lvl == "stale":
+            out.append(("bad", f"{short(cfg, name)}: not reporting for {ago(age)} (asleep, off, or its reporter stopped){extra}"))
+        elif lvl == "lagging":
+            tools = [t for t, v in (m.get("tools") or {}).items() if v.get("installed") and t in AGENT_TOOLS]
+            out.append(("warn", f"{short(cfg, name)}: lagging · last report {ago(age)} ago · {', '.join(tools) or 'no agents installed'}{extra}"))
         else:
             tools = [t for t, v in (m.get("tools") or {}).items() if v.get("installed") and t in AGENT_TOOLS]
-            extra = "" if m.get("control") else " · view only (reporter lacks --allow-control)"
             out.append(("ok", f"{short(cfg, name)}: reporting · herdr {m.get('herdr_version')} · {', '.join(tools) or 'no agents installed'}{extra}"))
         for s in m.get("services") or []:
             lvl = {"ok": "ok", "warn": "warn"}.get(s.get("state"), "bad")
@@ -931,13 +935,24 @@ def shared_out(state, hub, live, now, sent):
         for i in state.get("hidden") or []:
             if i in live and i not in (hub.get("hidden") or {}) and cwds.get(i) in (None, "", live[i]):
                 hidden.setdefault(i, live[i])
-    return {k: v for k, v in (("opened", opened), ("hidden", hidden)) if v}
+    hubd = hub.get("drafts") or {}
+    drafts = {}
+    for i, t in (state.get("draft_out") or {}).items():
+        if i in live:
+            was = (hubd.get(i) or {}).get("text", "") if isinstance(hubd.get(i), dict) else ""
+            if was != t:
+                drafts[i] = t
+    out = {k: v for k, v in (("opened", opened), ("hidden", hidden), ("drafts", drafts)) if v}
+    if drafts:
+        out["by"] = "gv"
+    return out
 
 
 def shared_in(state, hub, live):
-    """Take over what the hub says was read and hidden, for the sessions there are. What was changed here and isn't sent yet stays.
+    """Take over what the hub says was read, hidden and half-written, for the sessions there are. What was changed here and isn't sent yet stays.
     Returns whether anything changed."""
-    was = json.dumps([state.get(k) for k in ("opened", "hidden", "hidden_cwd", "shared")], sort_keys=True)
+    keys = ("opened", "hidden", "hidden_cwd", "drafts", "shared")
+    was = json.dumps([state.get(k) for k in keys], sort_keys=True)
     clear, theirs, opened = float(hub.get("cleared") or 0), hub.get("opened") or {}, dict(state.get("opened") or {})
     for i in live:
         t = max(clear, float(theirs.get(i) or 0))
@@ -948,8 +963,29 @@ def shared_in(state, hub, live):
     cwds.update({i: want[i] for i in live if want.get(i) is not None})
     state["opened"], state["hidden_cwd"] = opened, cwds
     state["hidden"] = [i for i in state.get("hidden") or [] if i not in live] + [i for i in live if want.get(i) is not None]
+    hd = hub.get("drafts") or {}
+    state["drafts"] = {i: {k: hd[i].get(k) for k in ("text", "by", "rev")} for i in live
+                       if isinstance(hd.get(i), dict) and isinstance(hd[i].get("text"), str)}
     state["shared"] = True
-    return was != json.dumps([state.get(k) for k in ("opened", "hidden", "hidden_cwd", "shared")], sort_keys=True)
+    return was != json.dumps([state.get(k) for k in keys], sort_keys=True)
+
+
+def draft_text(state, rid):
+    """What was half written for this session: what was typed here and not sent yet, else what the hub has from another screen."""
+    out = state.get("draft_out") or {}
+    if rid in out:
+        return out[rid] or ""
+    d = (state.get("drafts") or {}).get(rid)
+    return d.get("text", "") if isinstance(d, dict) else ""
+
+
+def draft_note(state, rid):
+    """'draft from the phone' and the like, when another screen left these words and they are still here."""
+    d = (state.get("drafts") or {}).get(rid)
+    if not isinstance(d, dict) or not d.get("text") or rid in (state.get("draft_out") or {}):
+        return ""
+    by = d.get("by")
+    return "draft from " + ("the phone" if by == "phone" else ("the app" if by and by != "gv" else "the web page"))
 
 
 def forget_session_state(state, rid):
@@ -957,9 +993,9 @@ def forget_session_state(state, rid):
     for name in ("hidden", "unhidden"):
         if name in state:
             state[name] = [x for x in (state.get(name) or []) if x != rid]
-    for name in ("hidden_cwd", "later_cwd", "later_ids", "later", "opened"):
+    for name in ("hidden_cwd", "later_cwd", "later_ids", "later", "opened", "draft_out", "drafts"):
         if isinstance(state.get(name), dict):
-            state[name].pop(rid, None)
+            state.get(name).pop(rid, None)
 
 
 class Paste(str):
@@ -1126,6 +1162,7 @@ class App:
             self.msg = f"the {p} unlocks at level {gvtools.PET_UNLOCKS[p]} (you're level {lvl}) · /pet shows how to get there"
             return
         self.state["pet"] = p
+        gvtools.journal_add(self.state, f"switched to the {p}" if p != "off" else "pet turned off", "pet")
         gvtools.save_state(self.state)
         self.msg = "pet: off" if p == "off" else f"pet: {p} · / pet … picks another"
 
@@ -1534,17 +1571,41 @@ class App:
             return s["move"], now - s["t"]
         return None
 
+    def pet_why_now(self, now):
+        """Why the pet feels the way it does right now, from the same things gv draws it from."""
+        rows = getattr(self, "rows", None) or []
+        blocked = sum(1 for r in rows if r.get("status") == "blocked")
+        working = sum(1 for r in rows if r.get("status") == "working")
+        ev = self.pet_event[0] if now < self.pet_event[1] else None
+        quiet = now - getattr(self, "last_busy", now) > 3600
+        hour = time.localtime(now).tm_hour
+        if blocked:
+            mood = "blocked"
+        elif now < getattr(self, "cheer_until", 0):
+            mood = "cheer"
+        elif working:
+            mood = "working"
+        elif ev in ("dance", "hide"):
+            mood = ev
+        elif quiet and getattr(self, "last_busy", 0):
+            mood = "sleep"
+        else:
+            mood = "yawn" if hour < 6 else "idle"
+        return gvtools.pet_why(mood, blocked, working)
+
     def show_pet(self):
         look = {"head": self.C["accent"], "bar": self.C["ok"], "accent": self.C["warn"], "meta": self.C["dim"], "plain": 0}
         h, w = self.scr.getmaxyx()
-        self.pager("/pet", [(t, look.get(k, 0)) for t, k in gvtools.pet_card(self.state, min(70, w - 6))])
+        self.pager("/pet", [(t, look.get(k, 0)) for t, k in gvtools.pet_card(self.state, min(70, w - 6), why=self.pet_why_now(time.time()))])
 
     def name_pet(self, name):
         name = re.sub(r"[^\w .'-]", "", name or "").strip()[:20]
         if name:
             self.state["pet_name"] = name
+            gvtools.journal_add(self.state, f"named {name}", "name")
         else:
             self.state.pop("pet_name", None)
+            gvtools.journal_add(self.state, "name cleared", "name")
         gvtools.save_state(self.state)
         self.msg = f"your {self.state.get('pet', 'cat')} is called {name}" if name else "pet name cleared"
 
@@ -1692,6 +1753,10 @@ class App:
             if out:
                 new = self.state.get("share_out") or {}           # what changed while it was on its way still has to go
                 self.state["share_out"] = {k: v for k, v in new.items() if k not in out.get("hidden", {}) or out["hidden"][k] != v}
+                sentd = out.get("drafts") or {}
+                if sentd:
+                    cur = self.state.get("draft_out") or {}
+                    self.state["draft_out"] = {k: v for k, v in cur.items() if k not in sentd or sentd[k] != v}
             if shared_in(self.state, hub, live) or out:
                 gvtools.save_state(self.state)
 
@@ -2428,21 +2493,27 @@ class App:
         for name in self.machine_names():
             m = info.get(name, {})
             mine = [r for r in allrows if r["machine"] == name]
-            alive = name == self.hub_name or (m.get("age") or 0) <= 90
-            parts = [("● " if alive else "✕ ", self.C["ok"] if alive else self.C["bad"]), (f"{short(self.cfg, name):<8}", self.C["white"])]
+            local = name == self.hub_name
+            lvl = gvtools.presence_level(m, local=local)
+            glyph, col = {"online": ("● ", self.C["ok"]), "lagging": ("◐ ", self.C["warn"]), "stale": ("✕ ", self.C["bad"])}[lvl]
+            parts = [(glyph, col), (f"{short(self.cfg, name):<8}", self.C["white"])]
             need = sum(1 for r in mine if r["status"] == "blocked")
             work = sum(1 for r in mine if r["status"] == "working")
             rest = len(mine) - need - work
             parts += [(f"!{need} " if need else "   ", self.C["bad"]), (f"●{work} " if work else "   ", self.C["warn"]), (f"○{rest:<3}", self.C["dim"])]
             bad = [x for x in (m.get("services") or []) if x.get("state") not in ("ok", None)]
-            if not alive:
-                parts.append((f" not reporting for {ago(m.get('age') or 0)}", self.C["bad"]))
+            if lvl == "stale":
+                parts.append((f" stale · not reporting for {ago(m.get('age') or 0)}", self.C["bad"]))
+            elif lvl == "lagging":
+                parts.append((f" lagging · last report {ago(m.get('age') or 0)} ago", self.C["warn"]))
             elif bad:
                 parts.append((f" {bad[0].get('name')}: {bad[0].get('text')}", self.C["bad"]))
             else:
-                tools = [t for t, v in (m.get("tools") or (self.machines.get("local_tools") if name == self.hub_name else {}) or {}).items()
+                tools = [t for t, v in (m.get("tools") or (self.machines.get("local_tools") if local else {}) or {}).items()
                          if v.get("installed") and t in AGENT_TOOLS]
                 parts.append((" " + " ".join(BADGE.get(t, t[0].upper()) for t in tools), self.C["dim"]))
+            if not local and not m.get("control"):
+                parts.append((" · view only", self.C["dim"]))
             out.append(parts)
         return out
 
@@ -2451,7 +2522,8 @@ class App:
                 ("/", "every command, session and project (like ⌘K in God View)"),
                 ("+", "new project: a name, Enter (m / a change machine / agent)"), ("N", "new session in a project"), ("w", "next thing that needs you (oldest waiting first, then • new)"),
                 ("-", "back into the session you were last in"), ("r", "rename the session"),
-                ("y / n", "yes / no to the highlighted request, once its full text has been on screen (or read with v); n means nothing else"), ("1-9 / t", "pick an answer to a question / type your own"),
+                ("y / n", "yes / no to the highlighted request, once its full text has been on screen (or read with v); n means nothing else"),
+                ("Y", "allow once every waiting approval together · asks first and lists each one, never always"), ("1-9 / t", "pick an answer to a question / type your own"),
                 ("v", "read the whole request and its screen"), ("a", "more answer choices"),
                 ("space", "peek at its latest screen"), ("d", "what it changed (git diff in its folder)"), ("s", "stop it (Esc)"),
                 ("m", "send it a message"), ("x", "close it"), ("O", "pop out every waiting session"),
@@ -2846,6 +2918,52 @@ class App:
         t = rows[self.sel]
         self.msg += f" · next: {display_name(t)} ({short(self.cfg, t['machine'])})" + (f" · {len(left)} waiting" if len(left) > 1 else "")
 
+    def allow_all_rows(self):
+        """Waiting approvals that can be allowed once together: not questions, trust prompts or view-only panes. The hub
+        re-checks each one (including that the highlight is readable) and leaves changed ones for you."""
+        with self.lock:
+            rows = [dict(r) for r in self.rows]
+        return [r for r in rows if ask_kind(r) == "approval" and (r.get("ask") or {}).get("sig")
+                and gvtools.allow_once_ok(r.get("ask"), readable=False)]
+
+    def do_allow_all(self):
+        """Y: allow once every waiting approval together, after a card lists each one. Never always; the hub re-checks
+        each prompt is still exactly the one shown (same sig) and leaves any that changed for you."""
+        rows = self.allow_all_rows()
+        if len(rows) < 2:
+            self.msg = "only one approval is waiting: y answers it" if rows else "nothing to allow together right now"
+            return
+        lines = [("", 0), (f"Allow all {len(rows)} once? Each one is allowed just this once, never always.", self.C["white"])]
+        for r in rows:
+            said = " · ".join(str(x) for x in ((r.get("ask") or {}).get("summary") or [])).replace("\n", " ")
+            lines.append((f"  {display_name(r)} ({short(self.cfg, r['machine'])}) · {said}"[:72], 0))
+        lines += [("", 0), ("anything that changed since this list was drawn is left for you", self.C["dim"]),
+                  ("⏎ allow them · esc cancel", self.C["accent"])]
+        if not self.confirm_card("allow all once", lines):
+            self.msg = "nothing allowed"
+            return
+        items = [{"pane": r["id"], "sig": (r.get("ask") or {}).get("sig")} for r in rows]
+        try:
+            d = self.hub.act("permission_all", {"items": items})
+        except HubError as e:
+            self.msg = f"could not allow them: {e}"
+            return
+        res = (d or {}).get("result") or {}
+        answered, failed = res.get("answered") or [], res.get("failed") or []
+        if answered:
+            with self.lock:
+                for x in self.rows:
+                    if x["id"] in answered:
+                        x["status"], x["ask"] = "working", None
+            try:
+                self.pet_award("answered", quick=True)
+            except Exception:
+                pass
+        if answered:
+            self.msg = f"allowed {len(answered)} once" + (f" · {len(failed)} left for you: " + ", ".join(display_name(r) for r in rows if r["id"] in {f.get("pane") for f in failed}) if failed else "")
+        else:
+            self.msg = (failed[0].get("error") if failed else "") or "could not allow them"
+
     def do_quick(self, r, choice):
         """y / n straight from the list: the request is on screen in full, and the hub refuses if it changed since."""
         opts = r["ask"].get("options") or []
@@ -2945,9 +3063,18 @@ class App:
             self.msg = "it's asking a question: 1-9 picks an answer, t types one (v reads it)"
             return
         unsent = self.__dict__.setdefault("unsent", {})          # the note of an agent that opened with a question
-        buf, note, sent = unsent.get(r["id"], ""), "", 0
-        if buf:
+        with SHARE_LOCK:
+            carried, origin = draft_text(self.state, r["id"]), draft_note(self.state, r["id"])
+        buf, note, sent = unsent.get(r["id"]) or carried, "", 0
+        if buf and r["id"] in unsent:
             note = "its note is ready: once it asks nothing more above, enter sends it · ⌃u drops it"
+        elif origin:
+            note = f"{origin} · enter sends · ⌃u drops it"
+        rid_ = r["id"]
+
+        def hold():
+            with SHARE_LOCK:
+                self.state.setdefault("draft_out", {})[rid_] = buf
         self.scr.timeout(1000 // FPS)
         set_cursor(1)
         try:
@@ -2981,6 +3108,7 @@ class App:
                 except curses.error:
                     continue
                 if k == "\x1b":
+                    hold()
                     return
                 if k in ("\n", "\r", curses.KEY_ENTER):
                     if not buf.strip():
@@ -2995,6 +3123,7 @@ class App:
                         self.hub.act("send_prompt", {"pane": cur["id"], "text": buf})
                         sent, note, buf = sent + 1, "sent ✓ · watching it answer · type more or esc", ""
                         unsent.pop(r["id"], None)
+                        hold()
                         self.msg = "sent"
                         self.mark_opened(cur)
                         self.pet_award("reply")
@@ -3002,11 +3131,14 @@ class App:
                         note = f"not sent: {e}"
                 elif k in (curses.KEY_BACKSPACE, "\x7f", "\b"):
                     buf, note = buf[:-1], ""
+                    hold()
                 elif k == "\x15":
                     buf, note = "", ""
                     unsent.pop(r["id"], None)
+                    hold()
                 elif isinstance(k, str) and k.isprintable():
                     buf, note = buf + k, ""
+                    hold()
         finally:
             set_cursor(0)
 
@@ -4806,6 +4938,7 @@ class App:
             ("usage", "", "plan limits, today, the busy chart, tokens by machine and agent · /usage claude, /usage codex, /usage opencode, /usage studio …", lambda: self.do_usage("")),
             ("stop", "s", "press Esc in it: stop what it is doing", lambda: r and self.do_stop(r)),
             ("redirect", "", "stop it, then give it new instructions", lambda: r and self.do_stop(r, then_message=True)),
+            ("allow all once", "Y", "allow once every waiting approval together (never always) · asks first, lists each one", self.do_allow_all),
             ("approve", "y", "yes to its waiting request", lambda: r and ask_kind(r) == "approval" and self.do_quick(r, "once")),
             ("reject", "", "no to its waiting request", lambda: r and ask_kind(r) == "approval" and self.do_quick(r, "reject")),
             ("answer", "a", "more answer choices", lambda: r and self.do_answer(r)),
@@ -5013,6 +5146,8 @@ class App:
                 self.do_quick(r, "reject")
         elif k == "n":
             self.msg = "n only ever means no · N starts a new session · + a new project"
+        elif k == "Y":
+            self.do_allow_all()
         elif k == "N":
             self.do_new(near=r)
         elif k == "w":

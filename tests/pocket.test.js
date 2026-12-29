@@ -20,10 +20,27 @@ assert.strictEqual(k('a', {metaKey: true}), null);
 assert.strictEqual(k('é', {altKey: true}), null);
 
 // ---- read and hidden, shared through the hub ----
-const {sharedMerge, sharedBack} = new Function(block('shared') + '; return {sharedMerge, sharedBack};')();
-assert.deepStrictEqual(sharedMerge({opened: {a: 5, b: 9}, cleared: 3}, {opened: {a: 7, b: 2, c: 1}, hidden: {a: '/x', b: '/y'}, cleared: 1}, {hidden: {a: null, d: '/z'}}),
-  {opened: {a: 7, b: 9, c: 1}, hidden: {b: '/y', d: '/z'}, cleared: 3});
-assert.deepStrictEqual(sharedBack({hidden: {a: null}}, {cleared: 4, opened: {b: 1}, hidden: {a: '/x', c: '/y'}}), {cleared: 4, opened: {b: 1}, hidden: {a: null, c: '/y'}});
+const {sharedMerge, sharedBack, draftPick} = new Function(block('shared') + '; return {sharedMerge, sharedBack, draftPick};')();
+assert.deepStrictEqual(sharedMerge({opened: {a: 5, b: 9}, cleared: 3}, {opened: {a: 7, b: 2, c: 1}, hidden: {a: '/x', b: '/y'}, cleared: 1, drafts: {a: {text: 'hi', by: 'gv', rev: 2}}}, {hidden: {a: null, d: '/z'}}),
+  {opened: {a: 7, b: 9, c: 1}, hidden: {b: '/y', d: '/z'}, drafts: {a: {text: 'hi', by: 'gv', rev: 2}}, cleared: 3});
+assert.deepStrictEqual(sharedBack({hidden: {a: null}, drafts: {a: 'new'}}, {cleared: 4, opened: {b: 1}, hidden: {a: '/x', c: '/y'}, drafts: {b: 'old', a: 'mine'}}), {cleared: 4, opened: {b: 1}, hidden: {a: null, c: '/y'}, drafts: {b: 'old', a: 'new'}});
+assert.deepStrictEqual(draftPick('a', '', {a: {text: 'from gv', by: 'gv', rev: 1}}, {}), {text: 'from gv', by: 'gv'});
+assert.deepStrictEqual(draftPick('a', 'typed here', {a: {text: 'from gv', by: 'gv', rev: 1}}, {}), {text: 'typed here', by: '', local: true});
+assert.deepStrictEqual(draftPick('a', 'typed here', {a: {text: 'from gv', by: 'gv', rev: 1}}, {drafts: {a: 'sending'}}), {text: 'sending', by: '', pending: true});
+assert.deepStrictEqual(draftPick('b', '', {}, {}), {text: '', by: ''});
+
+// ---- decide-once triage: what "allow all once" may include ----
+const {allowOnceOk, bulkOnceItems} = new Function(block('triage') + '; return {allowOnceOk, bulkOnceItems};')();
+const prom = (extra = {}) => ({summary: ['Bash command', 'ls'], options: ['Allow once', 'Allow always', 'Reject'], selected: 0, sig: 's1', ...extra});
+assert.strictEqual(allowOnceOk(prom()), true);
+assert.strictEqual(allowOnceOk(prom({options: ['Allow once', 'Reject']})), true);
+assert.strictEqual(allowOnceOk(prom({kind: 'question'})), false);
+assert.strictEqual(allowOnceOk(prom({selected: null})), false);
+assert.strictEqual(allowOnceOk(prom({options: ['Allow always', 'Reject']})), false);
+assert.strictEqual(allowOnceOk(prom({summary: ['Codex asks whether to trust this folder']})), false);
+assert.strictEqual(allowOnceOk(prom({labels: ['Trust this folder', 'No']})), false);
+assert.strictEqual(allowOnceOk(null), false);
+assert.deepStrictEqual(bulkOnceItems([{id: 'w1:p1', sig: 'a'}, {id: 'box/w2:p2', sig: 'b'}]), {items: [{pane: 'w1:p1', sig: 'a'}, {pane: 'box/w2:p2', sig: 'b'}]});
 
 // ---- markdown: everything escaped first, links only http(s), code never interpreted ----
 const {mdHtml} = new Function(block('md') + '; return {mdHtml};')();

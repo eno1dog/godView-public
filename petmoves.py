@@ -242,3 +242,21 @@ def alone(now, ahead=0):
     rng = random.Random(slot)
     name, start = rng.choice(ALONE), slot * EVERY + rng.randrange(NOT_BEFORE, EVERY - 10)
     return (name, start) if start - ahead <= now < start + MOVES[name][0] else None
+
+
+def why_line(mood, blocked=0, working=0):
+    """One sentence saying why the pet feels as it does right now. The same words on every screen."""
+    blocked, working = max(0, int(blocked or 0)), max(0, int(working or 0))
+    if mood == "blocked":
+        return f"{blocked} agent{'s' if blocked != 1 else ''} waiting on your answer" if blocked else "something needs your answer"
+    if mood == "working":
+        return f"{working} agent{'s' if working != 1 else ''} working right now" if working else "an agent is working"
+    if mood in ("cheer", "dance"):
+        return "something good just happened"
+    if mood == "hide":
+        return "a test failed on a screen"
+    if mood == "sleep":
+        return "all quiet for over an hour"
+    if mood == "yawn":
+        return "it is late on your clock"
+    return "nothing is waiting and nothing is working"
