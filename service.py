@@ -1,4 +1,4 @@
-"""Install the God View reporter (beacon) or the controller runner so it starts by itself and restarts if it stops. Standard library only.
+"""Install the God View hub, reporter (beacon) or the controller runner so it starts by itself and restarts if it stops. Standard library only.
 
 macOS: a LaunchAgent that runs at login and is kept alive. Linux: a systemd user unit, plus lingering so it also starts at boot
 without anyone logging in. Used by `godctl install`; the file generation is separate from loading it so it can be tested.
@@ -6,12 +6,14 @@ without anyone logging in. Used by `godctl install`; the file generation is sepa
 import os
 import plistlib
 import shlex
+import socket
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-ROLES = {"beacon", "runner", "tunnel"}
+ROLES = {"hub", "beacon", "runner", "tunnel"}
+HUB_PORT = 8787
 
 
 def label(role):
@@ -44,11 +46,16 @@ def render(role, *, system, home, python, here, url, key_file, **opts):
         if not (opts.get("ssh_user") and opts.get("hosts") and opts.get("target")):
             raise ValueError("a tunnel needs --ssh-user, --hosts (comma separated, home-network address first) and --hub-target IP:PORT")
         # a background /bin/sh may not read ~/Desktop or ~/Documents on macOS, so the script lives in a plain folder (install() copies it there)
-        args = ["/bin/sh", f"{home}/.local/share/godview/godview-tunnel", opts["ssh_user"], str(opts.get("port", 18787)), opts["target"], *opts["hosts"]]
+        args = ["/bin/sh", f"{home}/.local/share/godview/godview-tunnel", opts["ssh_user"], str(opts.get("port") or 18787), opts["target"], *opts["hosts"]]
+    elif role == "hub":
+        args = [python, os.path.join(here, "server.py"), "--port", str(opts.get("port") or HUB_PORT)] + (["--bind", opts["bind"]] if opts.get("bind") else []) + (["--auth"] if opts.get("auth") else [])
     else:
         args = [python, os.path.join(here, "godctl")] + command_args(role, **{k: v for k, v in opts.items() if k in ("machine", "scans", "max_repos", "allow_control", "allow_create", "dry_run")})
     path_env = ":".join([f"{home}/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"])
     env = {"GODVIEW_URL": url, "GODVIEW_KEY_FILE": key_file, "PATH": path_env} if role != "tunnel" else {"PATH": path_env, **({"GODVIEW_TUNNEL_ALIAS": opts["alias"]} if opts.get("alias") else {})}
+    if role == "hub":                                      # the person's own PATH too: herdr and the agents can be anywhere on it
+        env = {"PATH": ":".join(dict.fromkeys([*(p for p in str(opts.get("path") or "").split(":") if p.startswith("/")), *path_env.split(":")])),
+               **({"GODVIEW_DATA": opts["data"]} if opts.get("data") else {}), **({"GODVIEW_INSTALLED": "1"} if opts.get("installed") else {})}
     if system == "Darwin":
         log = f"{home}/Library/Logs/godview-{role}.log"
         data = {"Label": label(role), "ProgramArguments": args, "WorkingDirectory": home if role == "tunnel" else here, "EnvironmentVariables": env,
@@ -63,7 +70,10 @@ def render(role, *, system, home, python, here, url, key_file, **opts):
 
 
 def _run(*cmd):
-    p = subprocess.run(cmd, capture_output=True, text=True)
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True)
+    except FileNotFoundError:
+        return 127, f"{cmd[0]} is not on this computer"
     return p.returncode, (p.stdout + p.stderr).strip()
 
 
@@ -103,6 +113,107 @@ def unload(role, kind, path):
         Path(path).unlink()
     except OSError:
         pass
+
+
+def answers(port=HUB_PORT):
+    try:
+        socket.create_connection(("127.0.0.1", port), timeout=1).close()
+        return True
+    except OSError:
+        return False
+
+
+def _wait(port, seconds=25):
+    end = time.time() + seconds
+    while time.time() < end:
+        if answers(port):
+            return True
+        time.sleep(0.4)
+    return False
+
+
+def _hub_file():
+    import platform
+    mac = platform.system() == "Darwin"
+    return Path.home() / (f"Library/LaunchAgents/{label('hub')}.plist" if mac else ".config/systemd/user/godview-hub.service"), "launchd" if mac else "systemd"
+
+
+def _hub_args(path, kind):
+    """What the hub service on this computer runs, or [] when there is none."""
+    try:
+        if kind == "launchd":
+            return [str(x) for x in plistlib.loads(path.read_bytes()).get("ProgramArguments") or []]
+        line = next((x for x in path.read_text().splitlines() if x.startswith("ExecStart=")), "ExecStart=")
+        return shlex.split(line[len("ExecStart="):])
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return []
+
+
+def our_hub(here=None):
+    """The port of the hub service that runs this copy of godView, or None. One made by hand, or from another copy, is never touched."""
+    args = _hub_args(*_hub_file())
+    if os.path.join(here or os.path.dirname(os.path.realpath(__file__)), "server.py") not in args:
+        return None
+    try:
+        return int(args[args.index("--port") + 1])
+    except (ValueError, IndexError):
+        return HUB_PORT
+
+
+def restart_hub(here=None):
+    """After an update: the hub runs the new code. True when it answers again, None when there is no hub service of ours."""
+    port = our_hub(here)
+    if port is None:
+        return None
+    path, kind = _hub_file()
+    rc, _ = _run("launchctl", "kickstart", "-k", f"gui/{os.getuid()}/{label('hub')}") if kind == "launchd" else _run("systemctl", "--user", "restart", "godview-hub.service")
+    time.sleep(1)
+    return rc == 0 and _wait(port)
+
+
+def install_hub(*, port=None, bind=None, auth=False, uninstall=False, print_only=False, here=None):
+    """Keep the hub running: now, at every login (macOS) or boot (Linux), and again if it stops."""
+    import platform
+    if platform.system() not in ("Darwin", "Linux"):
+        raise RuntimeError("automatic start is supported on macOS and Linux")
+    here = here or os.path.dirname(os.path.realpath(__file__))
+    path, kind = _hub_file()
+    ours, port = our_hub(here), int(port or HUB_PORT)
+    if path.exists() and ours is None and not print_only:
+        raise RuntimeError(f"{path} starts another hub, not this copy of godView. Remove it yourself first if you don't want it any more")
+    if uninstall:
+        if ours is None:
+            return {"ok": True, "removed": None}
+        unload("hub", kind, str(path))
+        return {"ok": True, "removed": str(path)}
+    import auth as passwords
+    import godclient
+    problem = passwords.check_bind(bind or "127.0.0.1", auth, passwords.load_record() is not None)
+    if problem:
+        raise ValueError(problem)
+    if ours is None and answers(port) and not print_only:
+        raise RuntimeError(f"something already answers on port {port}: a hub in another window? Stop it there (ctrl+c), then run this again")
+    _, text, _ = render("hub", system=platform.system(), home=str(Path.home()), python=sys.executable, here=here, url="", key_file="", port=port, bind=bind, auth=auth,
+                        path=os.environ.get("PATH"), data=str(godclient.data_dir()), installed=bool(os.environ.get("GODVIEW_INSTALLED")))
+    out = {"ok": True, "file": str(path)}
+    if print_only:
+        return {**out, "text": text.decode() if isinstance(text, bytes) else text}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if kind == "launchd":
+        (Path.home() / "Library/Logs").mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text if isinstance(text, bytes) else text.encode())
+    try:
+        out["steps"] = load(str(path), "hub", kind)
+        if kind == "systemd" and ours is not None:                  # `enable --now` leaves one that runs already as it was
+            _run("systemctl", "--user", "restart", "godview-hub.service")
+    except RuntimeError as e:
+        unload("hub", kind, str(path))
+        raise RuntimeError(f"{e}. This computer can't keep it running by itself: run godview-hub in a window instead") from None
+    if not _wait(port):
+        log = "~/Library/Logs/godview-hub.log" if kind == "launchd" else "journalctl --user -u godview-hub"
+        raise RuntimeError(f"the hub was started but doesn't answer on port {port}. See {log}")
+    out["open"] = f"http://127.0.0.1:{port}/godview"
+    return out
 
 
 def install(role, *, url, key_file, here=None, print_only=False, uninstall=False, **opts):

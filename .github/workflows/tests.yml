@@ -1,7 +1,7 @@
 name: tests
 on:
   push:
-    branches: [main]                 # other branches are tested by their pull request, so nothing runs twice
+    branches: [dev]                  # main only gets commits that passed here
   pull_request:
 concurrency:                         # a newer push replaces the run before it: Macs are scarce at GitHub
   group: tests-${{ github.ref }}
@@ -33,4 +33,6 @@ jobs:
       - run: python -m pytest -q --durations=10 -o faulthandler_timeout=120
       - run: for t in tests/*.test.js; do node "$t" || exit 1; done
         shell: bash
-      - run: python -m pip install . && godctl --help
+      - run: python -m pip install . && godctl --help && python -m pip uninstall -y godview
+      - run: sh tests/fresh_install.sh
+        timeout-minutes: 5

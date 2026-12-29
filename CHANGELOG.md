@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `godctl install hub` keeps the hub running: now, at every login or boot, and again if it stops. gv offers it when there is no hub on this computer, so a first install is the installer and then `gv`. An update restarts such a hub by itself.
+- Every change is now tested on `dev` first, with a real install, update and removal on fresh Macs and Linux computers. `main` only gets what passed.
 - gv's yes/no cards work again: `/update`, commit, pull, push, merge, shelve, tidy, close asleep, removing a rule, and switching agent when there was a doubt stopped with an error instead of asking.
 - gv and the hub look for a newer godView once a day and say so, in gv's header and on the web page. It was off before. They ask only the git remote the copy came from; `"check_updates": false` turns it off. After `/update` gv reopens itself, and you are told when the hub still runs the older code.
 - An agent that waits while God View can't read its question sends an alert that says so. Claude's first-start menu, and menus of newer versions, count as waiting instead of idle.

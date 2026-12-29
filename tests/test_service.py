@@ -44,7 +44,7 @@ def test_render_rejects_bad_input():
     with pytest.raises(ValueError, match="--machine"):
         service.render("beacon", system="Darwin", **COMMON)
     with pytest.raises(ValueError, match="role"):
-        service.render("hub", system="Darwin", **COMMON)
+        service.render("desk", system="Darwin", **COMMON)
 
 
 def test_install_validates_before_touching_anything(tmp_path):
@@ -68,3 +68,47 @@ def test_tunnel_service_tries_each_address_in_order_and_stays_on_this_computer()
     assert "GODVIEW_KEY_FILE" not in d["EnvironmentVariables"]                     # the tunnel carries no keys
     with pytest.raises(ValueError, match="tunnel needs"):
         service.render("tunnel", system="Darwin", home="/h", python="p", here="/x", url="", key_file="")
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("GODVIEW_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("PATH", "/opt/tools/bin:relative:/usr/bin")
+    monkeypatch.setattr(service, "answers", lambda port=8787: False)
+    monkeypatch.setattr(service, "_wait", lambda port, seconds=25: True)
+    monkeypatch.setattr(service, "load", lambda path, role, kind: ["loaded"])
+    monkeypatch.setattr(service, "_run", lambda *a: (0, ""))
+    return tmp_path
+
+
+@pytest.mark.parametrize("system", ["Darwin", "Linux"])
+def test_the_hub_is_kept_running_and_only_this_copys_own_is_touched(home, monkeypatch, system):
+    monkeypatch.setattr("platform.system", lambda: system)
+    assert service.our_hub() is None and service.restart_hub() is None and service.install_hub(uninstall=True)["removed"] is None
+    done = service.install_hub(port=9911)
+    text = Path(done["file"]).read_text()
+    assert done["open"] == "http://127.0.0.1:9911/godview" and service.our_hub() == 9911 and service.restart_hub() is True
+    assert "/opt/tools/bin:" in text and "relative" not in text and str(home / "data") in text and "--bind" not in text
+    assert service.our_hub(here="/somewhere/else") is None                       # another copy's hub is not ours
+    with pytest.raises(RuntimeError, match="another hub"):
+        service.install_hub(here="/somewhere/else")
+    assert service.install_hub(uninstall=True)["removed"] and not Path(done["file"]).exists()
+
+
+def test_a_hub_is_not_installed_over_a_running_one_or_on_a_network_without_a_password(home, monkeypatch):
+    with pytest.raises(ValueError, match="password"):
+        service.install_hub(bind="100.64.0.10")
+    monkeypatch.setattr(service, "answers", lambda port=8787: True)
+    with pytest.raises(RuntimeError, match="already answers"):
+        service.install_hub()
+    assert not service._hub_file()[0].exists()
+
+
+def test_a_computer_that_cannot_keep_it_running_says_so_and_leaves_nothing(home, monkeypatch):
+    def no(*a):
+        raise RuntimeError("systemctl enable failed: systemctl is not on this computer")
+    monkeypatch.setattr(service, "load", no)
+    with pytest.raises(RuntimeError, match="run godview-hub in a window"):
+        service.install_hub()
+    assert not service._hub_file()[0].exists()

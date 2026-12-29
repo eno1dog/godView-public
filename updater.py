@@ -1,7 +1,7 @@
 """Check for a newer godView and install it, for a copy that was made with git (install.sh, or a git clone). Standard library only.
 
-It talks only to the git remote this copy was cloned from: when asked, and once a day unless `check_updates` is off. It never discards your changes and never
-restarts anything: it says what to restart."""
+It talks only to the git remote this copy was cloned from: when asked, and once a day unless `check_updates` is off. It never discards your changes.
+A hub that `godctl install hub` keeps running is restarted on the new code; for anything else it says what to restart."""
 import os
 import subprocess
 import time
@@ -70,8 +70,12 @@ def apply(root=None):
     if rc != 0:
         r["why"] = "the update did not apply: " + (err.splitlines()[-1] if err else "git pull failed")
         return r
-    r.update(ok=True, updated=True, why=f"updated to {_git(root, 'rev-parse', '--short', 'HEAD')[1]}", to=_git(root, "rev-parse", "--short", "HEAD")[1],
-             restart=["restart the hub (godview-hub) if this computer runs it", "restart the beacon if it runs here (re-run godctl install beacon, or restart its service)", "reopen gv"])
+    hub = None
+    if root.resolve() == ROOT:
+        import service
+        hub = service.restart_hub()
+    r.update(ok=True, updated=True, hub={True: "restarted", False: "did not come back: run godctl install hub"}.get(hub, "not kept running by godView"), why=f"updated to {_git(root, 'rev-parse', '--short', 'HEAD')[1]}", to=_git(root, "rev-parse", "--short", "HEAD")[1],
+             restart=([] if hub else ["restart the hub (godview-hub) if this computer runs it"]) + ["restart the beacon if it runs here (re-run godctl install beacon, or restart its service)", "reopen gv"])
     return r
 
 

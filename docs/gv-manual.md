@@ -153,7 +153,7 @@ Type a few letters and Enter. Commands whose names start with what you typed com
 - **Plan limits:** starting Claude or Codex when its 5-hour or weekly use is past 80% asks first, and says when it resets.
 - **R resume:** every past session the hub knows (Claude, Codex, OpenCode, any machine), titled ones first. It opens in a new workspace in its folder on its machine. A session that lived in your home folder will ask Claude's "trust this folder?" first; that one is yours to answer.
 - **Projects:** a project is a name with several chats and folders (for example the app chat, the private repo and the public repo), kept by the hub so gv and the app agree. The list shows a heading per project and keeps its chats together. **/project** puts the highlighted session in one, starts one from its folder, or takes it out. A chat also belongs to a project when its folder (or a git worktree of it) is one of the project's folders.
-- **/update** checks the git remote this copy came from for a newer godView, shows what is new, and installs it after you press ⏎ (a fast-forward only: it refuses if you have uncommitted changes or your own commits). gv then reopens itself; restart the hub yourself, your agents keep running. The same from the shell: `godctl update --check`, `godctl update`.
+- **/update** checks the git remote this copy came from for a newer godView, shows what is new, and installs it after you press ⏎ (a fast-forward only: it refuses if you have uncommitted changes or your own commits). gv then reopens itself, and so does a hub that `godctl install hub` keeps running; restart any other hub yourself. Your agents keep running. The same from the shell: `godctl update --check`, `godctl update`.
 
 ## 10. Keeping an eye on things
 

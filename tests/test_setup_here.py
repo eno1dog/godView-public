@@ -54,7 +54,7 @@ def test_what_to_do_now_starts_with_herdr_only_when_it_is_missing(tmp_path, monk
         lines = []
         assert setup_here.run(out=lines.append, which=lambda n: None if n == "herdr" and not there else "/bin/" + n) == 0
         said = "\n".join(lines)
-        assert ("1. " + setup_here.HERDR in said) is not there and ("1. godview-hub" in said) is there
+        assert ("1. " + setup_here.HERDR in said) is not there and ("1. gv" in said) is there
         assert "http://127.0.0.1:8787/godview" in said and "Never open the hub to the internet" in said
 
 

@@ -22,7 +22,7 @@ tar xzf godview-hub.tgz && cd godview
 python3 server.py --set-password                 # once; you type the password
 python3 server.py --bind <homeserver tailscale ip>   # try it in the foreground first
 ```
-It also listens on homeserver's own `127.0.0.1` without a password (for that machine only); the tailnet address always asks for the password. To keep it running, use `deploy/godview-hub.service` (instructions inside). The first start creates two keys in the `godview/` folder:
+It also listens on homeserver's own `127.0.0.1` without a password (for that machine only); the tailnet address always asks for the password. To keep it running, stop it and run `./godctl install hub --bind <homeserver tailscale ip>`: it starts now, at boot, and again if it stops. The first start creates two keys in the `godview/` folder:
 
 - `agent.key`: full manager API. Stays on the hub.
 - `beacon.key`: lets a machine report in and collect commands for itself, nothing more. **This is the only key you copy to other computers.**
@@ -113,12 +113,13 @@ Reporters only push outward and are named by `--machine`, so a hardware swap nee
 
 ## Start automatically on every device
 
-One command per computer makes the reporter (or the runner) start at login or boot and restart if it stops. It writes the macOS LaunchAgent
+One command per computer makes the hub, the reporter or the runner start at login or boot and restart if it stops. It writes the macOS LaunchAgent
 or Linux systemd user unit and loads it correctly (a full reload, which is what makes an edited file take effect):
 
     ./godctl install beacon --hub http://<hub tailscale ip>:8787 --key-file ~/.config/godview/beacon.key \
         --machine mac-studio --scan ~/Projects --scan ~/Desktop/Projects [--allow-control]
     ./godctl install runner --hub http://<hub tailscale ip>:8787 --key-file ~/.config/godview/agent.key [--dry-run]
+    ./godctl install hub [--bind <this computer's tailscale ip>]
     ./godctl install beacon --uninstall        # remove it
 
 Add `--print` to see the file without installing. Run it again with different flags to change a service; it replaces the old one.

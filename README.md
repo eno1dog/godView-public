@@ -3,7 +3,7 @@
 <p align="center"><b>One screen for every coding agent on every machine.</b></p>
 
 <p align="center">
-  <a href="../../actions/workflows/tests.yml"><img src="../../actions/workflows/tests.yml/badge.svg?branch=main" alt="tests"></a>
+  <a href="../../actions/workflows/tests.yml"><img src="../../actions/workflows/tests.yml/badge.svg?branch=dev" alt="tests"></a>
   <img src="https://img.shields.io/badge/python-3.9%2B-blue" alt="Python 3.9 or newer">
   <img src="https://img.shields.io/badge/dependencies-none-brightgreen" alt="No dependencies">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-lightgrey" alt="Apache 2.0"></a>
@@ -82,20 +82,18 @@ The whole list, key by key, is in the [manual](docs/gv-manual.md).
 
 Requirements: Python 3.9+ and git on every machine, [herdr](https://herdr.dev) on machines that run agents, and Tailscale (or any private network) between them.
 
-**Easiest:** `curl -fsSL https://godviewer.com/install.sh | sh` (read it first at the same address), or from a clone of this repository run the installer. It needs only Python 3.9+ and git, writes only inside your home folder, and `--dry-run` shows what it would do first:
+**On one computer** (no Tailscale, no password, nothing to configure):
 ```bash
-sh install.sh                        # code in ~/.godview; gv, godctl and godview-hub in ~/.local/bin
-godview-hub                          # then open http://127.0.0.1:8787/godview, and run gv in another window
+curl -fsSL https://godviewer.com/install.sh | sh     # read it first at the same address
+gv                                                   # offers to start the hub and keep it running, then shows your agents
 ```
-**Updates:** `godctl update --check` says what is new, `godctl update` installs it (a fast-forward only, it never touches your changes and restarts nothing), and `/update` does the same inside gv, which then reopens itself. gv and the hub look once a day and say when a newer one is ready; `"check_updates": false` in `~/.config/gv/config.json` turns that off. They only ever ask the git remote the copy came from (GitHub).
+In a browser it's http://127.0.0.1:8787/godview. Start your agents inside `herdr` and they show up by themselves.
 
-**Try it on one computer** (no Tailscale, no password, nothing to configure):
-```bash
-./godctl init                        # checks what's needed, creates the keys, prints these two lines
-python3 server.py                    # the hub, on 127.0.0.1 only; then open http://127.0.0.1:8787/godview
-./gv                                 # the terminal dashboard, in another window
-```
-Or install the commands with `pipx install .` and use `godview-hub`, `gv` and `godctl`.
+The installer needs only Python 3.9+ and git, writes only inside your home folder (code in `~/.godview`; `gv`, `godctl` and `godview-hub` in `~/.local/bin`) and ends with what to do next. From a clone, `sh install.sh` does the same; `--dry-run` shows what it would do and `--uninstall` removes it. macOS and Linux; Windows only through WSL, untested.
+
+**The hub** is what gv and the web page read from. `godctl install hub` starts it now and at every login (on Linux: at boot) without gv asking, `godctl install hub --uninstall` stops that, and `godview-hub` runs it by hand in a window.
+
+**Updates:** gv and the hub look once a day and say when a newer version is ready. `/update` in gv or `godctl update` installs it: a fast-forward only, it never touches your changes, and a hub that `godctl install hub` keeps running starts again on the new code. Your agents keep running. `main` only gets versions that passed every test on macOS and Linux; `"check_updates": false` in `~/.config/gv/config.json` turns the daily look off. It only ever asks the git remote the copy came from (GitHub).
 
 **Several computers:**
 
@@ -106,7 +104,7 @@ scp godview-hub.tgz server:~ && ssh server 'tar xzf godview-hub.tgz'
 python3 server.py --set-password     # once
 python3 server.py --bind <tailnet-ip>
 ```
-The first start creates `agent.key` (full manager API, stays on the hub) and `beacon.key` (report-in only, the one key you copy to other machines). `deploy/godview-hub.service` keeps it running under systemd.
+The first start creates `agent.key` (full manager API, stays on the hub) and `beacon.key` (report-in only, the one key you copy to other machines). `godctl install hub --bind <tailnet-ip>` keeps it running (after `--set-password`).
 
 **2. A beacon on every other machine:**
 ```bash

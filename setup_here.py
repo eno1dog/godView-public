@@ -41,9 +41,9 @@ def run(port=8787, out=print, which=shutil.which):
         return 1
     server.load_agent_key()
     hub, gv, ctl = command("godview-hub"), command("gv"), command("godctl")
-    steps = [f"{hub}{'' if port == 8787 else f' --port {port}'}\n       leave it running, and open http://127.0.0.1:{port}/godview",
-             f"{gv}\n       the same in a terminal, in another window",
-             "herdr\n       start your agents in here (claude, codex, ...): they show up by themselves"]
+    steps = [f"{gv}\n       it offers to start the hub and keep it running, then shows your agents. In a browser: http://127.0.0.1:{port}/godview" if port == 8787 else
+             f"{ctl} install hub --port {port}\n       starts the hub now and at every login; then open http://127.0.0.1:{port}/godview",
+             "herdr\n       start your agents in here (claude, codex, ...): they show up by themselves. Do this in another window"]
     if not which("herdr"):
         steps.insert(0, f"{HERDR}\n       herdr runs your agents. Without it there is nothing to see on this computer")
     out(f"""

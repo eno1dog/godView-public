@@ -28,6 +28,7 @@ say() { printf '%s\n' "$*"; }
 do_() { if [ "$DRY" = 1 ]; then say "  would run: $*"; else "$@"; fi; }
 
 if [ "$UNINSTALL" = 1 ]; then
+  if [ -f "$BIN/godctl" ] && grep -q "godview-installer" "$BIN/godctl" 2>/dev/null; then do_ "$BIN/godctl" install hub --uninstall || true; fi   # stops the hub, if it was kept running
   for c in gv godctl godview-hub; do
     if [ -f "$BIN/$c" ] && grep -q "godview-installer" "$BIN/$c" 2>/dev/null; then do_ rm -f "$BIN/$c"; say "removed $BIN/$c"; fi
   done
@@ -58,6 +59,7 @@ fi
 if [ -d "$DIR/.git" ]; then
   say "Updating $DIR"
   do_ git -C "$DIR" pull --ff-only --quiet || { say "Could not fast-forward $DIR (you have changes there?). Fix that, then run this again." >&2; exit 1; }
+  do_ "$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import service; service.restart_hub()' "$DIR" || true      # a hub that is kept running gets the new code
 else
   [ -e "$DIR" ] && { say "$DIR exists and is not a godView copy; move it away or set GODVIEW_HOME." >&2; exit 1; }
   say "Fetching godView into $DIR"

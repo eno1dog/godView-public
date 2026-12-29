@@ -203,3 +203,20 @@ def test_the_yes_card_draws_plain_lines_and_takes_only_its_key():
         a.card = lambda title, body, width=0: drawn.extend(t for t, _ in body)
         assert a.confirm_card("push", ["one line"], yes=yes) is said
     assert "one line" in drawn
+
+
+def test_gv_offers_to_start_the_hub_only_where_there_is_none(monkeypatch):
+    import types
+    import service
+    made = []
+    monkeypatch.setattr(service, "install_hub", lambda **k: made.append(1) or {"open": "http://x"})
+    monkeypatch.setattr(gv.time, "sleep", lambda s: None)
+    tty = types.SimpleNamespace(isatty=lambda: True, write=lambda s: None, flush=lambda: None)
+    monkeypatch.setattr(sys, "stdin", tty); monkeypatch.setattr(sys, "stdout", tty); monkeypatch.setattr(sys, "argv", ["gv"])
+    no_hub, a_hub = types.SimpleNamespace(_open=lambda: False), types.SimpleNamespace(_open=lambda: True)
+    never = lambda q: pytest.fail("asked")
+    assert not gv.offer_hub(a_hub, {"hub_ssh": ""}, never) and not gv.offer_hub(no_hub, {"hub_ssh": "server"}, never)
+    assert not gv.offer_hub(no_hub, {"hub_ssh": ""}, lambda q: "n") and not made
+    assert gv.offer_hub(no_hub, {"hub_ssh": ""}, lambda q: "") and made
+    monkeypatch.setattr(sys, "argv", ["gv", "--wait"])
+    assert not gv.offer_hub(no_hub, {"hub_ssh": ""}, never)

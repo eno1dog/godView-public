@@ -4276,8 +4276,15 @@ class App:
         finally:
             self.update_busy = False
 
+    def hub_restarts(self):
+        try:
+            import service
+            return service.our_hub() is not None
+        except Exception:
+            return False
+
     def do_update(self):
-        """/update: see what is new in godView, and install it after asking. gv reopens itself; the hub is left alone."""
+        """/update: see what is new in godView, and install it after asking. gv reopens itself, and so does a hub that `godctl install hub` keeps running."""
         try:
             import updater
         except ImportError:
@@ -4305,7 +4312,7 @@ class App:
             self.scr.get_wch()
             self.scr.timeout(1000 // FPS)
             return
-        if not self.confirm_card("update godView", lines + ["", "gv reopens itself. Restart the hub yourself: agents keep running."], yes="\n"):
+        if not self.confirm_card("update godView", lines + ["", "gv and the hub start again by themselves; agents keep running." if self.hub_restarts() else "gv reopens itself. Restart the hub yourself: agents keep running."], yes="\n"):
             return
         r = updater.apply()
         self.msg = r["why"]
@@ -5475,6 +5482,29 @@ def next_open(hub, cfg, current_json):
     return 0
 
 
+def offer_hub(hub, cfg, ask=input):
+    """gv on a computer without a hub: offer to start one and keep it running. True when it runs now."""
+    if cfg["hub_ssh"] or "--wait" in sys.argv or "--check" in sys.argv or hub._open() or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return False
+    print("No hub is running on this computer yet. The hub is what gv and the web page read from.")
+    print(f"(Is yours on another computer? Then say n, and set hub_ssh in {home_rel(CFG_FILE)}.)")
+    try:
+        if ask("Start the hub now, and at every login? [Y/n] ").strip().lower() not in ("", "y", "yes"):
+            print("Not started. To run it by hand: godview-hub in another window, then gv again.")
+            return False
+        import service
+        done = service.install_hub()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return False
+    except (OSError, RuntimeError, ValueError) as e:
+        print(f"gv: {e}", file=sys.stderr)
+        return False
+    print(f"The hub is running. In a browser: {done['open']}   (to undo: godctl install hub --uninstall)")
+    time.sleep(1.5)
+    return True
+
+
 def main():
     if "-h" in sys.argv or "--help" in sys.argv:
         print(__doc__)
@@ -5484,6 +5514,7 @@ def main():
         return 0
     cfg = load_cfg()
     hub = Hub(cfg)
+    offer_hub(hub, cfg)
     tries = 18 if "--wait" in sys.argv else 1            # at login the network may not be up yet: try for 3 minutes
     for i in range(tries):
         try:
