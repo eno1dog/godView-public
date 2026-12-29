@@ -2346,7 +2346,8 @@ pal.addEventListener('keydown',e=>{
 
 /* ---------- new project / session popup ---------- */
 const NP={el:null,machine:'',browse:null,busy:false,models:null};
-const NP_TOOLS=[['opencode','OpenCode'],['claude','Claude Code'],['codex','Codex'],['hermes','Hermes'],['shell','just a terminal']];
+const NP_TOOLS=[['opencode','OpenCode'],['claude','Claude Code'],['codex','Codex'],['hermes','Hermes'],['gemini','Gemini CLI'],['copilot','GitHub Copilot'],['pi','Pi'],['qwen','Qwen Code'],['grok','Grok Build'],['kimi','Kimi'],['kiro','Kiro'],['cline','Cline'],['devin','Devin'],['agy','Antigravity'],['mastracode','Mastra Code'],['qodercli','Qoder'],['letta','Letta Code'],['muse','Muse Code'],['shell','just a terminal']];
+const NP_ALWAYS=['opencode','claude','codex','hermes','shell'];         // the others are only offered where they are installed
 function npMachines(){
   const out=[];
   if(S.localHerdr)out.push({id:S.localName,label:S.localName+' (this computer)',ok:true});
@@ -2425,7 +2426,9 @@ function npToolLabels(){
   const info=npTools()||{};
   NP.el.querySelectorAll('input[name=nptool]').forEach(r=>{
     const t=info[r.value],bad=t&&r.value!=='shell'&&t.installed===false;
-    r.disabled=!!bad;const lab=r.closest('label'),base=NP_TOOLS.find(x=>x[0]===r.value)[1];
+    const hide=!NP_ALWAYS.includes(r.value)&&!(t&&t.installed);if(hide&&r.checked)NP.el.querySelector('input[name=nptool][value=shell]').checked=true;
+    r.closest('label').style.display=hide?'none':'';
+    r.disabled=!!bad||hide;const lab=r.closest('label'),base=NP_TOOLS.find(x=>x[0]===r.value)[1];
     lab.lastChild.textContent=' '+base+(bad?' (not installed there)':'');
     if(bad&&r.checked){NP.el.querySelector('input[name=nptool][value=shell]').checked=true}
   });
@@ -2502,7 +2505,7 @@ function npOpenAdd(wid){
   NP.machine=machine;$('#np-machine').innerHTML=`<option value="${esc(machine)}">${esc(machine)}</option>`;$('#np-machine').value=machine;
   NP.busy=false;npReset();
   NP.add={ws:p.remote?wid.slice(machine.length+1):wid,label:(S.wsInfo[wid]||{}).label||wid,path:(p.cwd||'').replace(/^\/(Users|home)\/[^/]+/,'~')};
-  const tool=['opencode','claude','codex','hermes'].includes(p.agent)?p.agent:'opencode';
+  const tool=NP_TOOLS.some(x=>x[0]===p.agent)?p.agent:'opencode';
   NP.el.querySelector(`input[name=nptool][value=${tool}]`).checked=true;$('#np-trust').checked=false;
   NP.el.classList.add('on');npToolLabels();npModels();npSync();
   $('#np-prompt').focus();
@@ -2602,7 +2605,7 @@ function chatUrl(p,since){
 }
 function chatOpen(paneId){
   const p=S.panes.find(x=>x.pane_id===paneId);if(!p){toast('no such agent');return}
-  if(isShell(p)){termOpen(paneId);return}
+  if(isShell(p)||(!['claude','codex','opencode','hermes'].includes(p.agent)&&canTerm(p))){termOpen(paneId);return}      // no conversation to read: its terminal
   Object.assign(CHAT,{on:true,pane:paneId,next:null,msgs:[],pend:[],err:'',more:false});
   const ci=$('#chat-in'),dd=draftFor(paneId);ci.value=dd.text;ci.placeholder=(dd.by&&!dd.pending?'draft from '+draftByLabel(dd.by)+' · ':'')+'message  (Enter sends · Shift+Enter newline · Esc closes)';ci.style.height='';if(ci.value)chatGrow();
   $('#chat').classList.add('on');$('#chat-log').innerHTML='<div class="cwk">reading the conversation<i>▌</i></div>';$('#chat-e').textContent='';

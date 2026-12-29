@@ -37,6 +37,7 @@ import manager  # noqa: E402
 import beacon  # noqa: E402
 import agent_scan
 import agentcmds
+import agents as kinds
 import alerts
 import apns
 import appsync
@@ -155,11 +156,7 @@ ACTIVITY = []          # state-change events, oldest first: {seq, t, pane, agent
 ACT_SEQ = [0]          # last assigned event number
 TOKEN = secrets.token_urlsafe(24)  # per-run; injected into the page, required on POST
 ID_RE = re.compile(r"^[A-Za-z0-9:_.-]{1,64}$")
-KINDS = {
-    "pi", "claude", "codex", "gemini", "cursor", "devin", "agy", "cline", "omp",
-    "mastracode", "opencode", "copilot", "kimi", "kiro", "droid", "amp", "grok",
-    "hermes", "kilo", "qodercli", "qwen", "letta", "maki", "muse",
-}
+KINDS = set(kinds.ALL)
 KEY_RE = re.compile(r"^(?:[a-z0-9]|enter|tab|esc|backspace|left|right|up|down|f(?:[1-9]|1[0-2])|"
                     r"(?:ctrl|alt|shift)\+[a-z0-9]|minus|plus|backtick)$")
 # Terminal UI chrome that is not "what the agent is doing" (OpenCode footer, borders, prompts).
@@ -351,6 +348,8 @@ from prompts import (OPTION_NAMES, parse_opencode_prompt, classify_claude, parse
 
 
 def read_prompt(pane):
+    if (local_pane(pane) or {}).get("agent", "claude") not in kinds.FULL:       # another tool's screen: what looks like Allow could mean anything
+        return None
     ok1, plain = herdr("pane", "read", pane, "--source", "visible", "--lines", "40", timeout=8)
     ok2, ansi = herdr("pane", "read", pane, "--source", "visible", "--lines", "40", "--ansi", timeout=8)
     if not (ok1 and ok2 and isinstance(plain, str) and isinstance(ansi, str)):
@@ -2682,7 +2681,7 @@ def wall_payload():
             a["stuck"] = {k: STUCK[a["id"]][k] for k in ("kind", "why", "t")}
         if "/" in a["id"]:
             a["changes"] = changes.get(a["id"])
-        elif a.get("cwd") and a.get("tool") in ("claude", "codex", "opencode"):
+        elif a.get("cwd") and kinds.is_coder(a.get("tool")):
             a["changes"] = gitview.changes_cached(a["cwd"], now)      # what the session's folder has changed (cached, computed in the background)
     return {"agents": agents, "counts": d["counts"], "now": now, "available": available, "pet_show": pet_show(now)}
 
@@ -3493,7 +3492,7 @@ def chat_view(q):
     before = int(one("before")) if one("before").isdecimal() else None
     if one("session"):
         tool, sid = one("tool"), one("session")
-        if tool not in ("claude", "codex", "opencode") or not transcripts.SAFE_ID.match(sid):
+        if tool not in kinds.FULL or not transcripts.SAFE_ID.match(sid):
             return 400, {"error": "bad session"}
         far = one("machine")
         if far and far != gitview.machine_name():                       # a past session on a reporter (resume picker → another agent)
@@ -3870,7 +3869,7 @@ def merge_pull(b):
 def _clean_found(machine, chats, live):
     out = []
     for c in chats[:chatsearch.MOST_CHATS] if isinstance(chats, list) else []:
-        if not isinstance(c, dict) or c.get("tool") not in ("claude", "codex", "opencode") or not transcripts.SAFE_ID.match(str(c.get("session") or "")):
+        if not isinstance(c, dict) or c.get("tool") not in kinds.FULL or not transcripts.SAFE_ID.match(str(c.get("session") or "")):
             continue
         num = lambda v: v if isinstance(v, int) and not isinstance(v, bool) else 0   # noqa: E731
         hits = [{"role": "user" if h.get("role") == "user" else "assistant", "time": num(h.get("time")), "to": num(h.get("to")), "text": str(h.get("text") or "")[:400]}

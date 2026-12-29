@@ -13,6 +13,7 @@ import sys
 import time
 
 import agentcmds
+import agents
 import diskstats
 import ending
 import gitview
@@ -418,8 +419,8 @@ def collect(machine, st, snapshot=None, reader=None, now=None, control=False, se
         if sid in info:
             pane["session"] = info[sid]
         pc = st.setdefault("prompts", {})
-        if status != "blocked":
-            pc.pop(pid, None)                                    # a new wait must never show the last one's question
+        if status != "blocked" or p.get("agent") not in agents.FULL:
+            pc.pop(pid, None)                                    # a new wait must never show the last one's question; other tools' questions are never read
         else:                                                    # read the permission prompt here, where the screen is
             pkey = (key, int(now // PROMPT_REREAD_S))            # herdr's revision does not always move, so re-read a waiting screen every few seconds
             if pid not in pc or pc[pid][0] != pkey:
@@ -502,11 +503,13 @@ def _clean_past(items):
     out = []
     for x in (items or [])[:40]:
         try:
+            if (x.get("tool") or "opencode") not in agents.FULL:        # only their own records can be carried on
+                continue
             if not re.match(r"^(?:ses_[A-Za-z0-9]{6,40}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", str(x["id"])):
                 continue
             out.append({"id": str(x["id"]), "title": str(x.get("title") or "")[:120], "cwd": str(x.get("cwd") or "")[:200],
                         "updated": max(0, int(x.get("updated") or 0)), "tokens": max(0, int(x.get("tokens") or 0)), "model": (str(x.get("model") or "")[:60] or None),
-                        "tool": x.get("tool") if x.get("tool") in ("claude", "codex") else "opencode"})
+                        "tool": x.get("tool") or "opencode"})
         except (KeyError, TypeError, ValueError, AttributeError):
             continue
     return out
@@ -624,7 +627,7 @@ def clean_machine(d):
             sid = str(p.get("session_id") or "")[:80]
             if re.match(r"^[A-Za-z0-9_.:-]{1,80}$", sid):
                 panes[-1]["session_id"] = sid
-            if _clean_prompt(p.get("prompt")):
+            if panes[-1]["agent"] in agents.FULL and _clean_prompt(p.get("prompt")):      # an older reporter reads every tool's screen
                 panes[-1]["prompt"] = _clean_prompt(p["prompt"])
             if isinstance(p.get("main"), str) and p["main"].startswith("/") and p["main"].isprintable():
                 panes[-1]["main"] = p["main"][:1000]                 # the checkout its git worktree belongs to
@@ -634,13 +637,15 @@ def clean_machine(d):
               for w in (d.get("workspaces") or [])[:30]]
         disc = []
         for x in (d.get("discovered") or [])[:30]:
+            if (x.get("tool") or "opencode") not in agents.FULL:
+                continue
             s = _clean_session(x) or {}
             did = str(x.get("id") or "")
             if not re.match(r"^oc:[A-Za-z0-9_.:-]{1,40}$", did):
                 did = "oc:" + str(int(x["pid"]))
             sid = str(x.get("session") or "")[:80]
             disc.append({"id": did, "pid": int(x.get("pid") or 0), "cwd": str(x.get("cwd", ""))[:200],
-                         "tool": x.get("tool") if x.get("tool") in ("opencode", "claude", "codex") else "opencode",
+                         "tool": x.get("tool") or "opencode",
                          "status": x.get("status") if x.get("status") in ("working", "idle", "blocked") else "idle",
                          **({"session": sid} if re.match(r"^[A-Za-z0-9_.:-]{1,80}$", sid) else {}), **s})
         return {"machine": d["machine"], "herdr_version": str(d.get("herdr_version", ""))[:20], "panes": panes, "workspaces": ws,
@@ -702,6 +707,11 @@ def answer_choice(runner, pane, pr, choice, read=None):
     if not keys:
         return False, why
     return prompts.answer_checked(pr, [("keys", keys)], lambda steps: run_steps(runner, pane, steps), read or (lambda: _prompt_of(pane)))
+
+
+def reads_questions(pane):
+    """Only the tools whose screens prompts.py knows: in any other one something that looks like Allow could mean anything."""
+    return any(p.get("pane_id") == pane and p.get("agent") in agents.FULL for p in (snapshot_from_herdr() or {}).get("panes") or [])
 
 
 def _prompt_of(pane):
@@ -1147,7 +1157,7 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
             a = args if isinstance(args, dict) else {}
             tool, sid, cwd = str(a.get("tool") or ""), str(a.get("session") or ""), str(a.get("cwd") or "")
             home_ = os.path.realpath(os.path.expanduser("~"))
-            if tool not in ("claude", "codex", "opencode") or not transcripts.SAFE_ID.match(sid):
+            if tool not in agents.FULL or not transcripts.SAFE_ID.match(sid):
                 return False, "bad session"
             if cwd and not (os.path.realpath(cwd) == home_ or os.path.realpath(cwd).startswith(home_ + os.sep)):
                 return False, "not a folder under the home folder"
@@ -1231,6 +1241,8 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
         choice, sig = args.get("choice"), args.get("sig")
         if choice not in ("once", "reject", "option", "options", "text") or not isinstance(sig, str):
             return False, "only once, reject, or (for a question) an option or a typed answer"
+        if prompt_of is None and not reads_questions(pane):
+            return False, "God View can't read this tool's questions. Answer it in its terminal."
         pr = (prompt_of or _prompt_of)(pane)
         if not pr:
             return False, "No permission prompt is showing in that pane any more."

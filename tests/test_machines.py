@@ -266,7 +266,7 @@ def test_discovered_tool_flows_to_the_hub_and_stays_view_only(hub):
     assert call(hub, "POST", "/api/agent/machine", B, p)[0] == 200
     s, d = call(hub, "GET", "/api/agent/digest", A)
     tools = {a["id"]: a["tool"] for a in d["agents"] if "/oc:" in a["id"]}
-    assert tools == {"testbox/oc:cc7": "claude", "testbox/oc:cx8": "opencode"} and all(a["readonly"] for a in d["agents"] if "/oc:" in a["id"])
+    assert tools == {"testbox/oc:cc7": "claude"} and all(a["readonly"] for a in d["agents"] if "/oc:" in a["id"])
 
 
 # ---------- herdr running with no window ----------

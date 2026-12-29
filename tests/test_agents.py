@@ -28,12 +28,26 @@ def test_three_are_full_and_the_rest_basic():
 def test_only_tools_with_a_safe_command_name_are_offered_to_start():
     s = agents.startable()
     assert "gemini" in s and "claude" in s
-    for risky in ("pi", "amp", "droid", "kilo", "maki", "omp", "cursor"):
+    for risky in ("amp", "droid", "kilo", "maki", "omp", "cursor"):
         assert risky not in s and agents.exe(risky) is None
 
 
+def test_pi_counts_only_when_the_program_really_is_pi(tmp_path):
+    real = tmp_path / "node_modules" / "pi-coding-agent" / "cli.js"
+    real.parent.mkdir(parents=True)
+    real.write_text("")
+    (tmp_path / "pi").symlink_to(real)
+    other = tmp_path / "other-pi"
+    other.write_text("")
+    assert "pi" in agents.startable()
+    assert agents.find("pi", lambda n: str(tmp_path / "pi")) and agents.find("pi", lambda n: str(other)) is None
+    assert agents.find("pi", lambda n: None) is None
+    assert agents.find("kiro", lambda n: "/bin/" + n) == "/bin/kiro-cli" and agents.find("hermes", lambda n: "/bin/" + n) == "/bin/hermes"
+    assert agents.find("amp", lambda n: "/bin/" + n) is None and agents.find("nonsense", lambda n: "/bin/" + n) is None
+
+
 def test_nothing_new_is_called_checked_until_someone_has_run_it():
-    assert agents.checked("gemini") is None and agents.checked("pi") is None
+    assert agents.checked("gemini") is None and agents.checked("amp") is None
     assert agents.checked("copilot")[1] == "2026-12-29" and agents.checked("agy")[1] == "2026-12-29"
     assert agents.checked("claude")[0].startswith("herdr")
 

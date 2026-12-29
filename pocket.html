@@ -534,7 +534,11 @@ const clean=t=>String(t==null?'':t).replace(/^OC\s*\|\s*/,'');
 const ago=s=>s==null?'':s<5?'now':s<60?Math.floor(s)+'s':s<3600?Math.floor(s/60)+'m':s<86400?Math.floor(s/3600)+'h':Math.floor(s/86400)+'d';
 const short=(s,n)=>{s=String(s==null?'':s);return s.length>n?s.slice(0,n-1)+'…':s};
 const GLY={blocked:'▲',working:'●',idle:'○',done:'◇',unknown:'·'};
-const AGENT_TOOLS=['claude','codex','opencode','hermes'];
+// tools whose chat God View can't read (agents.py has the list): their screen, keys and messages, but no conversation and no Allow
+const OTHERTOOLS={gemini:'Gemini CLI',cursor:'Cursor Agent',copilot:'GitHub Copilot',pi:'Pi',amp:'Amp',droid:'Droid',qwen:'Qwen Code',grok:'Grok Build',kimi:'Kimi',kiro:'Kiro',cline:'Cline',kilo:'Kilo',devin:'Devin',agy:'Antigravity',omp:'Oh My Pi',mastracode:'Mastra Code',qodercli:'Qoder',letta:'Letta Code',maki:'Maki',muse:'Muse Code'};
+const AGENT_TOOLS=['claude','codex','opencode','hermes',...Object.keys(OTHERTOOLS)];
+const noChat=a=>!!a&&!!OTHERTOOLS[a.tool];
+const toolName=t=>TOOLNAME[t]||OTHERTOOLS[t]||t;
 const READY_MAX=12*3600;
 const WRAP_UP="Let's wrap up for now. Please: 1) add a dated entry at the top of PROGRESS.md (make it if it's missing): what you did, what's left, anything I should know; 2) update BACKLOG.md: finished items to Done, the next step at the top of Now; 3) commit your work with a clear message (do not push); 4) then stop, and tell me in two lines where things stand.";
 function toast(m,bad){const t=$('#toast');t.textContent=m;t.className='on'+(bad?' bad':'');clearTimeout(toast.h);toast.h=setTimeout(()=>t.className='',3400)}
@@ -657,7 +661,7 @@ const TOOLNAME={claude:'Claude',codex:'Codex',opencode:'OpenCode'};
 function nameOf(a){
   if(a.given)return a.given;
   const t=titleOf(a.name,a.cwd);if(t)return t;
-  const p=projOf(a);return p&&p!=='~'&&p!=='?'?p:'untitled '+(TOOLNAME[a.tool]||a.tool||'shell')+' session';
+  const p=projOf(a);return p&&p!=='~'&&p!=='?'?p:'untitled '+(toolName(a.tool)||'shell')+' session';
 }
 const promptOf=a=>{
   const id=typeof a==='string'?a:a.id;
@@ -821,7 +825,7 @@ function rowHtml(a){
   const s=stRaw(a),k=s==='blocked'?'blocked':isReady(a)?'ready':s;
   const pr=promptOf(a);
   const act1=activity(a);
-  const nm=nameOf(a),pj=projOf(a),l2=[pj===nm?'':pj,machineOf(a),TOOLNAME[a.tool]||a.tool||'shell'].filter(Boolean).join(' · ');
+  const nm=nameOf(a),pj=projOf(a),l2=[pj===nm?'':pj,machineOf(a),toolName(a.tool)||'shell'].filter(Boolean).join(' · ');
   let ask='';
   if(s==='blocked'){
     if(pr&&pr.kind==='question'){
@@ -1274,11 +1278,11 @@ function renderView(){
   else{
     const s=stRaw(a),k=s==='blocked'?'blocked':isReady(a)?'ready':s;
     head.className='vh s-'+k;
-    hh=`<span class="gl">${GLY[k]||'·'}</span><b>${esc(nameOf(a))}</b><span class="sub">${projOf(a)===nameOf(a)?'':esc(projOf(a))+' · '}${esc(machineOf(a))} · ${esc(TOOLNAME[a.tool]||a.tool||'shell')}${a.since_s!=null?' · '+esc(ago(a.since_s)):''}</span><button type="button" id="v-close">✕</button>`;
+    hh=`<span class="gl">${GLY[k]||'·'}</span><b>${esc(nameOf(a))}</b><span class="sub">${projOf(a)===nameOf(a)?'':esc(projOf(a))+' · '}${esc(machineOf(a))} · ${esc(toolName(a.tool)||'shell')}${a.since_s!=null?' · '+esc(ago(a.since_s)):''}</span><button type="button" id="v-close">✕</button>`;
   }
   if(head.dataset.h!==hh){head.innerHTML=hh;head.dataset.h=hh}
   renderSwitch(a);
-  document.querySelectorAll('#v-tabs [data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===P.tab));
+  document.querySelectorAll('#v-tabs [data-tab]').forEach(b=>{b.classList.toggle('on',b.dataset.tab===P.tab);b.classList.toggle('hidden',b.dataset.tab==='chat'&&noChat(a))});
   document.querySelectorAll('#v-body .vtab').forEach(el=>el.classList.toggle('on',el.id==='v-'+P.tab));
   renderNeed();renderRead();renderTermWarn();
 }
@@ -1375,7 +1379,7 @@ function openAgent(id,tab){
   const a=agentOf(id);if(!a){toast('that session is not here right now',true);return}
   const wasOpen=$('#view').classList.contains('on');
   if(!wasOpen||tab)blurInput();
-  P.sel=id;if(tab)P.tab=tab;
+  P.sel=id;if(tab)P.tab=tab;if(P.tab==='chat'&&noChat(a))P.tab='term';
   if(isLive(a)&&(stRaw(a)==='idle'||stRaw(a)==='done')){
     P.opened[id]=Math.floor(Date.now()/1000);
     const ks=Object.keys(P.opened);if(ks.length>200)for(const k of ks.slice(0,ks.length-200))delete P.opened[k];
@@ -1403,7 +1407,7 @@ function closeView(){
   if(!histBackFor('view')){try{history.replaceState(null,'',cleanUrl())}catch{}}
 }
 function setTab(tab){
-  const next=(tab==='chat'||tab==='term')?tab:'read';
+  const next=tab==='chat'&&noChat(curAgent())?'term':(tab==='chat'||tab==='term')?tab:'read';
   if(next!==P.tab){blurInput();P.tab=next}
   renderView();
   if(P.tab==='chat'){P.chatT=0;chatPoll()}
@@ -1621,13 +1625,13 @@ function qsLine(){
     h+=`<button type="button" class="qdest${ag?'':' on'}" data-qdest=""><span class="rb"></span><span class="dn">a new ${esc(tn)} session</span><span class="dt">fresh start</span></button>`;
     for(const a of ags.slice(0,6)){
       const ok=qsCanTake(a),st=a.status==='blocked'?'waiting on you':a.status==='working'?'busy':(a.status==='done'?'finished':'idle');
-      h+=`<button type="button" class="qdest${ag===a.id?' on':''}" data-qdest="${esc(a.id)}"${ok?'':' disabled'}><span class="rb"></span><span class="dn">${esc(qsAgentName(a))}</span><span class="dt">${esc(TOOLNAME[a.tool]||a.tool||'')} · ${st}</span></button>`;
+      h+=`<button type="button" class="qdest${ag===a.id?' on':''}" data-qdest="${esc(a.id)}"${ok?'':' disabled'}><span class="rb"></span><span class="dn">${esc(qsAgentName(a))}</span><span class="dt">${esc(toolName(a.tool)||'')} · ${st}</span></button>`;
     }
   }
   if(row.can_start===false&&!ag)h+=`<div class="qwhy">cannot start new work on ${esc(row.machine)} from here</div>`;
   if(el.dataset.h!==h){el.innerHTML=h;el.dataset.h=h}
   if(go){
-    if(ag){const a=ags.find(x=>x.id===ag);const nm=qsAgentName(a),tl=TOOLNAME[a.tool]||a.tool||'';go.textContent=(text?'Send to ':'Open ')+nm+(nm.includes(tl)?'':' ('+tl+')')}
+    if(ag){const a=ags.find(x=>x.id===ag);const nm=qsAgentName(a),tl=toolName(a.tool)||'';go.textContent=(text?'Send to ':'Open ')+nm+(nm.includes(tl)?'':' ('+tl+')')}
     else go.textContent=`Start ${tn} in ${row.name}`+(row.machine&&row.machine!==P.localName?` · ${row.machine}`:'');
     go.disabled=!ag&&row.can_start===false;
   }
@@ -2101,7 +2105,7 @@ function rowMenu(id){
   const a=agentOf(id);if(!a)return;
   const hid=isHidden(a,P.hidden),s=stRaw(a);
   $('#rowmenu-t').textContent=nameOf(a).toUpperCase().slice(0,40);
-  $('#rowmenu-b').innerHTML=`<div class="rmn">${esc([projOf(a),machineOf(a),TOOLNAME[a.tool]||a.tool||'shell'].filter(Boolean).join(' · '))}</div>
+  $('#rowmenu-b').innerHTML=`<div class="rmn">${esc([projOf(a),machineOf(a),toolName(a.tool)||'shell'].filter(Boolean).join(' · '))}</div>
     <button type="button" data-rm="open">open</button>
     ${isReady(a)?'<button type="button" data-rm="seen">mark as seen</button>':''}
     ${isLive(a)?'<button type="button" data-rm="rename">rename</button>':''}

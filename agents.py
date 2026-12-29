@@ -16,14 +16,17 @@ The "herdr kind" for `herdr agent start --kind` is the id, as herdr 0.9.3 spells
 read (prompts.py reads only the three full ones) shows its screen and offers keys: it never gets Allow / Reject buttons, and godView
 never answers for it.
 """
+import os
+import shutil
 
 # id, name, badge, tier, top, exe, checked
 #   exe      the command that starts it, only where the name is unambiguous. None: listed when herdr sees it running, but not
-#            offered in the new-session picker, because a bare name like "pi" or "amp" on PATH can be some other program.
+#            offered in the new-session picker, because a bare name like "amp" on PATH can be some other program (unless PROOF below tells).
 #   Checked so far: agy (Antigravity CLI, Google's successor to Gemini CLI: trust question blocked, then working, then done; no approval question
 #   came up because it ran in its default auto mode), copilot (working, then blocked on a command approval, then done, all seen in herdr). Gemini CLI 0.74.1 is NOT
 #   checked: herdr reads its folder-trust and sign-in questions as idle, so a waiting Gemini looks finished, and Google now refuses personal
 #   Google sign-in on it ("migrate to Antigravity"); only an API key or Vertex still works.
+#   Pi: idle, working and finished seen; it asks no permission questions of its own, so needs-you never came up.
 #   checked  ("herdr version", "date") once someone has run the tool in godView and seen working, needs-you and finished
 #            all show up correctly. None: not yet. Do not call a tool supported in the docs until this is filled in.
 KINDS = [
@@ -33,7 +36,7 @@ KINDS = [
     ("gemini",     "Gemini CLI",      "G",  "basic", False, "gemini",     None),
     ("cursor",     "Cursor Agent",    "U", "basic", True,  None,         None),
     ("copilot",    "GitHub Copilot",  "P", "basic", True,  "copilot",    ("herdr 0.9.3 + Copilot CLI 1.0.129", "2026-12-29")),
-    ("pi",         "Pi",              "π", "basic", True,  None,         None),
+    ("pi",         "Pi",              "π", "basic", True,  None,         ("herdr 0.9.5 + Pi 1.8.0", "2026-12-29")),
     ("amp",        "Amp",             "A",  "basic", True,  None,         None),
     ("droid",      "Droid",           "D",  "basic", True,  None,         None),
     ("qwen",       "Qwen Code",       "Q",  "basic", True,  "qwen",       None),
@@ -85,6 +88,19 @@ def checked(tool):
     return next((k[6] for k in KINDS if k[0] == tool), None)
 
 
+# Tools whose command name alone proves nothing: words in the real path of the program that do.
+PROOF = {"pi": "/pi-coding-agent/"}
+
+
 def startable():
-    """The tools the new-session picker may offer: the ones with a safe command name."""
-    return tuple(k[0] for k in KINDS if k[5])
+    """The tools the new-session picker may offer: the ones with a safe command name, and the ones `find` can prove."""
+    return tuple(k[0] for k in KINDS if k[5] or k[0] in PROOF)
+
+
+def find(tool, which=shutil.which):
+    """Where this tool's program is on this computer, or None: not installed, or another program that happens to have its name."""
+    if tool in PROOF:
+        path = which(tool)
+        return path if path and PROOF[tool] in os.path.realpath(path) else None
+    command = exe(tool) or (tool if any(tool == m[0] for m in MANAGERS) else None)
+    return which(command) if command else None

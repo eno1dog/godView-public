@@ -13,6 +13,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+import agents  # noqa: E402
 import server  # noqa: E402
 
 HTML = (ROOT / "pocket.html").read_text()
@@ -78,7 +79,13 @@ def test_ready_excludes_read_only_sessions_and_wall_filters_tools():
     ready = HTML.split("function isReady(a){")[1].split("\n}")[0]
     assert "if(a.readonly)return false" in ready
     assert "AGENT_TOOLS.includes(a.tool)" in HTML
-    assert "const AGENT_TOOLS=['claude','codex','opencode','hermes'];" in HTML
+    assert "const AGENT_TOOLS=['claude','codex','opencode','hermes',...Object.keys(OTHERTOOLS)];" in HTML
+    others = HTML.split("const OTHERTOOLS={")[1].split("};")[0]
+    assert dict(re.findall(r"(\w+):'([^']+)'", others)) == {t: agents.name(t) for t in agents.CODERS if t not in agents.FULL}
+
+
+def test_a_tool_without_a_readable_chat_opens_in_its_terminal():
+    assert "if(P.tab==='chat'&&noChat(a))P.tab='term';" in HTML
 
 
 # ---------- answers, confirmations and guards ----------

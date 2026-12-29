@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import time
 
+import agents
 import prompts
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$")
@@ -19,7 +20,7 @@ BRANCH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,59}$")
 MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$")
 URL_RE = re.compile(r"^(https://[\w.@:%+~#=/?&-]{3,300}|ssh://[\w.@:%+~#=/-]{3,300}|[\w.-]{1,60}@[\w.-]{1,120}:[\w./~-]{1,200})$")
 WS_RE = re.compile(r"^w[0-9A-Za-z]{1,8}$")              # herdr ids run w1..w9, then wA, wB...
-TOOLS = {"opencode": "OpenCode", "claude": "Claude Code", "codex": "Codex", "hermes": "Hermes", "shell": "a plain terminal"}
+TOOLS = {**{t: agents.name(t) for t in ("opencode", "claude", "codex", *agents.startable(), "hermes")}, "shell": "a plain terminal"}
 SKIP_DIRS = {"Library", "node_modules", "__pycache__", "venv", ".venv", "site-packages", "Applications"}
 GITIGNORES = {
     "python": "__pycache__/\n*.pyc\n.venv/\nvenv/\n.env\n*.egg-info/\ndist/\nbuild/\n.pytest_cache/\n",
@@ -135,7 +136,7 @@ def _model_prompt(a):
 
 
 def _installed(tool, which):
-    if tool != "shell" and not which({"claude": "claude", "codex": "codex", "opencode": "opencode", "hermes": "hermes"}[tool]):
+    if tool != "shell" and not agents.find(tool, which):
         raise ProjectError(f"{TOOLS[tool]} is not installed on that computer")
 
 
@@ -285,7 +286,10 @@ def _launch(herdr, panes, base, pl, sleep, step, notes, warnings, first=1):
             oc_env = "export OPENCODE_CONFIG_CONTENT=" + shlex.quote(json.dumps({"model": pl["model"]}))
             extra = ["--standalone"]
         else:
-            extra = {"opencode": ["-m", pl["model"]], "claude": ["--model", pl["model"]], "codex": ["-m", pl["model"]]}.get(pl["tool"], [])
+            extra = {"opencode": ["-m", pl["model"]], "claude": ["--model", pl["model"]], "codex": ["-m", pl["model"]],
+                     "pi": ["--model", pl["model"]], "copilot": ["--model", pl["model"]]}.get(pl["tool"], [])
+            if not extra:
+                warnings.append(f"{TOOLS[pl['tool']]} opens with its own model: pick another one in its terminal")
     started = []
     for i, pid in enumerate(panes, 1):
         n = first + i - 1
@@ -314,7 +318,7 @@ def _launch(herdr, panes, base, pl, sleep, step, notes, warnings, first=1):
             ag["ready"] = ag["ready"] or t.startswith("trusted")
     if pl["prompt"]:
         for ag in started:
-            if not ag["ready"] and pl["tool"] == "claude":
+            if not ag["ready"] and pl["tool"] not in ("codex", "opencode"):         # it may be asking something: words sent now would answer it
                 warnings.append(f"first prompt not sent to {ag['name']}: answer its question first, then send it")
                 continue
             for attempt in range(8):                                # right after the trust answer herdr may still call it blocked for a moment

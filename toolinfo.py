@@ -15,6 +15,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import agents
+
 MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$")
 CLAUDE_ALIASES = ["opus", "sonnet", "fable", "haiku"]
 CLAUDE_CURRENT = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-haiku-5-5"]   # newest full names; aliases track newer ones
@@ -158,9 +160,11 @@ def opencode_default(home):
 
 
 def detect(home=None, which=shutil.which, run=subprocess.run):
-    """{tool: {installed, models: [{id, group}], default}} for opencode, claude, codex, hermes. Never raises."""
+    """{tool: {installed, models: [{id, group}], default}} for opencode, claude, codex and hermes, and for any
+    other tool that is installed here (which lists no models). Never raises."""
     home = Path(home) if home else Path.home()
     out = {t: {"installed": bool(which(b)), "models": [], "default": None} for t, b in BINARIES.items()}
+    out.update({t: {"installed": True, "models": [], "default": None} for t in agents.startable() if t not in BINARIES and agents.find(t, which)})
     for tool, fn in (("opencode", lambda: (opencode_models(run, which), opencode_default(home))), ("claude", lambda: claude_models(home)), ("codex", lambda: codex_models(home, run, which))):
         try:
             if out[tool]["installed"]:
@@ -174,7 +178,7 @@ def clean(tools):
     """Tool info pushed by a reporter, forced into bounded plain strings."""
     res = {}
     try:
-        for t in BINARIES:
+        for t in [*BINARIES, *(x for x in agents.startable() if x not in BINARIES and x in tools)]:
             x = tools.get(t) or {}
             res[t] = {"installed": bool(x.get("installed")),
                       "models": [{"id": str(m["id"])[:80], "group": str(m.get("group", ""))[:50]} for m in (x.get("models") or [])[:200] if MODEL_RE.match(str(m.get("id", "")))],

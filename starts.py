@@ -11,11 +11,13 @@ import secrets
 import threading
 import time
 
+import agents
+
 SESSIONS_PER_HOUR = 10          # new agent sessions started through the assistant, all computers together
 ACTIVE_LOOPS_MAX = 6            # self-improvement loops the assistant may have running at once
 KEEP = 200                      # start records kept
 TASK_MAX = 1500
-TOOLS = ("opencode", "claude", "codex")
+TOOLS = tuple(dict.fromkeys(("opencode", "claude", "codex", *agents.startable())))
 NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
 # Folders something runs from: an agent switching branches inside one would change what is running right now, so work never
 # starts there this way. God View's own folder always counts; roles.json adds yours (see load_roles).
