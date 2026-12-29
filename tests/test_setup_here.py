@@ -95,6 +95,9 @@ def test_setup_asks_once_and_no_changes_nothing(newcomer):
 def test_setup_does_everything_and_undo_gives_the_file_back(newcomer):
     home, did = newcomer
     rc = home / ".zshrc"
+    rc.write_text("alias ll='ls -l'\n\n\n")
+    setup_here.add_to_shell(rc, "zsh", "/b", ROOT)
+    assert setup_here.remove_from_shell(rc) and rc.read_text() == "alias ll='ls -l'\n\n\n"                       # to the last empty line
     rc.write_text("alias ll='ls -l'\n")
     assert setup_here.setup(ask=lambda q: "", out=lambda s: None) == 0
     assert ("get herdr",) in did and ("hub", {}) in did

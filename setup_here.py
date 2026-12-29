@@ -98,7 +98,7 @@ def add_to_shell(file, name, bindir, here):
     lines = [MARK, "# made by `godctl setup`; `godctl setup --undo` takes it out", f'export PATH="{bindir}:$PATH"']
     if "herdr-auto" not in clean:                                                         # set up by hand before: once is enough
         lines.append(f'[ -f "{addon}" ] && . "{addon}"')
-    new = clean.rstrip("\n") + ("\n\n" if clean.strip() else "") + "\n".join([*lines, END]) + "\n"
+    new = clean + ("" if not clean or clean.endswith("\n") else "\n") + ("\n" if clean.strip() else "") + "\n".join([*lines, END]) + "\n"
     if new == old:
         return False
     file.parent.mkdir(parents=True, exist_ok=True)

@@ -24,6 +24,7 @@ import os
 import re
 import secrets
 import subprocess
+import socketserver
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -6098,6 +6099,11 @@ Handler._manager_ui = _manager_ui
 
 
 class HubServer(ThreadingHTTPServer):
+    def server_bind(self):
+        """Without the standard library's look-up of this computer's full name: nothing uses it, and on some Macs it takes half a minute."""
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
     def handle_error(self, request, client_address):
         """Someone who hangs up before the answer is there is no error: a phone does it each time its app is put away."""
         if not isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
