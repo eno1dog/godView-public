@@ -764,8 +764,13 @@ def test_send_filter_can_hold_back_a_routine_text(tmp_path, monkeypatch):
     import beacon
     f = tmp_path / "filter.py"
     f.write_text("import sys\nmsg = sys.stdin.read()\nprint('paused' if 'routine' in msg else 'send')\n")
-    assert beacon.send_filtered("+1", "a routine notice", helper=str(f)) is True
-    assert beacon.send_filtered("+1", "Ledger needs you", helper=str(f)) is False
+    patient = lambda cmd, **k: subprocess.run(cmd, **{**k, "timeout": 60})             # the first /usr/bin/python3 on a fresh Mac can take longer than the 3 s it gets
+    assert beacon.send_filtered("+1", "a routine notice", helper=str(f), run=patient) is True
+    assert beacon.send_filtered("+1", "Ledger needs you", helper=str(f), run=patient) is False
+
+    def slow(cmd, **k):
+        raise subprocess.TimeoutExpired(cmd, k["timeout"])
+    assert beacon.send_filtered("+1", "a routine notice", helper=str(f), run=slow) is False       # trouble with the filter: it goes out
     monkeypatch.setenv("GODVIEW_SEND_FILTER", str(tmp_path / "missing.py"))
     monkeypatch.setattr(beacon, "SEND_FILTER_DEFAULT", str(tmp_path / "nope.py"))
     assert beacon.send_filter_path() is None and beacon.send_filtered("+1", "routine") is False
