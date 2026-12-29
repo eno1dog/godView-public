@@ -2212,7 +2212,7 @@ def pet_digest(d, now=None, moving=False):
     if not prof or prof.get("pet") in ("", "off"):
         return None
     c = d.get("counts") or {}
-    need = bool(c.get("blocked")) or bool(d.get("attention"))
+    need = bool(c.get("blocked"))                             # not `attention`: an agent that works for long is in there too, and wants nothing
     work = bool(c.get("working"))
     if need or work:
         PET["busy"] = now

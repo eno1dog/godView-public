@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The pet only asks for you when an agent waits on an answer. Before, it also did while one had simply been working for a long time.
 - A message sent from one device leaves the box on every other device. Before, it stayed there when the hub had restarted since it was typed, when the sender was put away right after sending, or when the other device was asleep with words still to pass on; a page opened with old words could even bring them back everywhere. The hub now empties the draft itself when a message arrives, and remembers (without the words) that it was emptied.
 - A reporter that restarts no longer makes every chat on its computer look just as old as the reporter: the hub keeps the real ages, also over its own restart.
 - **Allow all once** leaves out what looks like it deletes, sends or changes something for good, on every screen; those are answered one by one. **Allow once** on the Lock Screen answers exactly the request it was shown for (the live status carries its `sig`), never a later one.

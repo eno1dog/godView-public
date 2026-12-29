@@ -89,3 +89,11 @@ def test_gv_card_shows_the_why_line_and_care_journal():
     assert app.pet_why_now(time.time()) == "1 agent waiting on your answer"
     text = "\n".join(t for t, _ in gvtools.pet_card(st, why="1 agent waiting on your answer"))
     assert "why: 1 agent waiting on your answer" in text and "care journal" in text and "replies sent" in text
+
+
+def test_a_long_job_is_not_a_question(monkeypatch):
+    import server
+    monkeypatch.setattr(server, "pet_profile", lambda: {"pet": "cat", "frames": {}})
+    long = {"counts": {"working": 1, "blocked": 0}, "attention": [{"id": "w1:p1", "flags": ["working_long"]}]}
+    assert server.pet_digest(long)["mood"] == "working"
+    assert server.pet_digest({**long, "counts": {"working": 1, "blocked": 1}})["mood"] == "blocked"
