@@ -1,6 +1,6 @@
 # Contributing
 
-God View is a personal tool shared as it is. Bug reports and small fixes are welcome; for anything larger, open an issue first.
+God View is a personal tool shared as it is. Bug reports and small fixes are welcome; for anything larger, open an issue first. To report a bug, use the [short form](../../issues/new?template=bug.yml).
 
 - **Standard library only** in the hub, reporters and gv. `cryptography` (phone push) is the one optional extra. There is no build step.
 - **Python 3.9 or newer.**

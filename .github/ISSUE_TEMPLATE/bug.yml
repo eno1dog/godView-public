@@ -1,0 +1,36 @@
+name: Something is wrong
+description: A bug, or an install that didn't work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for telling me. This page is public, so leave out keys, passwords and private addresses. Rather not post here? Write to Liam@liam-meck.com.
+        A security problem goes through "Report a vulnerability" on the Security tab instead.
+  - type: textarea
+    id: saw
+    attributes:
+      label: What happened?
+      description: What you did, what you saw, and what you expected. An error message or a screenshot helps a lot.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Your system
+      placeholder: macOS 27, or Ubuntu 24.04
+    validations:
+      required: true
+  - type: input
+    id: herdr
+    attributes:
+      label: herdr version
+      description: What `herdr --version` says. If it isn't found, write "not installed".
+      placeholder: herdr 0.9.5
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Where, and with which agent? (optional)
+      placeholder: gv, the web page, the phone page or the installer; Claude Code, Codex, OpenCode...

@@ -21,6 +21,7 @@ PRIVATE_LIST = ROOT / "private-files.txt"
 STAYS_PRIVATE = tuple(w for w in PRIVATE_LIST.read_text().split("\n") if w and w[0] != "#") if PRIVATE_LIST.exists() else ()
 PICTURES = (".png", ".ico", ".jpg", ".gif")
 MADE_UP = ("100.64.0.", "192.168.1.", "+1555555")          # addresses and numbers used in examples and tests
+PUBLISHED = ("Liam@liam-meck.com",)                        # the contact address its owner chose to publish: only exactly this
 MADE_UP_HOMES = {"me", "you", "user", "agent", "runner", "shared"}
 
 PATTERNS = {
@@ -45,6 +46,8 @@ def find(text, terms=None):
     """[(line number, kind, the text found)]"""
     out = []
     for n, line in enumerate(text.splitlines(), 1):
+        for whole in PUBLISHED:
+            line = re.sub(r"(?<![\w.+-])" + re.escape(whole) + r"(?![\w-]|\.\w)", "", line)
         for kind, rx in PATTERNS.items():
             for m in rx.finditer(line):
                 if m[0].startswith(MADE_UP):
@@ -82,6 +85,10 @@ def test_it_catches_planted_details_and_leaves_made_up_ones():
            "/Users/" + "jsmith/x", "API_KEY=" + "9f" * 16]
     for b in bad:
         assert find(b), b
+    mine = PUBLISHED[0]
+    assert not find("write to " + mine + ".")
+    for near in ("x" + mine, mine + ".org", mine.replace("@", "2@")):       # nothing that only looks like it
+        assert find(near), near
     for ok in ("127.0.0.1", "100.1.2.3", "a@example.com", "git@github.com", "/Users/me/x", "/home/u", "com.godview.beacon", "1.10.2.3"):
         assert not find(ok), ok
 
