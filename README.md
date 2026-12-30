@@ -169,7 +169,7 @@ godctl watch                    # a JSON line whenever something needs attention
 | `prompts.py`, `projects.py`, `spinup.py` | prompt detection, project creation, starting sessions |
 | `controller.py`, `manager.py`, `router.py`, `loops.py` | the optional AI manager, its router and long-running loops |
 | `deploy/` | systemd units and LaunchAgents |
-| `groups.py`, `files.py`, `later.py`, `limits.py`, `stuck.py` | projects, files, queued tasks, plan limits, agents that may be stuck |
+| `groups.py`, `files.py`, `later.py`, `limits.py`, `stuck.py`, `running.py` | projects, files, queued tasks, plan limits, agents that may be stuck, what runs in the background |
 | `appsync.py`, `apns.py`, `webpush.py` | what the app and the web pages share, and notifications |
 | `docs/` | the gv manual and the pictures |
 | `tests/` | about 1,300 tests (`python3 -m pytest -q`) |
