@@ -102,6 +102,8 @@ main{overflow-y:auto;min-width:0;display:flex;flex-direction:column}
 #headless{display:none;margin:0 16px 10px;border:1px solid var(--blocked);padding:7px 10px;font-size:11px;line-height:1.5}
 #headless.on{display:block}#headless b{color:var(--blocked)}#headless code{color:var(--text)}
 #headless button{margin-left:8px}
+#modal .jt{color:var(--muted);font-weight:400;margin:6px 0 0;line-height:1.5}
+#modal pre.jn{font-size:28px;letter-spacing:.3em;text-align:center}
 .card .nowin{color:var(--blocked);font-size:10px;letter-spacing:.08em;margin-left:6px}
 .card.sel{border-color:var(--c);box-shadow:0 0 0 1px var(--c)}
 .card::before{content:"";position:absolute;left:-1px;top:-1px;bottom:-1px;width:3px;background:var(--c)}
@@ -645,7 +647,8 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 <p><code>/talk &lt;who&gt;</code> <span class="dim">open a chat</span></p>
 <p><code>/msg &lt;who&gt; &lt;text&gt;</code> <span class="dim">one-off message</span></p>
 <p><code>/stop &lt;who&gt;</code> <span class="dim">send Esc</span> · <code>/term &lt;who&gt;</code></p>
-<p><code>/loop</code> <code>/stats</code> <code>/keys</code> <code>/docs</code></p></section>
+<p><code>/loop</code> <code>/stats</code> <code>/keys</code> <code>/docs</code></p>
+<p><code>/add</code> <span class="dim">add a computer</span></p></section>
 <section><h5>GET AROUND</h5>
 <p><kbd>/</kbd> filter agents · <kbd>a</kbd> agent list · <kbd>p</kbd> planet · <kbd>f</kbd> focus (globe + git)</p>
 <p><kbd>g</kbd> git · <kbd>w</kbd> wall of terminals · <kbd>h</kbd> hardware</p>
@@ -877,6 +880,7 @@ async function poll(){
   const [st,se,la,ac,mg,mc,lo,au,sh]=await Promise.all([j('/api/state'),j('/api/sessions'),j('/api/last'),j('/api/activity?since='+S.seq),j('/api/manager'),j('/api/machines'+(statsOn()&&!document.hidden?'?hw=1':'')),j('/api/loops'),j('/api/audit?n=40'),j('/api/shared')]);   // shared: what you've read in the app, on the phone page or in gv
   if(sh&&sh.opened){S.read=sh.opened;S.cleared=sh.cleared||0;S.hid=sh.hidden||{}}
   if(sh&&sh.drafts)applyHubDrafts(sh);
+  if(sh)S.joins=sh.joins||[];
   if(!st){$('#pip').className='pip off';$('#ctext').textContent='disconnected';return}
   $('#pip').className='pip on';$('#ctext').textContent='live';
   S.now=st.now||Date.now()/1000;S.since=st.since||{};S.hist=st.history||{};
@@ -1045,11 +1049,42 @@ function renderHeadless(){
   let warn=null;try{warn=localStorage.getItem('gv.herdrwarn')}catch{}
   const up={update:'<b>▲ A newer God View is ready</b>: run <code>godctl update</code> on the hub\'s computer, then restart the hub.',restart:'<b>▲ God View was updated</b>: restart the hub to use it. Your agents keep running.'}[S.update];
   if(up)lines.push(up);
-  if(warn!=='1'&&!up){if(el.innerHTML){el.innerHTML='';el.dataset.h=''}el.classList.remove('on');return}
+  if(!SPEC)for(const a of S.joins||[])lines.push(`<b>▲ ${esc(a.name)} wants to join</b>, number <b>${esc(a.number)}</b>. ${joinSays(a)} The same number there?<button data-join="allow" data-id="${esc(a.id)}" data-n="${esc(a.number)}" data-ctl>allow</button><button data-join="refuse" data-id="${esc(a.id)}" data-n="${esc(a.number)}" data-ctl>refuse</button>`);
+  if(warn!=='1'&&!lines.length){if(el.innerHTML){el.innerHTML='';el.dataset.h=''}el.classList.remove('on');return}
   const local=S.herdr&&S.windows===0?S.panes.filter(p=>!p.remote&&!p.discovered).length:0;
   if(warn==='1'&&local)lines.push(`<b>▲ ${local} agent${local===1?' is':'s are'} running on ${esc(S.localName||'this computer')} with no terminal window</b> — herdr is running in the background, so they are alive but not shown anywhere on screen.<button id="open-herdr" data-ctl>open herdr window</button>`);
   for(const m of warn==='1'?S.machines||[]:[]){const n=m.windows===0?m.panes.length:0;if(n)lines.push(`<b>▲ ${n} agent${n===1?'':'s'} on ${esc(m.machine)} ${n===1?'has':'have'} no terminal window</b> — run <code>herdr</code> in a terminal there to see ${n===1?'it':'them'}.`)}
   const h=lines.join('<br>');if(el.dataset.h!==h){el.innerHTML=h;el.dataset.h=h}el.classList.toggle('on',!!h);
+}
+/* ---------- add a computer: the hub's door is open while this is, and a person allows whoever shows the same number ---------- */
+const joinSays=a=>(a.watch?'The hub will only see its agents.':'You can then start, message and answer agents there.')+(a.again?` It takes the place of the ${esc(a.name)} you had.`:'');
+async function joinAnswer(op,id,number){
+  const r=await postTo('/api/joins',{op,id,number}),a=(S.joins||[]).find(x=>x.id===id);
+  S.joins=(S.joins||[]).filter(x=>x.id!==id);renderHeadless();
+  toast(r.ok?(op==='allow'?`${a?a.name:'it'} may join: it shows up here in a moment`:'refused'):((r.d&&r.d.error)||'failed'));
+  return r.ok;
+}
+$('#headless').addEventListener('click',e=>{const b=e.target.closest('[data-join]');if(b&&!SPEC)joinAnswer(b.dataset.join,b.dataset.id,b.dataset.n)});
+async function addComputer(){
+  if(SPEC||modalOpen)return;
+  const r=await postTo('/api/joins',{op:'open'});
+  if(!r.ok){toast((r.d&&r.d.error)||'could not open it');return}
+  modalOpen=true;
+  const m=$('#modal'),box=m.firstElementChild,prev=document.activeElement;let d=r.d,shown='',timer=null;
+  const close=()=>{clearInterval(timer);m.classList.remove('on');document.removeEventListener('keydown',key,true);modalOpen=false;postTo('/api/joins',{op:'close'});try{prev&&prev.focus&&prev.focus()}catch{}};
+  const draw=()=>{
+    const a=(d.waiting||[])[0],k=a?a.id:d.open?'open':'shut';if(k===shown)return;shown=k;
+    box.style.setProperty('--tone',a?'var(--blocked)':'var(--working)');
+    box.innerHTML=a?`<h4>${esc(a.name)} wants to join</h4><div class="who">Is this the number shown on that computer?</div><pre class="jn">${esc(a.number)}</pre><div class="jt">${joinSays(a)}</div><div class="acts"><button id="j-no">Refuse</button><button id="j-ok" class="ok">Allow</button></div>`
+      :`<h4>Add a computer</h4><div class="who">On the other computer, open a terminal and run:</div><pre>${esc(d.command)}</pre><div class="jt">${d.found?'It finds this hub over Tailscale, asks to join, and shows a number. God View is on it already? <code>godctl join</code>':'Then, there: <code>godctl join '+esc(d.address)+'</code>'}</div><div class="jt">${d.open?'Waiting for it. This stays open for 15 minutes.':'Closed again. Open it once more with /add.'}</div><div class="acts"><button id="j-x">Close<kbd>esc</kbd></button><button id="j-c" class="ok">Copy</button></div>`;
+    const on=(id,f)=>{const b=$(id);if(b)b.onclick=f};
+    on('#j-x',close);on('#j-c',async()=>{try{await navigator.clipboard.writeText(d.command);toast('command copied')}catch{toast('copy failed: select it by hand')}});
+    on('#j-ok',async()=>{await joinAnswer('allow',a.id,a.number);close()});on('#j-no',async()=>{await joinAnswer('refuse',a.id,a.number);close()});
+    const f=$(a?'#j-no':'#j-c');if(f)f.focus();                                    // a yes is never one careless Enter away
+  };
+  const key=e=>{e.stopPropagation();if(e.key==='Escape'){e.preventDefault();close()}};
+  document.addEventListener('keydown',key,true);m.onmousedown=e=>{if(e.target===m)close()};
+  m.classList.add('on');draw();timer=setInterval(async()=>{const n=await j('/api/joins');if(n&&modalOpen){d=n;draw()}},1500);
 }
 /* ---------- needs you: blocked agents, finished agents, agent branches to review. The first thing on the page. ---------- */
 const INBOX={seen:(()=>{try{return JSON.parse(localStorage.getItem('gv.inboxseen')||'{}')}catch{return{}}})(),closed:(()=>{try{return localStorage.getItem('gv.inboxclosed')==='1'}catch{return false}})()};
@@ -1880,6 +1915,7 @@ const PCMDS=[
   {c:'push',al:['pushall','gp'],who:true,use:'/push <repos>',d:'push the current branch of repos that have unpushed commits (never forced; a new branch is published)'},
   {c:'pull',al:['pullall'],who:true,use:'/pull <repos>',d:'fast-forward repos that are behind their upstream (never merges or overwrites)'},
   {c:'gitstatus',al:['gs','repos'],who:true,use:'/gitstatus [repos]',d:'what is uncommitted, unpushed or behind, on every computer'},
+  {c:'add',al:['join','computer'],use:'/add',d:'add a computer: the command to run there, and allow it when it asks'},
   {c:'planet',use:'/planet',d:'show or hide the planet'},
   {c:'pet',text:true,use:'/pet [move]',d:"show or hide gv's pet on the planet, or have it do a move: /pet dance (click it for any move)"},
   {c:'desk',al:['wall2'],use:'/desk',d:'the desk: every session as a terminal to type into; sends the selected agent there'},
@@ -2219,6 +2255,7 @@ async function palRun(v){
   if(c==='help'){pin.value='/';PAL.i=0;palRender();return'stay'}
   if(c==='spectate'){if(LOCK)toast('this page is locked to spectator mode');else setSpec(!SPEC,true);return'done'}
   if(c==='planet'){togglePlanet();return'done'}
+  if(c==='add'){addComputer();return'done'}
   if(c==='pet'){await petCmd(P.text||'');return'done'}
   if(c==='globe'){if($('#hero').classList.contains('petey')){togglePetey(false);return'done'}toggleFocus();return'done'}
   if(c==='desk'){deskOpen(S.sel);return'done'}

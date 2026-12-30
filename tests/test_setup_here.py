@@ -62,7 +62,9 @@ def test_what_to_do_now_starts_with_the_setup(monkeypatch):
 @pytest.fixture
 def newcomer(tmp_path, monkeypatch):
     """A made-up home and no real programs: nothing here may touch the computer the tests run on."""
+    import joining
     import service
+    monkeypatch.setattr(joining, "find_hubs", lambda: [])                      # never the real network of whoever runs this
     monkeypatch.setenv("HOME", str(tmp_path)); monkeypatch.setenv("SHELL", "/bin/zsh"); monkeypatch.setenv("PATH", "/usr/bin:/bin")
     for k in ("ZDOTDIR", "GODVIEW_BIN"):
         monkeypatch.delenv(k, raising=False)

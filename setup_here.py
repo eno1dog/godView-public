@@ -127,7 +127,7 @@ def get_herdr():
     return shutil.which("herdr")
 
 
-def setup(yes=False, undo=False, ask=input, out=print):
+def setup(yes=False, undo=False, ask=input, out=print, machine=None, watch=False):
     """One question, then everything a computer needs."""
     import service
     if undo:
@@ -144,6 +144,15 @@ def setup(yes=False, undo=False, ask=input, out=print):
                 out(f"  undone  {text}")
         return 0
 
+    if not yes and service.our_hub() is None and not service.answers() and not service.beacon_file().exists():
+        import joining
+        hubs = joining.find_hubs()                                                        # God View on another computer of this person: join that one
+        if any(can for *_, can in hubs):
+            rc = joining.join(machine=machine, watch=watch, ask=ask, out=out, hubs=hubs)
+            if rc is not None:
+                return rc
+            out("\nOr this computer gets a hub of its own:")
+
     def hub():
         if service.our_hub() is None and service.answers():
             return "a hub runs here already; it is left as it is"
@@ -152,7 +161,16 @@ def setup(yes=False, undo=False, ask=input, out=print):
     if rc is not None:
         out("\nNow open a NEW terminal window. Start an agent as you always do (claude, codex, opencode), and in another window type:  gv")
         out("Agents that already run in other windows are listed too, but only to look at: start them again to answer and message them from here.")
-        out("Another computer?  godctl add  gives you the one command to run there.")
+        import joining
+        if not yes and rc == 0 and service.our_hub() is not None and joining.tailscale_ip():
+            try:
+                if ask("\nUse this from your other computers and your phone too, over Tailscale? It asks you to choose a password. [y/N] ").strip().lower() in ("y", "yes"):
+                    where = joining.open_hub(out=out)
+                    if where:
+                        out(f"Open. From your other computers and your phone: http://{where}/godview")
+            except (EOFError, KeyboardInterrupt):
+                pass
+        out("Another computer?  In gv, type /add. God View is on one already?  Put Tailscale on both, then here:  godctl join")
     return 1 if rc is None else rc
 
 

@@ -141,6 +141,8 @@ GROUPS = groups.Groups()
 SHARED = appsync.Shared()          # what those devices keep the same: read, hidden, half-written messages
 LIMITER = auth.LoginLimiter()
 JOIN_LIMIT, JOIN_LOCK = auth.LoginLimiter(), threading.Lock()
+DOOR = joining.Door(lambda: SHARED.touch())      # computers that ask to join; only a signed-in person can open it or allow one
+BOUND = ["127.0.0.1", 8787]             # where this hub listens
 from urllib.parse import parse_qs as _pq  # noqa: E402
 AUDIT_FILE = DATA / "actions.log"
 BOX_FILE = DATA / "box.json"
@@ -3674,7 +3676,7 @@ def talk_view(now=None):
 
 
 APP_API = 1                           # goes up only when an older app could no longer work with this hub
-APP_FEATURES = ("sync", "push", "live", "later", "pet", "resume", "repos", "photo", "front", "talk", "shared", "later_handover", "commands", "sites", "search", "pulls", "undo", "end", "pane_names", "later_at", "carry_on", "pictures", "groups", "files", "stuck", "moves")
+APP_FEATURES = ("sync", "push", "live", "later", "pet", "resume", "repos", "photo", "front", "talk", "shared", "later_handover", "commands", "sites", "search", "pulls", "undo", "end", "pane_names", "later_at", "carry_on", "pictures", "groups", "files", "stuck", "moves", "joins")
 
 
 def enqueue_command(machine, op, args):
@@ -4284,7 +4286,16 @@ def digest_now():
 
 def shared_view():
     v = SHARED.view()
-    return {**{k: v[k] for k in ("rev", "cleared", "opened", "hidden", "snoozed", "carry_on", "drafts")}, "later": LATER.view()}
+    return {**{k: v[k] for k in ("rev", "cleared", "opened", "hidden", "snoozed", "carry_on", "drafts")}, "later": LATER.view(), "joins": DOOR.view()["waiting"]}
+
+
+def joins_view():
+    """The door, and what to do on the other computer. `address` is None while this hub can't be reached from another one."""
+    host = BOUND[0]
+    if host in ("0.0.0.0", "::", ""):
+        host = joining.tailscale_ip() or ""
+    here = f"{host}:{BOUND[1]}" if AUTH_ON and joining.why_not(host) is None else None
+    return {**DOOR.view(), "address": here, "command": joining.GET + ("" if BOUND[1] == joining.PORT else " -s -- --no-setup"), "found": BOUND[1] == joining.PORT}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -4420,7 +4431,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path.startswith("/api/agent/"):
             return self._agent_get(u)
         if u.path == "/api/app/hello":                    # is this a hub, and what can it do? Before sign-in nothing about this computer
-            out = {"app": "godview", "api": APP_API, "sign_in": bool(AUTH_ON)}
+            out = {"app": "godview", "api": APP_API, "sign_in": bool(AUTH_ON), "join": True}
             if self._authed():
                 out.update(name=gitview.machine_name(), features=[f for f in APP_FEATURES if f != "push" or APNS.problem() is None])
             return self._send(200, out)
@@ -4444,6 +4455,8 @@ class Handler(BaseHTTPRequestHandler):
             if d is None:
                 return self._send(502, {"error": "herdr snapshot failed"})
             return self._send(200, {"pet": pet_digest(d), "limits": plan_limits_digest(), "counts": d.get("counts") or {}, "pet_show": pet_show()})
+        if u.path == "/api/joins":                        # computers that ask to join, for gv, the page and the app
+            return self._send(200, joins_view())
         if u.path == "/api/shared":                       # what you have read and hidden, the same for the app, the pages and gv
             return self._send(200, shared_view())
         if u.path == "/api/app/sync":                     # held open until an agent or something shared changes, so every device hears at once
@@ -4464,7 +4477,7 @@ class Handler(BaseHTTPRequestHandler):
             agents, rev = LIVE.wait(q.get("agents", [""])[0], q.get("rev", [""])[0], wait)
             if not self._authed():                        # signed out while it waited
                 return self._send(401, {"error": "sign in required"})
-            out = {"agents": agents, "rev": rev, "device": me, "talk": talk_view(), "pet_show": pet_show()}
+            out = {"agents": agents, "rev": rev, "device": me, "talk": talk_view(), "pet_show": pet_show(), "joins": DOOR.view()["waiting"]}
             try:
                 return self._send(200, out if rev == q.get("rev", [""])[0] else {**out, "shared": {**SHARED.view(), "later": LATER.view()}})
             except (BrokenPipeError, ConnectionResetError):      # the app was put away while it waited
@@ -4792,6 +4805,61 @@ class Handler(BaseHTTPRequestHandler):
         audit("computer_joined", {"name": name}, self)
         return self._send(200, {"ok": True, "key": beacon_key_for(name), "user": getpass.getuser()})
 
+    def _asker(self):
+        """The private address a computer asks from, or None: never through a proxy, which could be open to the internet."""
+        who = self.client_address[0]
+        return None if self._proxied() or not (auth.is_loopback(who) or joining.why_not(who) is None) else who
+
+    def _join_ask(self):
+        """Another computer asks to join. It gets a number to compare; a signed-in person sees the same one and decides."""
+        who, b = self._asker(), self._read_json()
+        if who is None:
+            return self._send(400, {"ok": False, "error": "only from your private network"})
+        if not isinstance(b, dict) or not isinstance(b.get("machine"), str) or not beacon.NAME_RE.match(b["machine"]):
+            return self._send(400, {"ok": False, "error": "That name can't be used: letters, digits, . _ - and at most 40 of them. Choose one with --machine NAME."})
+        name, seen = b["machine"], (MACHINES.get(b["machine"]) or {}).get("t")
+        if not DOOR.view()["open"]:
+            return self._send(409, {"ok": False, "closed": True, "error": "this hub isn't adding a computer right now"})
+        if name == gitview.machine_name() or time.time() - (seen or 0) < STALE_S:
+            return self._send(400, {"ok": False, "error": f"A computer called {name} is there already. Give this one another name with --machine NAME."})
+        try:
+            got = DOOR.ask(name, b.get("watch") is True, who, again=seen is not None)
+        except joining.JoinError as e:
+            return self._send(429, {"ok": False, "error": str(e)})
+        if got is None:
+            return self._send(409, {"ok": False, "closed": True, "error": "this hub isn't adding a computer right now"})
+        audit("computer_asked", {"name": name}, self)
+        return self._send(200, {"ok": True, **got})
+
+    def _join_wait(self):
+        who, b = self._asker(), self._read_json()
+        if who is None or not isinstance(b, dict):
+            return self._send(400, {"ok": False, "error": "bad request"})
+        state, name = DOOR.look(b.get("id"), b.get("ticket"), who)
+        if state != "allowed":
+            return self._send(200, {"ok": True, "state": state})
+        audit("computer_joined", {"name": name}, self)
+        return self._send(200, {"ok": True, "state": state, "key": beacon_key_for(name), "user": getpass.getuser()})
+
+    def _joins(self):
+        """A person opens or closes the door, or answers a request: {op: open|close|allow|refuse, id, number}."""
+        b = self._read_json()
+        op = b.get("op") if isinstance(b, dict) else None
+        if op == "open":
+            if joins_view()["address"] is None:
+                return self._send(409, {"ok": False, "error": "Other computers can't reach this hub yet. On its computer, type  godctl add  once: it opens the hub to your private network."})
+            DOOR.open()
+        elif op == "close":
+            DOOR.close()
+        elif op in ("allow", "refuse"):
+            name = DOOR.answer(b.get("id"), b.get("number"), op == "allow")
+            if name is None:
+                return self._send(409, {"ok": False, "error": "that computer isn't asking any more"})
+            audit("computer_" + ("allowed" if op == "allow" else "refused"), {"name": name}, self)
+        else:
+            return self._send(400, {"ok": False, "error": "bad request"})
+        return self._send(200, {"ok": True, **joins_view()})
+
     def _app_login(self):
         """The app signs in with the hub's password once and gets a token of its own, which it keeps in the Keychain."""
         if not AUTH_ON:
@@ -5031,10 +5099,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._app_login()
         if self.path == "/api/join":
             return self._join()
+        if self.path in ("/api/join/ask", "/api/join/wait"):
+            return self._join_ask() if self.path.endswith("ask") else self._join_wait()
         if not self._authed():
             return self._send(401, {"error": "sign in required"})
         if not self._token_ok():
             return self._send(403, {"error": "forbidden"})
+        if self.path == "/api/joins":
+            return self._joins()
         if self.path == "/api/app/push":
             return self._app_push()
         if self.path == "/api/shared":
@@ -6228,6 +6300,7 @@ def main():
     NAMED = appsync.Named(DATA / "app_names.json")
     GROUPS = groups.Groups(DATA / "app_groups.json", SHARED.touch)
     LATER = later.Later(DATA / "app_later.json", SHARED.touch)
+    BOUND[:] = [args.bind, args.port]
     problem = auth.check_bind(args.bind, args.auth, AUTH_RECORD is not None)
     if problem:
         print("error: " + problem, file=sys.stderr)

@@ -2,6 +2,7 @@
 # Install godView for your own user, or update it. Nothing here needs sudo and nothing is written outside your home folder.
 #
 #   sh install.sh               install (or update) in ~/.godview and put gv, godctl and godview-hub in ~/.local/bin
+#                               with God View on another computer of yours it finds that one, and asks to join it
 #   sh install.sh --no-setup    the same without the question at the end (godctl setup asks it later)
 #   sh install.sh --join CODE   the same, and join the hub on another computer (`godctl add` there prints the whole line);
 #                               --watch: it may only look at this one; --machine NAME: what to call it
@@ -27,7 +28,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY=1 ;;
     --no-setup) SETUP=0 ;;
     --uninstall) UNINSTALL=1 ;;
-    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $a (try --help)" >&2; exit 2 ;;
   esac
 done
@@ -98,7 +99,7 @@ fi
 
 # 6. set this computer up, after one question (it shows what it will do). With curl | sh the question comes from the terminal itself.
 if [ "$DRY" = 0 ] && [ "$SETUP" = 1 ] && [ -t 1 ] && (exec </dev/tty) 2>/dev/null; then
-  GODVIEW_BIN="$BIN" "$BIN/godctl" setup </dev/tty && exit 0
+  GODVIEW_BIN="$BIN" "$BIN/godctl" setup ${WATCH:+--watch} ${NAME:+--machine "$NAME"} </dev/tty && exit 0
   say ""
 fi
 

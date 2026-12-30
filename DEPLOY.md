@@ -1,6 +1,6 @@
 # Hosting the God View on homeserver, with your Macs as reporters
 
-**The short way:** run the installer on the computer that should be the hub, then `godctl add` there, and paste the line it prints on each other computer (see the [README](README.md#quick-start)). The rest of this page is the same by hand: for bundles without git, your own service files, tunnels, phones and notifications.
+**The short way:** run the installer on the computer that should be the hub, then `/add` in gv, and the installer on each other computer (see the [README](README.md#quick-start)). The rest of this page is the same by hand: for bundles without git, your own service files, tunnels, phones and notifications.
 
 ```
    this laptop ──┐                         ┌─ browser (any tailnet device, password)

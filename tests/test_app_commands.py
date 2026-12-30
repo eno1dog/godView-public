@@ -236,7 +236,7 @@ def test_a_task_sent_again_after_it_went_out_is_not_queued_twice(tmp_path):
 
 def test_hello_says_what_the_hub_is_and_no_more_until_you_sign_in(hub):  # noqa: F811
     code, out = get(hub, "/api/app/hello", "")[:2]
-    assert code == 200 and out == {"app": "godview", "api": 1, "sign_in": True}
+    assert code == 200 and out == {"app": "godview", "api": 1, "sign_in": True, "join": True}
     out = get(hub, "/api/app/hello", sign_in(hub)[0])[1]
     assert out["name"] and "later" in out["features"] and "sync" in out["features"]
 

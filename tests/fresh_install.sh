@@ -26,6 +26,14 @@ for _ in $(seq 60); do curl -fsS "http://127.0.0.1:8787/api/machines" | grep -q 
 curl -fsS "http://127.0.0.1:8787/api/machines" | grep -q '"second"' || { tail -20 "$HOME/Library/Logs/godview-beacon.log" 2>/dev/null; journalctl --user -u godview-beacon --no-pager 2>/dev/null | tail -20; logs; }
 [ "$(curl -s -o /dev/null -w '%{http_code}' "http://$IP:8787/api/machines")" = 401 ]                              # from the network it asks for the password
 if godctl join "$LINE" --machine third --yes; then echo "a code worked twice"; exit 1; fi
+echo "== and without a code: it asks, a person allows the same number"
+T0=$(curl -fsS "$PAGE" | grep -o 'herdr-token" content="[^"]*' | cut -d'"' -f3); joins() { curl -fsS -H "X-Herdr-Web: $T0" ${1:+-d "$1"} http://127.0.0.1:8787/api/joins; }
+godctl join "$IP" --machine asker --yes > "$T/ask" 2>&1 & asker=$!
+sleep 3; joins | grep -q '"waiting": \[\]'; joins '{"op": "open"}' > /dev/null                                    # nobody is let in before the door is open
+for _ in $(seq 30); do joins > "$T/joins"; grep -q '"asker"' "$T/joins" && break; sleep 0.5; done
+N=$(python3 -c 'import json, sys; a = json.load(open(sys.argv[1]))["waiting"][0]; print(json.dumps({"op": "allow", "id": a["id"], "number": a["number"]}))' "$T/joins")
+joins "$N" > /dev/null; wait $asker || { cat "$T/ask"; logs; }; grep -q "Number:" "$T/ask"
+for _ in $(seq 60); do curl -fsS "http://127.0.0.1:8787/api/machines" | grep -q '"asker"' && break; sleep 0.5; done; curl -fsS "http://127.0.0.1:8787/api/machines" | grep -q '"asker"'
 echo "== it comes back when it stops"; one=$(hubpid); kill -9 "$one"; sleep 1; up; two=$(hubpid); [ -n "$two" ] && [ "$one" != "$two" ]
 echo "== an update restarts it"; git clone -q "$T/r.git" "$T/w"; echo "# new" >> "$T/w/server.py"; git -C "$T/w" commit -qam "Something new"; git -C "$T/w" push -q origin HEAD:main
 godctl update --check | grep -q '"behind": 1'; godctl update | tee "$T/out"; grep -q '"hub": "restarted"' "$T/out"; up; [ "$(hubpid)" != "$two" ]

@@ -99,14 +99,15 @@ The installer needs only Python 3.9+ and git, writes only inside your home folde
 
 **Updates:** gv and the hub look once a day and say when a newer version is ready. `/update` in gv or `godctl update` installs it: a fast-forward only, it never touches your changes, and a hub that `godctl install hub` keeps running starts again on the new code. Your agents keep running. `main` only gets versions that passed every test on macOS and Linux; `"check_updates": false` in `~/.config/gv/config.json` turns the daily look off. It only ever asks the git remote the copy came from (GitHub).
 
-**More computers:** put them all on one private network first. [Tailscale](https://tailscale.com/download) is the simplest: install it on each and sign in with the same account. Then, on the computer that runs the hub:
-```bash
-godctl add
-```
-It prints one line. Paste that in a terminal on the other computer. It asks one question, then installs God View and herdr there and keeps them running, and the computer shows up in your list. The first time, `godctl add` also asks for a password, because the hub can now be reached from your other computers and your phone.
+**More computers:** put them all on one private network first. [Tailscale](https://tailscale.com/download) is the simplest: install it on each and sign in with the same account. The hub has to be open to them: say yes when its setup asks, or type `godctl add` there once. It asks for a password, because your other computers and your phone can reach the hub from then on. Then:
 
-- The code in the line works once, for 15 minutes, and gives that computer a key that only works under its own name.
-- From the hub you can then start, message and answer agents there. Add `--watch` to the line's end for a computer you only want to look at.
+1. Type `/add` in gv or on the web page (in the app: the menu, **Add a computer**). It shows the install command, and lets computers ask to join for 15 minutes.
+2. Run that command on the other computer. It finds your hub, asks whether to join it, and shows a number.
+3. The same number appears where you typed `/add`. Allow it, and the computer gets herdr and shows up in your list.
+
+- The installer only looks at your own computers on Tailscale, and only you can allow one: agents have no way to. God View is on that computer already? Type `godctl join` there.
+- No Tailscale, or the hub isn't found? `godctl add` also prints a line with a code in it, to paste on the other computer. The code works once, for 15 minutes.
+- Either way that computer gets a key that only works under its own name. From the hub you can then start, message and answer agents there; with `godctl join --watch` the hub can only look.
 - `gv` works on the other computer too, once it can `ssh` to the hub's computer without a password. The web page needs no ssh.
 - `godctl setup --undo` there takes it back.
 

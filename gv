@@ -547,6 +547,16 @@ def list_names(rows):
     return out
 
 
+def to_clipboard(text):
+    for c in (["pbcopy"], ["wl-copy"], ["xclip", "-selection", "clipboard"]):
+        if shutil.which(c[0]):
+            try:
+                return subprocess.run(c, input=text, text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5).returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                pass
+    return False
+
+
 def ask_kind(r):
     """None, "approval" (yes / no) or "question" (pick an option or type an answer)."""
     a = r.get("ask") if r.get("status") == "blocked" else None
@@ -1757,6 +1767,7 @@ class App:
         if "shared" not in (self.features(now) or ()):
             return
         hub = self.hub.get("/api/shared")
+        self.say_joins(hub.get("joins") or [])
         self.take_hub_later(hub.get("later"))
         with self.lock:
             live = {r["id"]: r.get("cwd") or "" for r in self.rows}
@@ -3831,6 +3842,82 @@ class App:
                 continue
             return k == yes or (yes == "\n" and k in ("\n", "\r", curses.KEY_ENTER))
 
+    def say_joins(self, waiting):
+        """A computer asks to join, also when the door was opened in the app or on the page: said once each."""
+        said = self.__dict__.setdefault("joins_said", set())
+        for a in waiting:
+            if a["id"] not in said and not self.__dict__.get("adding"):
+                self.msg = f"{a['name']} wants to join, number {a['number']}: /add to allow it or not"
+            said.add(a["id"])
+
+    def do_add(self):
+        """/add: open the hub's door for a quarter of an hour, show what to run on the other computer, and answer who asks."""
+        if "joins" not in (self.features(time.time()) or ()):
+            self.msg = "the hub is older and can't do this yet: update it, or type  godctl add  on its computer"
+            return
+        try:
+            now = self.hub.post("/api/joins", {"op": "open"})
+        except HubError as e:
+            self.msg = str(e)
+            return
+        seen, stop, gone = {"d": now, "bad": ""}, threading.Event(), None
+
+        def look():
+            while not stop.wait(1.5):
+                try:
+                    seen["d"], seen["bad"] = self.hub.get("/api/joins"), ""
+                except HubError as e:
+                    seen["bad"] = str(e)
+        self.adding = True
+        threading.Thread(target=look, daemon=True).start()
+        self.scr.timeout(1000 // FPS)
+        copied = ""
+        try:
+            while True:
+                d = seen["d"]
+                ask = next(iter(d.get("waiting") or []), None)
+                if ask:
+                    lines = [("", 0), (f"{ask['name']} wants to join", self.C["white"]), ("", 0), (f"    {'  '.join(ask['number'])}", self.C["accent"]), ("", 0),
+                             ("Is this the number shown on that computer?", self.C["white"]),
+                             ("The hub will only see its agents." if ask.get("watch") else "You can then start, message and answer agents there.", self.C["dim"])]
+                    if ask.get("again"):
+                        lines.append((f"It takes the place of the {ask['name']} you had.", self.C["blocked"]))
+                    lines += [("", 0), ("y allow · n refuse · esc close", self.C["accent"])]
+                else:
+                    left = (d.get("open") or 0) // 60 + 1
+                    lines = [("", 0), ("On the other computer, open a terminal and run:", self.C["white"]), ("", 0), (d["command"], self.C["accent"]), ("", 0),
+                             ("It finds this hub over Tailscale, asks to join, and shows a number." if d.get("found") else f"Then there:  godctl join {d['address']}", self.C["dim"]),
+                             ("God View is on it already?  godctl join" if d.get("found") else "", self.C["dim"]), ("", 0),
+                             (seen["bad"][:66] or (f"waiting for it · open for {left} more min" if d.get("open") else "closed again: esc, then /add"), self.C["dim"]),
+                             ("", 0), (f"c copy{copied} · esc close", self.C["accent"])]
+                self.draw()
+                self.card("add a computer", lines, width=76)
+                self.scr.refresh()
+                try:
+                    k = self.scr.get_wch()
+                except curses.error:
+                    continue
+                if k == "\x1b":
+                    return
+                if ask and k in ("y", "n"):
+                    try:
+                        self.hub.post("/api/joins", {"op": "allow" if k == "y" else "refuse", "id": ask["id"], "number": ask["number"]})
+                    except HubError as e:
+                        self.msg = str(e)
+                        return
+                    gone = ask["name"]
+                    self.msg = f"{gone} may join: it shows up here in a moment" if k == "y" else f"{gone} was refused"
+                    return
+                if not ask and k == "c":
+                    copied = " ✓" if to_clipboard(d["command"]) else ": select it with the mouse"
+        finally:
+            stop.set()
+            self.adding = False
+            try:
+                self.hub.post("/api/joins", {"op": "close"})
+            except HubError:
+                pass
+
     def git_repos(self):
         git = self.hub.get("/api/git")
         out = []
@@ -5048,6 +5135,7 @@ class App:
             ("usage", "", "plan limits, today, the busy chart, tokens by machine and agent · /usage claude, /usage codex, /usage opencode, /usage studio …", lambda: self.do_usage("")),
             ("stop", "s", "press Esc in it: stop what it is doing", lambda: r and self.do_stop(r)),
             ("redirect", "", "stop it, then give it new instructions", lambda: r and self.do_stop(r, then_message=True)),
+            ("add", "", "add a computer: the command to run there, and who asks to join (the same number on both sides, then y allows it)", self.do_add),
             ("allow all once", "Y", "allow once every waiting approval together (never always) · asks first, lists each one", self.do_allow_all),
             ("approve", "y", "yes to its waiting request", lambda: r and ask_kind(r) == "approval" and self.do_quick(r, "once")),
             ("reject", "", "no to its waiting request", lambda: r and ask_kind(r) == "approval" and self.do_quick(r, "reject")),

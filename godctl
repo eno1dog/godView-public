@@ -216,11 +216,12 @@ def build_parser():
     add("bundle", "write a .tgz of the files a machine needs: 'hub' (the God View server) or 'reporter' (beacon only) or 'runner' (reporter plus the controller runner and the MCP server, for the manager's computer). Never includes keys",
         (["kind"], {"choices": ["hub", "reporter", "runner"]}), (["-o", "--out"], {"help": "output path (default: godview-<kind>.tgz in the current folder)"}))
     add("setup", "ask once, then set up this computer: herdr, the hub at every login, and agents typed in a terminal that start inside herdr",
-        (["--yes"], {"action": "store_true", "help": "don't ask"}), (["--undo"], {"action": "store_true", "help": "take it back; keys, history and running agents stay"}))
+        (["--yes"], {"action": "store_true", "help": "don't ask"}), (["--undo"], {"action": "store_true", "help": "take it back; keys, history and running agents stay"}),
+        (["--machine"], {"help": "when it joins a hub: the name this computer shows under"}), (["--watch"], {"action": "store_true", "help": "when it joins a hub: the hub may only look at agents here"}))
     add("add", "on the hub's computer: print the one command that adds another computer (opens the hub to your private network the first time)",
         (["--address"], {"help": "this computer's private address, if it isn't Tailscale's"}))
-    add("join", "on another computer: join the hub with the code `godctl add` printed. `godctl setup --undo` takes it back",
-        (["code"], {"help": "ADDRESS:PORT/CODE"}), (["--machine"], {"help": "the name this computer shows under"}),
+    add("join", "on another computer: find the hub on your Tailscale network and ask to join it; you allow it there. Or with the code `godctl add` printed. `godctl setup --undo` takes it back",
+        (["code"], {"nargs": "?", "help": "ADDRESS:PORT/CODE from `godctl add`, or only the hub's ADDRESS"}), (["--machine"], {"help": "the name this computer shows under"}),
         (["--watch"], {"action": "store_true", "help": "the hub may only look at agents here, not message, answer or start them"}), (["--yes"], {"action": "store_true", "help": "don't ask"}))
     add("tools", "list the typed tools (same definitions the MCP server exposes)")
     add("schema", "server-side schema: ops, capabilities, tools")
@@ -259,10 +260,10 @@ def main(argv=None):
             return 1
     if a.cmd == "setup":
         import setup_here
-        return setup_here.setup(yes=a.yes, undo=a.undo)
+        return setup_here.setup(yes=a.yes, undo=a.undo, machine=a.machine, watch=a.watch)
     if a.cmd in ("add", "join"):
         import joining
-        return joining.add(a.address) if a.cmd == "add" else joining.join(a.code, machine=a.machine, watch=a.watch, yes=a.yes)
+        return joining.add(a.address) if a.cmd == "add" else 1 if joining.join(a.code, machine=a.machine, watch=a.watch, yes=a.yes) != 0 else 0
     if a.cmd == "init":
         import setup_here
         return setup_here.run(port=a.port)

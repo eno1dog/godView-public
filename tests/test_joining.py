@@ -180,3 +180,247 @@ def test_gv_keeps_the_hub_it_was_told(second):
     assert joining.point_gv("100.64.0.10:8787", "sam") == "server" and json.loads(f.read_text()) == {"hub_ssh": "server", "order": ["a"]}
     f.write_text('{"order": ["a"]}')
     assert joining.point_gv("100.64.0.10:8787", "-oProxyCommand=x") == "100.64.0.10" and json.loads(f.read_text())["order"] == ["a"]
+
+
+# ---------- without a code: the computer asks, a person allows
+
+@pytest.fixture
+def door(hub, monkeypatch):
+    where, data, server = hub
+    monkeypatch.setattr(server, "DOOR", joining.Door())
+    monkeypatch.setattr(server, "BOUND", ["100.64.0.10", 8787])
+    monkeypatch.setattr(server, "LOCAL_TRUSTED", True)                      # the test's own requests are this computer's: signed in
+    monkeypatch.setattr(joining.time, "sleep", lambda s: None)
+
+    def person(op, **k):
+        import urllib.error
+        import urllib.request
+        r = urllib.request.Request(f"http://{where}/api/joins", json.dumps({"op": op, **k}).encode(), {"X-Herdr-Web": server.TOKEN})
+        try:
+            with urllib.request.urlopen(r, timeout=5) as a:
+                return a.status, json.loads(a.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+    return where, server, person
+
+
+def _knock(where, person, answer, name="studio", **k):
+    """Ask to join while a person answers as soon as something waits. What the computer said, and what came of it."""
+    said = []
+
+    def nap(_):
+        w = joins(where)["waiting"]
+        if w:
+            answer(w[0])
+    return said, lambda: joining.knock(where, name, out=said.append, sleep=nap, **k)
+
+
+def joins(where):
+    return joining._call(where, "/api/joins")[1]
+
+
+def test_a_person_allows_the_computer_that_shows_the_same_number(door):
+    where, server, person = door
+    assert person("open")[0] == 200
+    seen = []
+    said, go = _knock(where, person, lambda a: (seen.append(a), person("allow", id=a["id"], number=a["number"])))
+    got = go()
+    assert server.beacon_machine_of(got["key"]) == "studio" and "made-up-master" not in json.dumps(got)
+    assert f"Number:  {seen[0]['number']}" in said[0] and "ticket" not in seen[0] and seen[0]["again"] is False
+    assert joins(where)["open"] == 0 and joins(where)["waiting"] == []                             # one yes closes the door
+    log = server.AUDIT_FILE.read_text()
+    assert all(x in log for x in ("computer_asked", "computer_allowed", "computer_joined")) and got["key"] not in log
+
+
+def test_nobody_can_ask_before_the_door_is_open_and_the_computer_waits_for_it(door):
+    where, server, person = door
+    assert joining._call(where, "/api/join/ask", {"machine": "studio"}) [1]["closed"] is True and joins(where)["waiting"] == []
+    said, naps = [], []
+
+    def nap(_):
+        naps.append(1)
+        if len(naps) == 3:
+            person("open")
+        for a in joins(where)["waiting"]:
+            person("allow", id=a["id"], number=a["number"])
+    assert joining.knock(where, "studio", out=said.append, sleep=nap)["key"]
+    assert "Add a computer" in said[0] and len(said) == 2                                          # said once, not at every look
+
+
+def test_no_and_a_wrong_number(door):
+    where, server, person = door
+    person("open")
+    wrong = []
+    said, go = _knock(where, person, lambda a: (wrong.append(person("allow", id=a["id"], number="x" + a["number"])[0]), person("refuse", id=a["id"], number=a["number"])))
+    with pytest.raises(joining.JoinError, match="said no"):
+        go()
+    assert wrong == [409] and joins(where)["open"] > 0                                             # a no leaves the door open for the right one
+
+
+def test_only_the_computer_that_asked_gets_the_key_and_once(door):
+    where, server, person = door
+    person("open")
+    _, mine = joining._call(where, "/api/join/ask", {"machine": "studio"})
+    person("allow", id=mine["id"], number=mine["number"])
+    for other in ({"id": mine["id"], "ticket": "guess"}, {"id": mine["id"]}, {"id": "x", "ticket": mine["ticket"]}, {"id": ["x"], "ticket": 1}):
+        assert joining._call(where, "/api/join/wait", other)[1] == {"ok": True, "state": "gone"}
+    asked = {"id": mine["id"], "ticket": mine["ticket"]}
+    assert joining._call(where, "/api/join/wait", asked)[1]["key"] and joining._call(where, "/api/join/wait", asked)[1]["state"] == "gone"
+
+
+def test_who_may_open_and_allow(door, monkeypatch):
+    where, server, person = door
+    monkeypatch.setattr(server, "LOCAL_TRUSTED", False)                                            # now a stranger on the network
+    assert joining._call(where, "/api/joins")[0] == 401 and person("open")[0] == 401
+    assert not server.DOOR.view()["open"]
+    monkeypatch.setattr(server, "LOCAL_TRUSTED", True)
+    assert joining._call(where, "/api/joins", {"op": "open"})[0] == 403                             # another site in the browser has no page token
+    assert not any("join" in t for t in __import__("re").findall(r"/api/agent/[a-z-]+", open(server.__file__).read()))      # and no assistant has a way to it
+
+
+def test_a_hub_no_other_computer_can_reach_says_what_to_do(door, monkeypatch):
+    where, server, person = door
+    monkeypatch.setattr(server, "BOUND", ["127.0.0.1", 8787])
+    code, d = person("open")
+    assert code == 409 and "godctl add" in d["error"] and not server.DOOR.view()["open"]
+
+
+def test_requests_through_a_proxy_are_not_taken(door):
+    import urllib.error
+    import urllib.request
+    where, server, person = door
+    person("open")
+    r = urllib.request.Request(f"http://{where}/api/join/ask", b'{"machine": "studio"}', {"X-Forwarded-For": "8.8.8.8"})
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(r, timeout=5)
+    assert e.value.code in (400, 403) and joins(where)["waiting"] == []
+
+
+def test_a_name_that_is_there_and_one_that_was(door):
+    where, server, person = door
+    person("open")
+    server.MACHINES["studio"] = {"t": time.time(), "data": {}}
+    with pytest.raises(joining.JoinError, match="is there already"):
+        joining.knock(where, "studio", out=lambda s: None)
+    server.MACHINES["studio"]["t"] -= 3600
+    joining._call(where, "/api/join/ask", {"machine": "studio"})
+    assert server.DOOR.view()["waiting"][0]["again"] is True
+
+
+def test_the_door_by_itself():
+    d = joining.Door()
+    assert d.ask("a", False, "100.64.0.1", now=1000) is None
+    d.open(now=1000)
+    first = d.ask("a", False, "100.64.0.1", now=1001)
+    second = d.ask("a", True, "100.64.0.1", now=1002)                                              # asked again: the first is forgotten
+    assert d.look(first["id"], first["ticket"], "100.64.0.1", now=1002)[0] == "gone" and [x["watch"] for x in d.view(now=1002)["waiting"]] == [True]
+    assert d.look(second["id"], second["ticket"], "100.64.0.9", now=1002)[0] == "gone"             # from another address
+    with pytest.raises(joining.JoinError, match="Another computer"):
+        d.ask("a", False, "100.64.0.2", now=1003)
+    for i in range(3, 7):
+        d.ask(f"m{i}", False, f"100.64.0.{i}", now=1003)
+    with pytest.raises(joining.JoinError, match="Too many"):
+        d.ask("m8", False, "100.64.0.8", now=1003)
+    assert len({x["number"] for x in d.view(now=1003)["waiting"]}) == 5
+    assert d.view(now=1100)["waiting"] == []                                                       # they stopped asking
+    with pytest.raises(joining.JoinError, match="too often"):
+        for _ in range(joining.Door.TRIES + 1):
+            d.ask("a", False, "100.64.0.1", now=1100)
+    late = joining.Door()
+    late.open(now=1)
+    late.ask("a", False, "100.64.0.1", now=joining.LASTS - 1)
+    assert late.view(now=joining.LASTS + 2) == {"open": 0, "waiting": []}
+
+
+def test_only_your_own_computers_are_looked_at():
+    st = {"BackendState": "Running", "MagicDNSSuffix": "tail1.ts.net", "Self": {"UserID": 7}, "Peer": {
+        "a": {"UserID": 7, "Online": True, "DNSName": "homeserver.tail1.ts.net.", "TailscaleIPs": ["100.64.0.10", "fd7a::1"]},
+        "b": {"UserID": 8, "Online": True, "DNSName": "colleague.tail1.ts.net.", "TailscaleIPs": ["100.64.0.11"]},
+        "c": {"UserID": 9, "Tags": ["tag:server"], "Online": True, "DNSName": "box.tail1.ts.net.", "TailscaleIPs": ["100.64.0.12"]},
+        "d": {"UserID": 9, "Tags": ["tag:server"], "Online": True, "DNSName": "box.other.ts.net.", "TailscaleIPs": ["100.64.0.13"]},
+        "e": {"UserID": 7, "Online": False, "DNSName": "off.tail1.ts.net.", "TailscaleIPs": ["100.64.0.14"]}}}
+    assert joining.my_computers(st) == [("homeserver", "100.64.0.10"), ("box", "100.64.0.12")]
+    assert joining.my_computers({**st, "BackendState": "NeedsLogin"}) == [] and joining.my_computers({}) == []
+
+
+def test_setup_finds_the_hub_and_joins_after_one_question(second, door, monkeypatch):
+    home, did = second
+    where, server, person = door
+    person("open")
+    monkeypatch.setattr(joining, "find_hubs", lambda: [("homeserver", where, True)])
+    real = joining.knock
+    monkeypatch.setattr(joining, "knock", lambda h, m, w, out: real(h, m, w, out, sleep=lambda _: [person("allow", id=a["id"], number=a["number"]) for a in joins(where)["waiting"]]))
+    asked, said = [], []
+    assert setup_here.setup(ask=lambda q: asked.append(q) or "", out=said.append, machine="studio") == 0
+    assert len(asked) == 1 and any("the hub on homeserver" in s for s in said) and not any(d[0] == "hub" for d in did)
+    assert server.beacon_machine_of(joining.key_file().read_text().strip()) == "studio"
+
+
+def test_setup_with_no_to_joining_makes_a_hub_of_its_own(second, monkeypatch):
+    home, did = second
+    monkeypatch.setattr(joining, "find_hubs", lambda: [("homeserver", "100.64.0.10:8787", True)])
+    answers = iter(["n", "y"])
+    assert setup_here.setup(ask=lambda q: next(answers), out=lambda s: None) == 0
+    assert any(d[0] == "hub" for d in did) and not any(d[0] == "beacon" for d in did) and not joining.key_file().exists()
+
+
+def test_joining_without_tailscale_or_a_hub_says_so(second, monkeypatch):
+    said = []
+    monkeypatch.setattr(joining, "tailscale_ip", lambda *a: None)
+    monkeypatch.setattr(joining.subprocess, "run", lambda *a, **k: None)
+    assert not joining.wait_for_tailscale(said.append, sleep=lambda s: None) and "tailscale.com/download" in said[0]
+    monkeypatch.setattr(joining, "tailscale_ip", lambda *a: "100.64.0.20")
+    monkeypatch.setattr(joining, "find_hubs", lambda: [])
+    assert joining.join(out=said.append) == 1 and "godctl add" in said[-1]
+    monkeypatch.setattr(joining, "find_hubs", lambda: [("old", "100.64.0.10:8787", False)])
+    assert joining.join(out=said.append) == 1 and "older" in said[-1]
+
+
+def test_gvs_card_shows_the_number_and_y_allows_it():
+    import curses
+    import importlib.machinery
+    import importlib.util
+    from pathlib import Path
+    l = importlib.machinery.SourceFileLoader("gv_mod_join", str(Path(__file__).resolve().parent.parent / "gv"))
+    gv = importlib.util.module_from_spec(importlib.util.spec_from_loader("gv_mod_join", l))
+    l.exec_module(gv)
+    d = {"open": 900, "waiting": [], "address": "100.64.0.10:8787", "command": joining.GET, "found": True}
+
+    def run(waiting, *keys):
+        ui, sent, cards, left = gv.App.__new__(gv.App), [], [], list(keys)
+        ui.hub_features, ui.msg = {"joins"}, ""
+        ui.C = dict.fromkeys(("white", "accent", "dim", "blocked"), 0)
+        ui.draw, ui.card = lambda: None, lambda t, lines, width=0: cards.append("\n".join(x[0] for x in lines)) or (0, 0)
+
+        class Hub:
+            def post(self, path, body):
+                sent.append(body)
+                return {**d, "waiting": waiting}
+
+            def get(self, path):
+                return {**d, "waiting": waiting}
+
+        class Scr:
+            timeout = refresh = lambda *a: None
+
+            def get_wch(self):
+                k = left.pop(0)
+                if k is None:
+                    raise curses.error
+                return k
+        ui.hub, ui.scr = Hub(), Scr()
+        ui.do_add()
+        return sent, cards, ui
+    who = {"id": "a1", "name": "studio", "number": "0042", "watch": False, "again": True}
+    sent, cards, ui = run([who], None, "\n", "y")                                                  # Enter alone does nothing: a yes is meant
+    assert sent == [{"op": "open"}, {"op": "allow", "id": "a1", "number": "0042"}, {"op": "close"}]
+    assert "0  0  4  2" in cards[0] and "takes the place" in cards[0] and "studio may join" in ui.msg and not ui.adding
+    assert run([who], "n")[0][1]["op"] == "refuse"
+    sent, cards, ui = run([], "y", "\x1b")                                                         # nobody asks: y is nothing, and leaving closes the door
+    assert [x["op"] for x in sent] == ["open", "close"] and joining.GET in cards[0]
+    ui.msg = ""
+    ui.say_joins([who])
+    assert "0042" in ui.msg and "/add" in ui.msg
+    ui.msg = ""
+    ui.say_joins([who])
+    assert ui.msg == ""                                                                            # said once
