@@ -34,21 +34,21 @@ def no_real_opencode(monkeypatch):
     server.HW_HIST.clear()
     monkeypatch.setattr(server, "tools_local", lambda: None)
     monkeypatch.setattr(beacon, "known_dirs", lambda: [])
-    monkeypatch.setattr(server, "HIDDEN_PAST_FILE", __import__("pathlib").Path(__import__("tempfile").gettempdir()) / "godview-test-hidden-past.json")
-    monkeypatch.setattr(server, "LOOPS_FILE", __import__("pathlib").Path(__import__("tempfile").gettempdir()) / "godview-test-loops.json")
+    monkeypatch.setattr(server, "HIDDEN_PAST_FILE", __import__("pathlib").Path(__import__("tempfile").gettempdir()) / f"godview-test-hidden-past-{__import__('os').getpid()}.json")
+    monkeypatch.setattr(server, "LOOPS_FILE", __import__("pathlib").Path(__import__("tempfile").gettempdir()) / f"godview-test-loops-{__import__('os').getpid()}.json")
     server.LOOPS.clear()
-    monkeypatch.setattr(server, "RULES_FILE", __import__("pathlib").Path(__import__("tempfile").gettempdir()) / "godview-test-rules.json")
+    monkeypatch.setattr(server, "RULES_FILE", __import__("pathlib").Path(__import__("tempfile").gettempdir()) / f"godview-test-rules-{__import__('os').getpid()}.json")
     server.RULES_FIRED.clear()
     server.RULES_TRIED.clear()
     try:
         server.RULES_FILE.unlink()
     except OSError:
         pass
-    monkeypatch.setattr(server, "ALERTS", __import__("alerts").Alerts(__import__("pathlib").Path(__import__("tempfile").gettempdir()) / "godview-test-alerts.json", post=lambda *a: None, background=False))
+    monkeypatch.setattr(server, "ALERTS", __import__("alerts").Alerts(__import__("pathlib").Path(__import__("tempfile").gettempdir()) / f"godview-test-alerts-{__import__('os').getpid()}.json", post=lambda *a: None, background=False))
     server.ALERTS.set(clear=True)
     import webpush
-    monkeypatch.setattr(server, "PUSH", webpush.WebPush(__import__("pathlib").Path(__import__("tempfile").gettempdir()) / "godview-test-push.json", transport=lambda *a: 201, background=False))
-    monkeypatch.setattr(server, "ROOTS_FILE", __import__("pathlib").Path(__import__("tempfile").gettempdir()) / "godview-test-roots.json")
+    monkeypatch.setattr(server, "PUSH", webpush.WebPush(__import__("pathlib").Path(__import__("tempfile").gettempdir()) / f"godview-test-push-{__import__('os').getpid()}.json", transport=lambda *a: 201, background=False))
+    monkeypatch.setattr(server, "ROOTS_FILE", __import__("pathlib").Path(__import__("tempfile").gettempdir()) / f"godview-test-roots-{__import__('os').getpid()}.json")
     monkeypatch.setattr(beacon, "_all_terminals", lambda mapped: [])               # never report the real Claude Code / Codex running on this computer
     monkeypatch.setattr(server, "discovered_local", lambda: [])
 
