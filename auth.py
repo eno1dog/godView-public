@@ -393,7 +393,7 @@ def set_password_interactive(path=None):
     if not sys.stdin.isatty():
         print("Run this in a terminal: the password is read without echo.", file=sys.stderr)
         return 1
-    a = getpass.getpass("New herdr-web password: ")
+    a = getpass.getpass("New God View password (10 characters or more; it isn't shown): ")
     if len(a) < MIN_PASSWORD:
         print(f"Too short: use at least {MIN_PASSWORD} characters.", file=sys.stderr)
         return 1

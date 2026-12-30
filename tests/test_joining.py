@@ -175,6 +175,10 @@ def test_add_stops_without_a_password_a_network_or_a_hub(mine, monkeypatch):
     assert joining.add(address="8.8.8.8", out=lambda s: None) == 1
     said = []
     monkeypatch.setattr(joining, "tailscale_ip", lambda *a: None)
+    monkeypatch.setattr(joining, "_programs", lambda *a: ["/x/tailscale"])
+    assert joining.add(out=said.append) == 1 and "not connected" in said.pop() and not said
+    monkeypatch.setattr(joining, "_programs", lambda *a: [])
+    assert joining.phone(out=said.append) == 1 and "your iPhone or iPad" in said.pop() and not said
     assert joining.add(out=said.append) == 1 and "tailscale.com/download" in said[0]
     monkeypatch.setattr(service, "our_hub", lambda *a: None)
     assert joining.add(address="100.64.0.10", out=said.append) == 1
@@ -594,7 +598,7 @@ def test_phone_says_what_to_do_when_tailscale_says_no(tailscale, monkeypatch):
     tailscale["answer"] = (False, "Serve is not enabled on your tailnet.\nTo enable, visit:\n\n  https://login.tailscale.com/f/serve?node=abc\n")
     assert joining.phone(out=said.append) == 1 and "https://login.tailscale.com/f/serve?node=abc" in said[-1]
     tailscale["answer"] = (False, "sending serve config: Access denied: serve config denied")
-    assert joining.phone(out=said.append) == 1 and "--operator=$USER" in said[-1]
+    assert joining.phone(out=said.append) == 1 and f"--operator={joining._me()}" in said[-1] and joining._me() != "$USER"
     tailscale["status"]["CertDomains"] = None
     assert joining.phone(out=said.append) == 1 and "HTTPS Certificates" in said[-1]
     tailscale["status"]["BackendState"] = "Stopped"

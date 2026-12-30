@@ -162,11 +162,13 @@ class Door:
 
 # ---------- godctl add
 
+def _programs(which=shutil.which):
+    return [t for t in (which("tailscale"), "/Applications/Tailscale.app/Contents/MacOS/Tailscale") if t and os.path.exists(t)]
+
+
 def _tailscale(*args, which=shutil.which):
     """What each Tailscale program on this computer answers."""
-    for t in (which("tailscale"), "/Applications/Tailscale.app/Contents/MacOS/Tailscale"):
-        if not t or not os.path.exists(t):
-            continue
+    for t in _programs(which):
         try:
             p = subprocess.run([t, *args], capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
             if p.returncode == 0:
@@ -282,10 +284,15 @@ def open_hub(address=None, out=print, password=None, again="godctl add"):
             address = tailscale_ip() or bound
     address = address or tailscale_ip()
     if not address:
-        out("Your computers need a private network between them. The simplest is Tailscale, free for personal use:\n"
-            "  1. install it on this computer and on the other one: https://tailscale.com/download\n"
-            "  2. sign in on both with the same account\n"
-            f"Then run this again:  {again}")
+        if _programs():
+            out("Tailscale is installed on this computer but not connected. Sign in (on a Mac: open the Tailscale app; on Linux: sudo tailscale up).\n"
+                f"Then run this again:  {again}")
+        else:
+            phone_too = again == "godctl phone"
+            out(f"Your {'computer and your phone' if phone_too else 'computers'} need a private network between them. The simplest is Tailscale, free for personal use:\n"
+                f"  1. install it on this computer and on {'your iPhone or iPad' if phone_too else 'the other one'}: https://tailscale.com/download\n"
+                "  2. sign in on both with the same account\n"
+                f"Then run this again:  {again}")
         return None
     problem = why_not(address)
     if problem:
@@ -332,9 +339,7 @@ LINK = re.compile(r"https://login\.tailscale\.com/\S+")
 def _ts(*args, timeout=30, which=shutil.which):
     """(worked, what it said) from this computer's Tailscale. One that waits for the person (it printed a link) is stopped after `timeout`."""
     said = "Tailscale isn't installed on this computer: https://tailscale.com/download"
-    for t in (which("tailscale"), "/Applications/Tailscale.app/Contents/MacOS/Tailscale"):
-        if not t or not os.path.exists(t):
-            continue
+    for t in _programs(which):
         try:
             p = subprocess.run([t, *args], capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
             ok = p.returncode == 0
@@ -347,6 +352,15 @@ def _ts(*args, timeout=30, which=shutil.which):
         if ok or LINK.search(said) or "denied" in said.lower():
             return ok, said
     return False, said
+
+
+def _me():
+    """The person's user name; not from $USER, which isn't always set."""
+    import pwd
+    try:
+        return pwd.getpwuid(os.getuid()).pw_name
+    except KeyError:
+        return "$USER"
 
 
 def https_place(serving, name, port):
@@ -421,7 +435,7 @@ def phone(out=print, password=None):
             if link:
                 out(f"Tailscale wants your OK first. Open this, allow it, then run  godctl phone  again:\n  {link[0]}")
             elif "denied" in said.lower():
-                out("Tailscale only takes this from an administrator. Allow your own user once, then run  godctl phone  again:\n  sudo tailscale set --operator=$USER")
+                out(f"Tailscale only takes this from an administrator. Allow your own user once, then run  godctl phone  again:\n  sudo tailscale set --operator={_me()}")
             else:
                 out(f"Tailscale didn't do it: {said[-400:] or 'it gave no reason'}")
             return 1
