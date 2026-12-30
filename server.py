@@ -10,6 +10,7 @@ reports. Nothing is cached or stored on disk.
 import argparse
 import base64
 import errno
+import getpass
 import gzip
 import hashlib
 import ipaddress
@@ -58,6 +59,7 @@ import pulls  # noqa: E402
 import limits
 import files
 import groups
+import joining
 import pictures
 import stuck
 import petmoves
@@ -138,6 +140,7 @@ NAMED = appsync.Named()
 GROUPS = groups.Groups()
 SHARED = appsync.Shared()          # what those devices keep the same: read, hidden, half-written messages
 LIMITER = auth.LoginLimiter()
+JOIN_LIMIT, JOIN_LOCK = auth.LoginLimiter(), threading.Lock()
 from urllib.parse import parse_qs as _pq  # noqa: E402
 AUDIT_FILE = DATA / "actions.log"
 BOX_FILE = DATA / "box.json"
@@ -4767,6 +4770,28 @@ class Handler(BaseHTTPRequestHandler):
                        ("Location", self._next_of(self.path) or "/")]
         return self._send(303, b"", "text/plain")
 
+    def _join(self):
+        """Another computer trades the code from `godctl add` for a reporter key that only works for its own name."""
+        who, b = self.client_address[0], self._read_json()
+        ok, wait = JOIN_LIMIT.check(who, time.time())
+        if not ok:
+            return self._send(429, {"ok": False, "error": f"Too many wrong codes. Try again in {wait} seconds."})
+        if not isinstance(b, dict) or not isinstance(b.get("machine"), str) or not beacon.NAME_RE.match(b["machine"]):
+            return self._send(400, {"ok": False, "error": "That name can't be used: letters, digits, . _ - and at most 40 of them. Choose one with --machine NAME."})
+        name = b["machine"]
+        with JOIN_LOCK:
+            if not joining.is_right(DATA, b.get("code")):
+                JOIN_LIMIT.fail(who, time.time())
+                time.sleep(0.3)
+                return self._send(401, {"ok": False, "error": "This code is wrong, already used, or older than 15 minutes. Get a new one on the hub's computer:  godctl add"})
+            if name == gitview.machine_name() or time.time() - (MACHINES.get(name) or {}).get("t", 0) < STALE_S:
+                return self._send(409, {"ok": False, "error": f"A computer called {name} is there already. Give this one another name: add  --machine NAME  to the command. The code still works."})
+            if not joining.spend(DATA):
+                return self._send(401, {"ok": False, "error": "This code was just used. Get a new one on the hub's computer:  godctl add"})
+        JOIN_LIMIT.success(who)
+        audit("computer_joined", {"name": name}, self)
+        return self._send(200, {"ok": True, "key": beacon_key_for(name), "user": getpass.getuser()})
+
     def _app_login(self):
         """The app signs in with the hub's password once and gets a token of its own, which it keeps in the Keychain."""
         if not AUTH_ON:
@@ -5004,6 +5029,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._login()
         if self.path == "/api/app/login":
             return self._app_login()
+        if self.path == "/api/join":
+            return self._join()
         if not self._authed():
             return self._send(401, {"error": "sign in required"})
         if not self._token_ok():

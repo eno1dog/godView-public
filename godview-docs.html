@@ -711,6 +711,7 @@ section.hide{display:none}
 <pre><code>./godctl bundle hub --out /tmp/gv-hub.tgz
 scp /tmp/gv-hub.tgz homeserver:/tmp/ &amp;&amp; ssh homeserver 'cd ~/godview &amp;&amp; tar xzf /tmp/gv-hub.tgz --strip-components=1 \
   &amp;&amp; systemctl --user restart godview-hub'</code></pre>
+<p><b>Another computer:</b> <code>godctl add</code> on the hub's computer prints one line to paste on the other one. It opens the hub on this computer's Tailscale address (asking for a password if there is none); the code in the line works once, for 15 minutes. There, <code>godctl join</code> (the installer runs it) trades the code at <code>/api/join</code> for a key that only works under that computer's name, then keeps herdr and the reporter running. <code>--watch</code> lets the hub only look, <code>--machine NAME</code> chooses the name, <code>godctl setup --undo</code> takes it back.</p>
 <p>Keys, the password record and logs are not in the bundle and stay where they are. Reporters read the code they were installed with: redeploy with <code>godctl bundle reporter</code> and restart the service.</p>
 <h3>Add or replace a machine</h3>
 <ol>

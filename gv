@@ -5488,7 +5488,7 @@ def offer_hub(hub, cfg, ask=input):
     if cfg["hub_ssh"] or "--wait" in sys.argv or "--check" in sys.argv or hub._open() or not (sys.stdin.isatty() and sys.stdout.isatty()):
         return None
     print("No hub is running on this computer yet. The hub is what gv and the web page read from.")
-    print(f"(Is yours on another computer? Then say n, and set hub_ssh in {home_rel(CFG_FILE)}.)")
+    print(f"(Is yours on another computer? Then say n, type  godctl add  there, and paste what it prints here.)")
     import setup_here
     setup_here.setup(ask=ask)
     if not hub._open():

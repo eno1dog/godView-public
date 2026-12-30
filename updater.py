@@ -70,12 +70,13 @@ def apply(root=None):
     if rc != 0:
         r["why"] = "the update did not apply: " + (err.splitlines()[-1] if err else "git pull failed")
         return r
-    hub = None
+    hub = beacon = None
     if root.resolve() == ROOT:
         import service
         hub = service.restart_hub()
+        beacon = service.restart_beacon()
     r.update(ok=True, updated=True, hub={True: "restarted", False: "did not come back: run godctl install hub"}.get(hub, "not kept running by godView"), why=f"updated to {_git(root, 'rev-parse', '--short', 'HEAD')[1]}", to=_git(root, "rev-parse", "--short", "HEAD")[1],
-             restart=([] if hub else ["restart the hub (godview-hub) if this computer runs it"]) + ["restart the beacon if it runs here (re-run godctl install beacon, or restart its service)", "reopen gv"])
+             restart=([] if hub else ["restart the hub (godview-hub) if this computer runs it"]) + ([] if beacon else ["restart the beacon if it runs here (re-run godctl install beacon, or restart its service)"]) + ["reopen gv"])
     return r
 
 

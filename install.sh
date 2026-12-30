@@ -3,6 +3,8 @@
 #
 #   sh install.sh               install (or update) in ~/.godview and put gv, godctl and godview-hub in ~/.local/bin
 #   sh install.sh --no-setup    the same without the question at the end (godctl setup asks it later)
+#   sh install.sh --join CODE   the same, and join the hub on another computer (`godctl add` there prints the whole line);
+#                               --watch: it may only look at this one; --machine NAME: what to call it
 #   sh install.sh --dry-run     say what it would do and change nothing
 #   sh install.sh --uninstall   remove the commands and the code (your keys and history in ~/.local/share/godview-hub stay)
 #
@@ -15,13 +17,17 @@ REPO="${GODVIEW_REPO:-}"
 DIR="${GODVIEW_HOME:-$HOME/.godview}"
 BIN="${GODVIEW_BIN:-$HOME/.local/bin}"
 BRANCH="${GODVIEW_BRANCH:-}"
-DRY=0; UNINSTALL=0; SETUP=1
-for a in "$@"; do
+DRY=0; UNINSTALL=0; SETUP=1; JOIN=""; WATCH=""; NAME=""
+while [ $# -gt 0 ]; do
+  a="$1"; shift
   case "$a" in
+    --join) JOIN="${1:-}"; [ -n "$JOIN" ] || { echo "--join needs the code that godctl add printed on the hub's computer" >&2; exit 2; }; shift ;;
+    --watch) WATCH=1 ;;
+    --machine) NAME="${1:-}"; [ -n "$NAME" ] || { echo "--machine needs a name" >&2; exit 2; }; shift ;;
     --dry-run) DRY=1 ;;
     --no-setup) SETUP=0 ;;
     --uninstall) UNINSTALL=1 ;;
-    -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $a (try --help)" >&2; exit 2 ;;
   esac
 done
@@ -62,7 +68,7 @@ if [ -d "$DIR/.git" ]; then
   SETUP=0
   say "Updating $DIR"
   do_ git -C "$DIR" pull --ff-only --quiet || { say "Could not fast-forward $DIR (you have changes there?). Fix that, then run this again." >&2; exit 1; }
-  do_ "$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import service; service.restart_hub()' "$DIR" || true      # a hub that is kept running gets the new code
+  do_ "$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import service; service.restart_hub(); service.restart_beacon()' "$DIR" || true      # a hub that is kept running gets the new code
 else
   [ -e "$DIR" ] && { say "$DIR exists and is not a godView copy; move it away or set GODVIEW_HOME." >&2; exit 1; }
   say "Fetching godView into $DIR"
@@ -82,13 +88,21 @@ LAUNCH
   chmod +x "$BIN/$name"
 done
 
-# 5. set this computer up, after one question (it shows what it will do). With curl | sh the question comes from the terminal itself.
+# 5. join the hub on another computer, if that is what was asked
+if [ -n "$JOIN" ]; then
+  set -- join "$JOIN" ${WATCH:+--watch} ${NAME:+--machine "$NAME"}
+  if [ "$DRY" = 1 ]; then say "  would run: godctl $*"; exit 0; fi
+  if (exec </dev/tty) 2>/dev/null; then GODVIEW_BIN="$BIN" "$BIN/godctl" "$@" </dev/tty; exit $?; fi
+  say "God View is installed. There is no terminal to ask in, so finish it yourself:  $BIN/godctl $* --yes"; exit 0
+fi
+
+# 6. set this computer up, after one question (it shows what it will do). With curl | sh the question comes from the terminal itself.
 if [ "$DRY" = 0 ] && [ "$SETUP" = 1 ] && [ -t 1 ] && (exec </dev/tty) 2>/dev/null; then
   GODVIEW_BIN="$BIN" "$BIN/godctl" setup </dev/tty && exit 0
   say ""
 fi
 
-# 6. keys and a check of what is installed (changes nothing else, starts nothing)
+# 7. keys and a check of what is installed (changes nothing else, starts nothing)
 if [ "$DRY" = 0 ]; then
   GODVIEW_DATA="${GODVIEW_DATA:-$HOME/.local/share/godview-hub}" GODVIEW_INSTALLED=1 "$PY" "$DIR/godctl" init || true
 fi

@@ -99,32 +99,19 @@ The installer needs only Python 3.9+ and git, writes only inside your home folde
 
 **Updates:** gv and the hub look once a day and say when a newer version is ready. `/update` in gv or `godctl update` installs it: a fast-forward only, it never touches your changes, and a hub that `godctl install hub` keeps running starts again on the new code. Your agents keep running. `main` only gets versions that passed every test on macOS and Linux; `"check_updates": false` in `~/.config/gv/config.json` turns the daily look off. It only ever asks the git remote the copy came from (GitHub).
 
-**Several computers:**
-
-**1. The hub** (one always-on machine):
+**More computers:** put them all on one private network first. [Tailscale](https://tailscale.com/download) is the simplest: install it on each and sign in with the same account. Then, on the computer that runs the hub:
 ```bash
-./godctl bundle hub                  # code only, no keys
-scp godview-hub.tgz server:~ && ssh server 'tar xzf godview-hub.tgz'
-python3 server.py --set-password     # once
-python3 server.py --bind <tailnet-ip>
+godctl add
 ```
-The first start creates `agent.key` (full manager API, stays on the hub) and `beacon.key` (report-in only, the one key you copy to other machines). `godctl install hub --bind <tailnet-ip>` keeps it running (after `--set-password`).
+It prints one line. Paste that in a terminal on the other computer. It asks one question, then installs God View and herdr there and keeps them running, and the computer shows up in your list. The first time, `godctl add` also asks for a password, because the hub can now be reached from your other computers and your phone.
 
-**2. A beacon on every other machine:**
-```bash
-./godctl bundle reporter             # on the hub's copy, then copy it over with beacon.key
-./godctl beacon --url http://<hub>:8787 --allow-control
-./godctl install beacon              # start at login (LaunchAgent) or boot (systemd user unit)
-```
-Leave out `--allow-control` for a machine you only want to watch.
+- The code in the line works once, for 15 minutes, and gives that computer a key that only works under its own name.
+- From the hub you can then start, message and answer agents there. Add `--watch` to the line's end for a computer you only want to look at.
+- `gv` works on the other computer too, once it can `ssh` to the hub's computer without a password. The web page needs no ssh.
+- `godctl setup --undo` there takes it back.
 
-**3. gv on your laptop:**
-```bash
-ln -s "$PWD/gv" ~/.local/bin/gv
-gv
-```
+Best on a computer that is always on: that one should run the hub. By hand, without the installer, over a tunnel, or with your own service files: [DEPLOY.md](DEPLOY.md).
 
-The full walkthrough (keys, passwords, tunnels, phones) is in [DEPLOY.md](DEPLOY.md).
 
 ## gv in thirty seconds
 

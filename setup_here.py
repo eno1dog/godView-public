@@ -65,10 +65,7 @@ Never open the hub to the internet. More computers, passwords and phones: DEPLOY
 On this computer there is no password: any program or user on it can control your agents through the hub.
 If you share this computer, run  {hub} --set-password  and start the hub with --auth.
 
-To add another computer:
-  - set a password, then start the hub with  --bind YOUR-TAILSCALE-IP
-  - on the hub:       {ctl} bundle reporter       and copy the .tgz and beacon.key over
-  - on the computer:  ./godctl install beacon --hub http://HUB-IP:{port} --key-file ~/.config/godview/beacon.key --machine NAME
+To add another computer:  {ctl} add      prints the one command to run there
 Never open the hub to the internet. DEPLOY.md has the details.""")
     return 0
 
@@ -131,39 +128,67 @@ def get_herdr():
 
 
 def setup(yes=False, undo=False, ask=input, out=print):
-    """One question, then everything a computer needs. Each step stands alone: one that fails is said, and the rest still happens."""
+    """One question, then everything a computer needs."""
+    import service
+    if undo:
+        home, file = Path.home(), shell_file()[0]
+        tilde = lambda p: str(p).replace(str(home), "~", 1)
+        try:
+            gone = service.install_hub(uninstall=True)["removed"]
+        except RuntimeError as e:
+            gone = out(f"  left    {e}")
+        for done, text in ((gone, "the hub stopped, and no longer starts by itself"), (service.leave(), "this computer no longer reports to a hub"),
+                           (service.forget_herdr(), "herdr no longer starts by itself (it runs on for now, with your agents)"),
+                           (remove_from_shell(file), f"the lines in {tilde(file)} are gone")):
+            if done:
+                out(f"  undone  {text}")
+        return 0
+
+    def hub():
+        if service.our_hub() is None and service.answers():
+            return "a hub runs here already; it is left as it is"
+        return f"the hub runs, and starts by itself: {service.install_hub()['open']}"
+    rc = steps("herdr and the hub", hub, head=["\nSet up this computer:"], yes=yes, ask=ask, out=out, later="godctl setup")
+    if rc is not None:
+        out("\nNow open a NEW terminal window. Start an agent as you always do (claude, codex, opencode), and in another window type:  gv")
+        out("Agents that already run in other windows are listed too, but only to look at: start them again to answer and message them from here.")
+        out("Another computer?  godctl add  gives you the one command to run there.")
+    return 1 if rc is None else rc
+
+
+def steps(what, keep, head, first=None, yes=False, ask=input, out=print, later="godctl setup"):
+    """What a hub's computer and one that joins it have in common: herdr, `keep` (the hub or the reporter), and the shell's file. `first` comes after
+    the question and before anything else: when it raises, nothing was changed. After that each step stands alone: one that fails is said, and the rest
+    still happens. Returns how it went (0 or 1), or None when nothing was changed."""
     import service
     here, home = Path(__file__).resolve().parent, Path.home()
     bindir = Path(os.environ.get("GODVIEW_BIN") or home / ".local" / "bin")
     file, name = shell_file()
     tilde = lambda p: str(p).replace(str(home), "~", 1)
-    if undo:
-        try:
-            gone = service.install_hub(uninstall=True)["removed"]
-        except RuntimeError as e:
-            gone = out(f"  left    {e}")
-        for done, text in ((gone, "the hub stopped, and no longer starts by itself"), (service.forget_herdr(), "herdr no longer starts by itself (it runs on for now, with your agents)"),
-                           (remove_from_shell(file), f"the lines in {tilde(file)} are gone")):
-            if done:
-                out(f"  undone  {text}")
-        return 0
     os.environ["PATH"] = os.pathsep.join(dict.fromkeys([str(bindir), str(home / ".local" / "bin"), *os.environ.get("PATH", "").split(os.pathsep)]))
     have = shutil.which("herdr")
     todo = ([] if have else ["get herdr, which runs your agents, with its own installer (https://herdr.dev)"]) + [
-        "keep herdr and the hub running: now, and at every login",
+        f"keep {what} running: now, and at every login",
         f"add a few lines to {tilde(file)}, so claude, codex and opencode typed in any terminal show up in God View" if file else f"(your shell, {name}, has no add-on yet: start agents inside  herdr)"]
-    out("\nSet up this computer:")
+    for h in head:
+        out(h)
     for i, t in enumerate(todo, 1):
         out(f"  {i}. {t}")
     out("Nothing needs sudo. To take it back:  godctl setup --undo")
     if not yes:
         try:
             if ask("Do this now? [Y/n] ").strip().lower() not in ("", "y", "yes"):
-                out("Nothing was changed. Later:  godctl setup")
-                return 1
+                out(f"Nothing was changed. Later:  {later}")
+                return None
         except (EOFError, KeyboardInterrupt):
-            out("\nNothing was changed. Later:  godctl setup")
-            return 1
+            out(f"\nNothing was changed. Later:  {later}")
+            return None
+    if first:
+        try:
+            first()
+        except (OSError, RuntimeError, ValueError) as e:
+            out(f"\n{e}\nNothing was changed.")
+            return None
     bad = 0
 
     def step(f):
@@ -185,14 +210,8 @@ def setup(yes=False, undo=False, ask=input, out=print):
             time.sleep(0.25)
         raise RuntimeError("herdr doesn't answer yet. Type  herdr  in a window to see why")
 
-    def hub():
-        if service.our_hub() is None and service.answers():
-            return "a hub runs here already; it is left as it is"
-        return f"the hub runs, and starts by itself: {service.install_hub()['open']}"
     step(herdr)
-    step(hub)
+    step(keep)
     if file:
         step(lambda: f"{tilde(file)}: {'lines added' if add_to_shell(file, name, bindir, here) else 'nothing to change'}")
-    out("\nNow open a NEW terminal window. Start an agent as you always do (claude, codex, opencode), and in another window type:  gv")
-    out("Agents that already run in other windows are listed too, but only to look at: start them again to answer and message them from here.")
     return 1 if bad else 0

@@ -1,5 +1,7 @@
 # Hosting the God View on homeserver, with your Macs as reporters
 
+**The short way:** run the installer on the computer that should be the hub, then `godctl add` there, and paste the line it prints on each other computer (see the [README](README.md#quick-start)). The rest of this page is the same by hand: for bundles without git, your own service files, tunnels, phones and notifications.
+
 ```
    this laptop ──┐                         ┌─ browser (any tailnet device, password)
    (beacon)      ├── Tailscale ──►  homeserver  ◄─┘
@@ -109,7 +111,7 @@ Reporters only push outward and are named by `--machine`, so a hardware swap nee
 - Buttons for approvals work for Claude Code, Codex and OpenCode. Other tools are listed and can be typed to; answer them on their screen.
 - Agent managers (the lease API) cannot act on remote agents or discovered sessions; humans can, via the God View.
 - OpenCode keeps sessions in `session` (older versions) or `session_v2` (newer); both are read. A machine that only runs `opencode serve` (no terminal windows, no herdr) is reported by recent activity: sessions updated in the last 30 minutes.
-- On a computer where you start agents by hand, `./godctl setup` also makes `claude`, `codex` and `opencode` start inside herdr, so they aren't view-only. It starts a hub there too; on a computer that only reports, source `deploy/herdr-auto.zsh` or `.bash` from the shell's startup file instead.
+- On a computer where you start agents by hand, `./godctl setup` also makes `claude`, `codex` and `opencode` start inside herdr, so they aren't view-only. It starts a hub there too; a computer that joined with `godctl add` has this already, and on one that reports by hand, source `deploy/herdr-auto.zsh` or `.bash` from the shell's startup file.
 - Discovered OpenCode terminals are view-only and have no live output (no pane); their state is inferred from the session's last update.
 - Traffic is plain HTTP inside Tailscale's encrypted tunnel; phone push uses the HTTPS address from `tailscale serve`, still tailnet-only. Never expose the hub any other way.
 

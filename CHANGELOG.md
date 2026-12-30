@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Adding a computer is one command. `godctl add` on the hub's computer opens the hub to your private network (Tailscale's address, with a password; it asks for one the first time) and prints a line to paste on the other computer. There it asks one question and then installs God View, herdr and the reporter, which run from every login. The code in it works once, for 15 minutes, and gives that computer a key that only works under its own name. `--watch` lets the hub only look; `godctl setup --undo` takes it back.
+- An update restarts the reporter too, when it runs from the installed copy.
 - What Claude Code's auto mode blocks can be allowed or refused from anywhere. Claude then shows a small "Run anyway?" card that herdr doesn't count as waiting, so the agent looked finished and only its own terminal could answer. Now it waits, sends an alert, and shows the command, the reason and the buttons in the app, on the web pages and in gv. Only you can allow it: never a standing rule, "allow all once" or a manager agent. `/permissions` (Recently blocked) is read the same way.
 - Shift+Tab, which changes an agent's mode in Claude Code and Codex, works in the live terminal of the app and the web pages.
 - One install sets up everything: the installer asks once, then gets herdr, keeps herdr and the hub running from every login, and makes `claude`, `codex` and `opencode` start inside herdr from any terminal, so every chat can be answered from your phone and not only looked at. `godctl setup` does the same later, `godctl setup --undo` takes it back.

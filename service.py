@@ -132,10 +132,14 @@ def _wait(port, seconds=25):
     return False
 
 
-def _hub_file():
+def _service_file(role):
     import platform
     mac = platform.system() == "Darwin"
-    return Path.home() / (f"Library/LaunchAgents/{label('hub')}.plist" if mac else ".config/systemd/user/godview-hub.service"), "launchd" if mac else "systemd"
+    return Path.home() / (f"Library/LaunchAgents/{label(role)}.plist" if mac else f".config/systemd/user/godview-{role}.service"), "launchd" if mac else "systemd"
+
+
+def _hub_file():
+    return _service_file("hub")
 
 
 def _hub_args(path, kind):
@@ -160,13 +164,47 @@ def our_hub(here=None):
         return HUB_PORT
 
 
+def hub_args():
+    return _hub_args(*_hub_file())
+
+
+def beacon_file():
+    return _service_file("beacon")[0]
+
+
+def our_beacon(here=None):
+    """This computer's reporter runs this copy of godView."""
+    args = _hub_args(*_service_file("beacon"))
+    return os.path.join(here or os.path.dirname(os.path.realpath(__file__)), "godctl") in args and "beacon" in args
+
+
+def _again(role, kind):
+    return _run("launchctl", "kickstart", "-k", f"gui/{os.getuid()}/{label(role)}") if kind == "launchd" else _run("systemctl", "--user", "restart", f"godview-{role}.service")
+
+
+def restart_beacon(here=None):
+    """After an update: the reporter runs the new code. None when it isn't ours."""
+    return _again("beacon", _service_file("beacon")[1])[0] == 0 if our_beacon(here) else None
+
+
+def leave():
+    """Undo `godctl join`: the reporter it made stops, and its key goes. One set up by hand has another key file, and stays."""
+    key = Path.home() / ".config" / "godview" / "joined.key"
+    path, kind = _service_file("beacon")
+    if not key.exists():
+        return False
+    if our_beacon() and str(key) in path.read_text(errors="replace"):
+        unload("beacon", kind, str(path))
+    key.unlink()
+    return True
+
+
 def restart_hub(here=None):
     """After an update: the hub runs the new code. True when it answers again, None when there is no hub service of ours."""
     port = our_hub(here)
     if port is None:
         return None
-    path, kind = _hub_file()
-    rc, _ = _run("launchctl", "kickstart", "-k", f"gui/{os.getuid()}/{label('hub')}") if kind == "launchd" else _run("systemctl", "--user", "restart", "godview-hub.service")
+    rc, _ = _again("hub", _hub_file()[1])
     time.sleep(1)
     return rc == 0 and _wait(port)
 
