@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- What an agent left running in the background shows on its chat: Claude Code's commands and helper agents, and OpenCode's helpers, each with its name and how long it runs (`running` in the hub's list of agents). A chat that only waits for its helpers counts as working in the app, and "finished" is announced when they are done.
+- "Finished" is announced when an agent's helpers are done too, not while it only waits for them. The hub now knows what a chat left running in the background: Claude Code's commands and helper agents, and OpenCode's helpers, each with its name and start (`running` in its list of agents). The app shows them on the chat; gv and the web page don't yet.
 - App: a question that can be read whole is answered right from its notification, with a button for each option. If the agent asks another one, that comes as a notification too.
 - App: pin a chat to the top of the list, on every device you use.
 - Adding a computer no longer fails when a reply is lost: for two minutes a used code or an allowed request can be read again by the same computer, and the same name is free for a new ask. `godctl add` now follows the hub's Tailscale address when it changes and opens it there.
