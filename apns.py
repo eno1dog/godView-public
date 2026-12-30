@@ -4,14 +4,21 @@ Off until apns.json is beside the hub's other settings (owner-only, gitignored):
     {"team_id": "ABCDE12345", "key_id": "ABC123DEFG", "bundle_id": "com.yourname.godview", "key_file": "apns.p8"}
 Apple only speaks HTTP/2, which Python's standard library doesn't, so the request goes through `curl`. Secrets go to curl
 on its standard input, never on its command line. The text is the same generic one the web push sends: no prompt text.
+
+A hub without such a key can have the app from TestFlight notified through godviewer.com instead (`Relay`). That is off until a person
+turns it on. It gets the phone's push address, the kind of alert and a made-up reference, and no names; the phone asks this hub for the rest.
 """
 import base64
 import hashlib
+import hmac
 import json
+import os
 import re
 import subprocess
+import tempfile
 import threading
 import time
+from collections import OrderedDict
 from pathlib import Path
 
 HOSTS = {"production": "https://api.push.apple.com", "sandbox": "https://api.sandbox.push.apple.com"}
@@ -21,6 +28,10 @@ LIVE_STALE_S = 20 * 60                    # sent again before this, even when no
 LIVE_LINGER_S = 10 * 60                   # how long the last state stays on the Lock Screen
 DEAD = {"BadDeviceToken", "Unregistered", "ExpiredToken"}
 RETRY = {429, 500, 502, 503, 504}
+RELAY_URL = "https://godviewer.com/api/push"
+RELAY_KEEP, RELAY_KEEP_S = 300, 24 * 3600     # what a phone can still ask about
+RELAY_OFF_S = 3600                            # after the relay said that it is switched off
+REF_RE = re.compile(r"^r-[0-9a-f]{24}$")
 
 
 class ApnsError(ValueError):
@@ -81,9 +92,80 @@ def curl_post(url, headers, body):
     return int(code), answer
 
 
-class Apns:
+class Relay:
+    """Alerts through godviewer.com, for a hub without its own Apple key. relay.json says whether a person turned it on."""
+
     def __init__(self, path, transport=curl_post, clock=time.time):
         self.path, self._transport, self.clock = Path(path), transport, clock
+        self._secret, self._lock, self._kept, self._off = os.urandom(16), threading.Lock(), OrderedDict(), 0.0
+
+    def on(self):
+        try:
+            d = json.loads(self.path.read_text())
+            return isinstance(d, dict) and d.get("on") is True
+        except (OSError, ValueError):
+            return False
+
+    def set(self, on):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=self.path.name + ".", suffix=".tmp", dir=str(self.path.parent))      # mkstemp makes it owner-only
+        try:
+            with os.fdopen(fd, "w") as f:
+                json.dump({"on": bool(on)}, f)
+            os.replace(tmp, self.path)
+        except OSError:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+        self._off = 0.0
+
+    def problem(self):
+        return "godviewer.com sends no alerts right now; try again later" if self.clock() < self._off else None
+
+    def _ref(self, payload):
+        """What stands for this alert outside: the same one for the same alert of the same agent, until the hub restarts."""
+        about = f"{payload.get('event') or ''}\n{payload.get('tag') or ''}"
+        ref = "r-" + hmac.new(self._secret, about.encode(), hashlib.sha256).hexdigest()[:24]
+        with self._lock:
+            self._kept.pop(ref, None)
+            self._kept[ref] = (self.clock(), {k: payload[k] for k in ("title", "body", "event", "pane") if payload.get(k)})
+            while len(self._kept) > RELAY_KEEP:
+                self._kept.popitem(last=False)
+        return ref
+
+    def look(self, ref):
+        """The alert a signed-in phone asks about, or None."""
+        with self._lock:
+            t, alert = self._kept.get(ref if isinstance(ref, str) else "", (0, None))
+        return dict(alert) if alert and self.clock() - t < RELAY_KEEP_S else None
+
+    def send(self, target, payload):
+        """Answers like Apns.send()."""
+        body = {"token": target["token"], "env": target["env"], "event": payload.get("event") or "other", "pane": self._ref(payload)}
+        try:
+            code, answer = self._transport(RELAY_URL, {"content-type": "application/json"}, json.dumps(body))
+        except (ApnsError, OSError, ValueError) as e:
+            return False, False, True, str(e).replace("Apple", "godviewer.com")[:120]
+        try:
+            d = json.loads(answer)
+        except ValueError:
+            d = {}
+        d = d if isinstance(d, dict) else {}
+        if code == 200 and d.get("sent") is True:
+            self._off = 0.0
+            return True, False, False, None
+        if d.get("off") is True:
+            self._off = self.clock() + RELAY_OFF_S
+            return False, False, False, self.problem()
+        if code == 429:
+            return False, False, False, "too many alerts at once for godviewer.com"
+        why = str(d.get("reason") or d.get("error") or "")[:60]
+        return False, code == 410 and d.get("gone") is True, d.get("retry") is True, f"godviewer.com said {code} {why}".strip()
+
+
+class Apns:
+    def __init__(self, path, transport=curl_post, clock=time.time, relay=None):
+        self.path, self._transport, self.clock = Path(path), transport, clock
+        self.relay = relay
         self._jwt, self._lock = None, threading.Lock()        # (settings it was made from, token, made at)
 
     def _settings(self):
@@ -104,8 +186,16 @@ class Apns:
             raise ApnsError("the Apple key file named in apns.json can't be read") from e
         return d["team_id"], d["key_id"], d["bundle_id"], pem
 
+    def relay_state(self):
+        """Do alerts go through godviewer.com? None: that isn't a question here, because this hub has a key of its own."""
+        return None if self.relay is None or self.path.exists() else self.relay.on()
+
     def problem(self):
         """Why the app can't get notifications from this hub, or None."""
+        return self.relay.problem() if self.relay_state() else self.key_problem()
+
+    def key_problem(self):
+        """The same for what needs the hub's own key: the live status names agents, so it never goes through the relay."""
         try:
             self._token(self._settings())
             return None
@@ -137,6 +227,8 @@ class Apns:
 
     def send(self, target, payload, ttl, urgency):
         """(sent, phone is gone, worth retrying, error)"""
+        if self.relay_state():
+            return self.relay.send(target, payload)
         return self._post(target, body_of(payload), ttl, urgency, "alert",
                           {"apns-collapse-id": hashlib.sha256(str(payload.get("tag") or "").encode()).hexdigest()[:32]})
 

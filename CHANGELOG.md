@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- App alerts for a hub without its own Apple key can go through godviewer.com. It is off until you turn it on in the app's settings. godviewer.com and Apple get the phone's push address, the kind of alert and a made-up reference, never the name of an agent, project or computer; the phone asks your hub for those. The live status on the Lock Screen still needs a key of your own. See DEPLOY.md.
 - "Finished" is announced when an agent's helpers are done too, not while it only waits for them. The hub now knows what a chat left running in the background: Claude Code's commands and helper agents, and OpenCode's helpers, each with its name and start (`running` in its list of agents). The app shows them on the chat; gv and the web page don't yet.
 - App: a question that can be read whole is answered right from its notification, with a button for each option. If the agent asks another one, that comes as a notification too.
 - App: pin a chat to the top of the list, on every device you use.

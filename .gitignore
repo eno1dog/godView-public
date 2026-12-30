@@ -24,6 +24,7 @@ models.json
 alerts.json
 push.json
 apns.json
+relay.json
 app_shared.json
 app_later.json
 pet-inbox.json

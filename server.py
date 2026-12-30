@@ -982,7 +982,7 @@ LATER = later.Later()               # tasks the app queued for busy sessions
 ALERTS = alerts.Alerts(DATA / "alerts.json")
 ALERTS.relay = lambda machine, title, text: remote_op(machine, "notify_text", {"text": f"{title}: {text}"}, wait=70)
 PUSH = webpush.WebPush(DATA / "push.json")
-APNS = apns.Apns(DATA / "apns.json")
+APNS = apns.Apns(DATA / "apns.json", relay=apns.Relay(DATA / "relay.json"))
 
 
 class AppPhones:
@@ -4524,7 +4524,10 @@ class Handler(BaseHTTPRequestHandler):
             me = (self._device() or {}).get("id")
             why = APNS.problem()
             mine = next((t for i, t in DEVICES.push_targets(time.time()) if i == me), None)
-            return self._send(200, {"available": why is None, "why": why, "on": mine is not None, "events": AppPhones.events(mine or {}), "event_options": list(webpush.EVENTS)})
+            return self._send(200, {"available": why is None, "why": why, "on": mine is not None, "events": AppPhones.events(mine or {}), "event_options": list(webpush.EVENTS), "relay": APNS.relay_state()})
+        if u.path == "/api/app/alert":                    # what an alert that came through godviewer.com is about: it carried only this reference
+            alert = APNS.relay.look(parse_qs(u.query).get("ref", [""])[0]) if APNS.relay else None
+            return self._send(200, alert) if alert else self._send(404, {"error": "not known any more"})
         if u.path == "/api/state":
             ok, d = herdr("api", "snapshot")
             if not ok and herdr_missing(d):
@@ -4954,6 +4957,20 @@ class Handler(BaseHTTPRequestHandler):
         audit("push_config", {"choice": "app_on" if target else "app_off"}, self)
         return self._send(200, {"ok": True, "on": bool(target)})
 
+    def _app_relay(self):
+        """Send this hub's app alerts through godviewer.com, or stop that. Only a person signed in with the app decides it, for the whole hub."""
+        b = self._read_json()
+        if not isinstance(b, dict) or not isinstance(b.get("on"), bool) or self._device() is None:
+            return self._send(400, {"ok": False, "error": "only a device signed in with the app can do this"})
+        if APNS.relay_state() is None:
+            return self._send(409, {"ok": False, "error": "this hub has its own Apple key and sends alerts itself"})
+        try:
+            APNS.relay.set(b["on"])
+        except OSError:
+            return self._send(500, {"ok": False, "error": "the hub could not save that"})
+        audit("push_config", {"choice": "relay_on" if b["on"] else "relay_off"}, self)
+        return self._send(200, {"ok": True, "relay": b["on"]})
+
     def _app_live(self):
         """This device shows the live status on its Lock Screen (with the address Apple gave it), or doesn't any more (none)."""
         b, me = self._read_json(), self._device()
@@ -4961,8 +4978,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"ok": False, "error": "only a device signed in with the app can do this"})
         try:
             target = {**apns.clean_target(b["token"], b.get("env")), "t": time.time()} if b.get("token") else None
-            if target and APNS.problem():
-                return self._send(409, {"ok": False, "error": APNS.problem()})
+            if target and APNS.key_problem():
+                return self._send(409, {"ok": False, "error": APNS.key_problem()})
             old = next((t for i, t in DEVICES.live_targets(time.time()) if i == me["id"]), None)
             if old and target and isinstance(b.get("began"), (int, float)):      # a new address for the one it already shows
                 target["t"] = min(target["t"], max(old["t"], float(b["began"])))
@@ -5155,6 +5172,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._joins()
         if self.path == "/api/app/push":
             return self._app_push()
+        if self.path == "/api/app/relay":
+            return self._app_relay()
         if self.path == "/api/shared":
             return self._shared()
         if self.path == "/api/app/sync":

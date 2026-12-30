@@ -97,7 +97,7 @@ class Apple:
     def __init__(self):
         self.calls, self.answer = [], (True, False, False, None)
 
-    def problem(self):
+    def key_problem(self):
         return None
 
     def send_live(self, target, state, urgency, end=False):

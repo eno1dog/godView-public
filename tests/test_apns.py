@@ -118,7 +118,7 @@ def phones(hub, tmp_path, key, monkeypatch):  # noqa: F811
 def test_a_phone_turns_notifications_on_gets_one_and_turns_them_off(phones):
     port, apple = phones
     t, _ = sign_in(port)
-    assert get(port, "/api/app/push", t)[1] == {"available": True, "why": None, "on": False, "events": ["blocked", "finished", "stuck"], "event_options": list(webpush.EVENTS)}
+    assert get(port, "/api/app/push", t)[1] == {"available": True, "why": None, "on": False, "events": ["blocked", "finished", "stuck"], "event_options": list(webpush.EVENTS), "relay": None}
     assert not server.PUSH.notify_blocked("w1:p1", now=1000)                                  # nobody wants any yet
     assert post(port, "/api/app/push", {"token": TOK.upper(), "env": "sandbox"}, t)[0] == 200
     assert get(port, "/api/app/push", t)[1]["on"] and TOK not in json.dumps(get(port, "/api/app/devices", t)[1])
@@ -291,3 +291,89 @@ def test_finished_work_you_saw_is_not_announced_again(two):
         server.held_tick(now + 30)
         server.held_tick(now + 95)
         assert rung() == ([] if touched else [TOK])
+
+
+# ---------- through godviewer.com, for a hub without a key ----------
+@pytest.fixture
+def relayed(hub, tmp_path, monkeypatch):  # noqa: F811
+    site = Apple()
+    site.answers = [(200, '{"sent": true}')] * 20
+    now = [1000.0]
+    clock = lambda: now[0]  # noqa: E731
+    monkeypatch.setattr(server, "APNS", apns.Apns(tmp_path / "apns.json", Apple(AssertionError("Apple was asked")), relay=apns.Relay(tmp_path / "relay.json", site, clock)))
+    monkeypatch.setattr(server, "PUSH", webpush.WebPush(tmp_path / "push.json", transport=lambda *a: 201, background=False, sleep=lambda s: None))
+    server.PUSH.apps = server.AppPhones()
+    return hub, site, now
+
+
+def test_the_relay_is_off_until_a_person_turns_it_on(relayed, tmp_path):
+    port, site, _ = relayed
+    t, _ = sign_in(port)
+    st = get(port, "/api/app/push", t)[1]
+    assert st["relay"] is False and not st["available"] and "not set up" in st["why"]
+    assert post(port, "/api/app/push", {"token": TOK, "env": "production"}, t)[0] == 409
+    assert post(port, "/api/app/relay", {"on": True})[0] == 401 and post(port, "/api/app/relay", {"on": "yes"}, t)[0] == 400 and post(port, "/api/app/relay", [], t)[0] == 400
+    assert not (tmp_path / "relay.json").exists()
+    assert post(port, "/api/app/relay", {"on": True}, t)[0] == 200
+    assert stat.S_IMODE((tmp_path / "relay.json").stat().st_mode) == 0o600
+    st = get(port, "/api/app/push", t)[1]
+    assert st["relay"] is True and st["available"] and site.calls == []
+    assert post(port, "/api/app/push", {"token": TOK, "env": "production"}, t)[0] == 200
+    assert post(port, "/api/app/live", {"token": TOK, "env": "production"}, t)[0] == 409          # it names agents, so it never goes that way
+    assert post(port, "/api/app/relay", {"on": False}, t)[0] == 200
+    assert not server.PUSH.notify_blocked("w1:p1", now=1000) and site.calls == []
+
+
+def test_the_relay_gets_no_names_and_the_phone_gets_them_from_the_hub(relayed):
+    port, site, now = relayed
+    t, _ = sign_in(port)
+    post(port, "/api/app/relay", {"on": True}, t)
+    post(port, "/api/app/push", {"token": TOK, "env": "production"}, t)
+    assert server.PUSH.notify_blocked("box/w1:p1", name="Tests", workspace="shop", machine="box", now=1000)
+    url, headers, body = site.calls[0]
+    assert url == "https://godviewer.com/api/push" and set(headers) == {"content-type"}
+    assert set(body) == {"token", "env", "event", "pane"} and (body["token"], body["env"], body["event"]) == (TOK, "production", "blocked")
+    assert apns.REF_RE.match(body["pane"]) and not any(x in json.dumps(site.calls[0]) for x in ("Tests", "shop", "box", "w1:p1"))
+    ask = "/api/app/alert?ref=" + body["pane"]
+    assert get(port, ask, "wrong")[0] == 401
+    assert get(port, ask, t)[1] == {"title": "Approval needed", "body": "Tests · shop · box is waiting on you", "event": "blocked", "pane": "box/w1:p1"}
+    assert get(port, "/api/app/alert?ref=r-" + "0" * 24, t)[0] == get(port, "/api/app/alert", t)[0] == 404
+    server.PUSH.notify_event("finished", "box/w1:p1", name="Tests", now=1100)
+    server.PUSH.notify_blocked("box/w1:p1", name="Tests", now=9000)
+    refs = [c[2]["pane"] for c in site.calls]
+    assert refs[0] == refs[2] != refs[1]                                       # a newer alert replaces the older one of the same agent
+    now[0] += apns.RELAY_KEEP_S
+    assert get(port, ask, t)[0] == 404
+
+
+def test_what_the_relay_answers_decides_what_happens_next(tmp_path):
+    def ask(answer):
+        r = apns.Relay(tmp_path / "relay.json", Apple(answer), lambda: 1000)
+        return r.send({"token": TOK, "env": "production"}, PAYLOAD), r
+    for answer, want in (((200, '{"sent": true}'), (True, False, False)), ((410, '{"gone": true}'), (False, True, False)), ((410, ""), (False, False, False)),
+                         ((502, '{"retry": true}'), (False, False, True)), ((502, '{"retry": false, "reason": "x"}'), (False, False, False)),
+                         ((429, "{}"), (False, False, False)), ((200, "<html>"), (False, False, False)), ((400, "[]"), (False, False, False)), (apns.ApnsError("down"), (False, False, True))):
+        got, r = ask(answer)
+        assert got[:3] == want and bool(got[3]) != want[0] and r.problem() is None, answer
+    got, r = ask((503, '{"off": true}'))
+    assert got[:3] == (False, False, False) and "no alerts right now" in r.problem()
+    r.clock = lambda: 1000 + apns.RELAY_OFF_S
+    assert r.problem() is None
+
+
+def test_a_hub_with_its_own_key_never_uses_the_relay(tmp_path, key):
+    site, apple = Apple(), Apple()
+    r = apns.Relay(tmp_path / "relay.json", site)
+    r.set(True)
+    p = apns.Apns(tmp_path / "apns.json", apple, relay=r)
+    assert p.relay_state() is None and p.send({"token": TOK, "env": "production"}, PAYLOAD, 60, "high")[0]
+    (tmp_path / "apns.json").write_text("{}")                                  # a broken one is a problem to mend, not a reason to use someone else's
+    assert "team_id" in p.problem() and not p.send({"token": TOK, "env": "production"}, PAYLOAD, 60, "high")[0]
+    assert len(apple.calls) == 1 and site.calls == []
+
+
+def test_the_relay_forgets_the_oldest_alerts(tmp_path):
+    r = apns.Relay(tmp_path / "relay.json", Apple(*[(200, '{"sent": true}')] * (apns.RELAY_KEEP + 1)))
+    for i in range(apns.RELAY_KEEP + 1):
+        r.send({"token": TOK, "env": "production"}, {"event": "blocked", "tag": str(i), "title": "t"})
+    assert len(r._kept) == apns.RELAY_KEEP
