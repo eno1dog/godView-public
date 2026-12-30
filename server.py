@@ -4443,7 +4443,7 @@ class Handler(BaseHTTPRequestHandler):
             d = digest_now()
             if d is None:
                 return self._send(502, {"error": "herdr snapshot failed"})
-            return self._send(200, {"pet": pet_digest(d), "limits": plan_limits_digest(), "counts": d.get("counts") or {}})
+            return self._send(200, {"pet": pet_digest(d), "limits": plan_limits_digest(), "counts": d.get("counts") or {}, "pet_show": pet_show()})
         if u.path == "/api/shared":                       # what you have read and hidden, the same for the app, the pages and gv
             return self._send(200, shared_view())
         if u.path == "/api/app/sync":                     # held open until an agent or something shared changes, so every device hears at once

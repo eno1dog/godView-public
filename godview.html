@@ -59,7 +59,12 @@ main{overflow-y:auto;min-width:0;display:flex;flex-direction:column}
 #hero{position:relative;height:var(--hero,clamp(300px,42vh,430px));border:1px solid var(--line2);overflow:hidden;background:var(--bg);box-shadow:inset 0 0 28px rgba(0,0,0,.45)}
 #cv{display:block;width:100%;height:100%;cursor:grab;touch-action:pan-y}      /* pan-y: on a phone, dragging sideways spins the globe while dragging up and down still scrolls the page */
 #petey{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:6px;z-index:2;background:var(--bg)}
-#hero.petey #petey{display:flex}#hero.petey #cv,#hero.petey #tip,#hero.petey #ncmd,#hero.petey .hud.br,#hero.petey .hud.tl{visibility:hidden}
+#hero.petey #petey{display:flex}#hero.petey #cv,#hero.petey #tip,#hero.petey #ncmd,#hero.petey #pet,#hero.petey .hud.br,#hero.petey .hud.tl{visibility:hidden}
+#pet{position:absolute;right:20px;bottom:12px;display:none;flex-direction:column;align-items:flex-end;z-index:1;border:0;padding:6px 8px;text-transform:none;letter-spacing:0;color:var(--done);background:radial-gradient(closest-side,var(--bg) 55%,transparent)}
+#pet.on{display:flex}#pet:hover{color:var(--done)}#pet.working,#pet.working:hover{color:var(--working)}#pet.blocked,#pet.blocked:hover{color:var(--blocked)}
+#pet pre{margin:0;font:500 13px/1.15 var(--mono);white-space:pre;text-align:left}
+#pet .say{font-size:11px;min-height:1.4em}#pet .cap{font-size:10.5px;color:var(--muted);margin-top:3px}
+#hero.short #pet pre{font-size:11px}#hero.short #pet .cap{display:none}
 #petey pre{margin:0;color:#e3c48f;font-family:var(--mono);line-height:1.08;white-space:pre}
 #petey .pcap{font-size:11px;letter-spacing:.24em;color:var(--muted)}#petey .pcap span{color:var(--working)}
 .hud{position:absolute;font-size:11px;color:var(--muted);pointer-events:none;letter-spacing:.06em}
@@ -570,6 +575,7 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
                 `\ ' ' ' ' ' /'
                   `\,' ' ',/'
                      `'~~'`</pre><div class="pcap">PETEY <span>[GOOD BOY]</span></div></div>
+      <button id="pet" type="button"><span class="say"></span><pre aria-hidden="true"></pre><span class="cap"></span></button>
       <div class="hud tl" id="hud-tl"></div>
       <div class="hud bl"><span class="k" style="color:var(--working)"><i>●</i> working</span><span class="k" style="color:var(--blocked)"><i>●</i> blocked</span><span class="k" style="color:var(--idle)"><i>●</i> idle</span><span class="k" style="color:var(--done)"><i>●</i> done</span></div>
       <div class="hud br">orbit = computer · orbit speed = activity · pulses = the manager transmitting · small dots = subagents · ◇ = a loaded model, halo = GPU load<br>click a node to command it · ↑↓ cycle · esc clear · / search · ⌘K or : commands · p planet · g git · w wall · n new<br>drag the globe to spin · scroll to zoom · double-click resets<br>drag the edges to resize</div>
@@ -644,7 +650,8 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 <p><kbd>/</kbd> filter agents · <kbd>a</kbd> agent list · <kbd>p</kbd> planet · <kbd>f</kbd> focus (globe + git)</p>
 <p><kbd>g</kbd> git · <kbd>w</kbd> wall of terminals · <kbd>h</kbd> hardware</p>
 <p><kbd>d</kbd> drives · <kbd>t</kbd> theme · <kbd>s</kbd> spectator</p>
-<p>planet: drag to spin · scroll to zoom · click a node to command it</p></section>
+<p>planet: drag to spin · scroll to zoom · click a node to command it</p>
+<p>pet: the one you picked in gv · click it for a move · <code>/pet</code> <span class="dim">shows or hides it</span></p></section>
 <section class="wide"><h5>BY TEXT (YOUR ASSISTANT)</h5>
 <p>just say it: <span class="ex">fix the login bug in weatherMaps</span> · <span class="ex">keep going</span> · <span class="ex">what did the workshop agent say?</span> · <span class="ex">status</span> · <span class="ex">improve everything</span> · <span class="ex">yes</span> to a permission question · <span class="ex">fully manage it</span> / <span class="ex">just watch</span></p></section>
 </div></div></div>
@@ -1741,6 +1748,69 @@ async function boxExec(text){                                            // one 
   boxOut(String(d.say||d.result||d.error||'done'),!res.ok||d.ok===false);
   return res.ok?'ok':'err'
 }
+/* ---------- gv's pet, beside the planet ----------
+   The pet lives in gv: the hub hands every screen the same animal, hat, level, mood and frames. This only draws them. */
+const PET={d:null,play:null,moves:{key:'',moves:[]},at:0};
+const petOn=()=>LS.get('gv.pet')!=='0';
+const petName=d=>d.name||d.pet;
+function petPlay(s){PET.play=s&&s.move?{...s,from:performance.now()/1000-s.ago}:null}
+// <pet>
+/* the lines to draw at `now` (seconds): a move while it lasts, else its mood. One it does by itself only shows while it is idle. */
+function petFrame(d,play,moves,now,still){
+  if(play&&!still&&(d.mood==='idle'||!play.own)){
+    const m=moves.find(x=>x.id===play.move),i=Math.floor((now-play.from)*6);
+    if(m&&now>=play.from&&now<play.from+play.secs&&m.frames.length)return{lines:m.frames[i%m.frames.length],say:play.say}
+  }
+  const f=d.frames||[];
+  return{lines:f.length?f[still?0:Math.floor(now*(d.fps||5))%f.length]:[],say:''}
+}
+// </pet>
+function petDraw(){
+  const el=$('#pet'),d=PET.d,on=!!d&&petOn()&&!document.hidden;
+  if(el.classList.contains('on')!==(!!d&&petOn()))el.classList.toggle('on',!!d&&petOn());
+  if(!on||$('#hero').classList.contains('off'))return;
+  const f=petFrame(d,PET.play,PET.moves.moves,performance.now()/1000,RM),w=Math.max(9,...f.lines.map(l=>l.length)),t=f.lines.map(l=>l.padEnd(w)).join('\n');
+  const pre=el.querySelector('pre'),say=el.querySelector('.say');
+  if(pre.textContent!==t)pre.textContent=t;
+  if(say.textContent!==f.say)say.textContent=f.say;
+}
+function petRender(){
+  const el=$('#pet'),d=PET.d;if(!d)return;
+  el.classList.toggle('working',d.mood==='working');el.classList.toggle('blocked',d.mood==='blocked');
+  el.querySelector('.cap').textContent=petName(d)+' · level '+(d.level||1)+(d.hat?' · '+d.hat:'');
+  el.title=[d.title,d.why,d.next?'next: '+d.next:'','click: a move, on every screen'].filter(Boolean).join('\n');
+  el.setAttribute('aria-label',petName(d)+', '+(d.why||d.mood||'')+'. Click for a move');
+  const br=$('#hero .hud.br');el.style.bottom=(br&&br.offsetHeight?br.offsetHeight+22:30)+'px';           // above the legend, where there is one
+}
+async function petPoll(){
+  if(document.hidden||!petOn())return;
+  const h=await j('/api/app/home');if(!h)return;
+  PET.d=h.pet&&(h.pet.frames||[]).length?h.pet:null;
+  const key=PET.d?PET.d.pet+'/'+(PET.d.hat||''):'';
+  if(key&&key!==PET.asked){PET.asked=key;const m=await j('/api/app/moves');if(m)PET.moves=m;else PET.asked=''}      // asked again when the pet or its hat changes
+  petPlay(h.pet_show);petRender();petDraw();
+}
+async function petMove(name){
+  if(SPEC)return;
+  const all=PET.moves.moves.map(m=>m.id);if(!all.length)return;
+  const r=await postTo('/api/pet/move',{move:name||all.filter(m=>!PET.play||m!==PET.play.move)[Math.floor(Math.random()*(all.length-1))]||all[0]});
+  if(r.ok&&r.d.show){petPlay(r.d.show);if(RM)toast(petName(PET.d)+': '+r.d.show.say)}else toast((r.d&&r.d.error)||'the pet is busy');
+}
+async function petCmd(text){
+  const want=text.trim().toLowerCase();
+  if(!want||!petOn()){
+    LS.set('gv.pet',petOn()?'0':'1');
+    if(!petOn()){petDraw();toast('pet hidden (/pet brings it back)');return}
+    if($('#hero').classList.contains('off'))togglePlanet(false);
+    await petPoll();
+    if(!PET.d){toast('no pet yet: it lives in gv. Open gv once and pick one with /pet');return}
+    if(!want)return;
+  }
+  if(!PET.d){toast('no pet yet: it lives in gv. Open gv once and pick one with /pet');return}
+  if(!PET.moves.moves.some(m=>m.id===want)){toast('it knows: '+PET.moves.moves.map(m=>m.id).join(', '));return}
+  await petMove(want);
+}
+$('#pet').onclick=()=>petMove();
 // Easter egg: /petey swaps the globe for Petey; /petey again (or /globe) brings it back. Not in /help on purpose.
 const PETEY={t:null};
 function peteyFit(){const a=$('#petey-a'),h=$('#hero').clientHeight,w=$('#hero').clientWidth,lines=a.textContent.split('\n'),cols=Math.max(...lines.map(l=>l.length));
@@ -1811,6 +1881,7 @@ const PCMDS=[
   {c:'pull',al:['pullall'],who:true,use:'/pull <repos>',d:'fast-forward repos that are behind their upstream (never merges or overwrites)'},
   {c:'gitstatus',al:['gs','repos'],who:true,use:'/gitstatus [repos]',d:'what is uncommitted, unpushed or behind, on every computer'},
   {c:'planet',use:'/planet',d:'show or hide the planet'},
+  {c:'pet',text:true,use:'/pet [move]',d:"show or hide gv's pet on the planet, or have it do a move: /pet dance (click it for any move)"},
   {c:'desk',al:['wall2'],use:'/desk',d:'the desk: every session as a terminal to type into; sends the selected agent there'},
   {c:'globe',al:['zen'],use:'/globe',d:'focus: only the globe and the git trees, newest commits first (f)'},
   {c:'stats',al:['hud','gauges'],use:'/stats',d:'show or hide the hardware numbers drawn on the planet (CPU, MEM, NET, DISK boxes and GPU/MEM labels)'},
@@ -2148,6 +2219,7 @@ async function palRun(v){
   if(c==='help'){pin.value='/';PAL.i=0;palRender();return'stay'}
   if(c==='spectate'){if(LOCK)toast('this page is locked to spectator mode');else setSpec(!SPEC,true);return'done'}
   if(c==='planet'){togglePlanet();return'done'}
+  if(c==='pet'){await petCmd(P.text||'');return'done'}
   if(c==='globe'){if($('#hero').classList.contains('petey')){togglePetey(false);return'done'}toggleFocus();return'done'}
   if(c==='desk'){deskOpen(S.sel);return'done'}
   if(c==='ref'){refOpen();return'done'}
@@ -4024,7 +4096,7 @@ function deskOpen(pane){
 }
 if(BRIDGE)BRIDGE.onmessage=e=>{const m=e.data||{};if(m.type==='select'&&m.pane){window.focus();if(S.panes.some(p=>p.pane_id===m.pane)){select(m.pane);toast('from the desk')}else toast('the desk sent '+m.pane+', which is not on this view')}};
 pushRegister();
-poll();setInterval(poll,3000);
+poll();setInterval(poll,3000);petPoll();setInterval(petPoll,5000);setInterval(petDraw,166);
 </script>
 </body>
 </html>

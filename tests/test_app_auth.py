@@ -82,7 +82,7 @@ def test_home_gives_the_app_the_pet_and_the_limits_and_nobody_else(hub, monkeypa
     monkeypatch.setitem(server.PET, "profile", gvtools.pet_profile({"pet": "frog", "pet_name": "Hopper"}))
     monkeypatch.setattr(server, "digest_now", lambda: {"counts": {"working": 1}, "attention": [], "agents": []})
     st, d = get(hub, "/api/app/home", sign_in(hub)[0])
-    assert st == 200 and set(d) == {"pet", "limits", "counts"} and d["counts"] == {"working": 1}
+    assert st == 200 and set(d) == {"pet", "limits", "counts", "pet_show"} and d["counts"] == {"working": 1}
     assert d["pet"]["pet"] == "frog" and d["pet"]["name"] == "Hopper" and d["pet"]["mood"] == "working" and d["pet"]["frames"]
     assert get(hub, "/api/app/home", "gvd_nope")[0] == 401
 

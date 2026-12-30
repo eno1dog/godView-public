@@ -56,7 +56,7 @@ Most tools manage agents on one machine, or for one vendor. godView is built for
 **Keep it together**
 - Projects: several chats and folders under one name, across computers.
 - Standing approvals for one exact request in one project. Everything else waits for you.
-- 45 themes, and a pet that types while agents work and dances when you ask it to.
+- 45 themes, and a pet that types while agents work and dances when you ask it to, in gv and on the web page.
 
 **Let an AI help, safely**
 - A manager API with a single lease, keys limited to what they need, an audit log, and a test that plants attacks before a model is trusted.
