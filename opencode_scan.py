@@ -608,12 +608,50 @@ def _taken_back(con, session_id, table):
         return None
 
 
-def conversation(session_id, before=None, limit=30, db=None):
+TURN_ROWS, PAGE_CHARS = 400, 48000
+
+
+def _fit_page(msgs, cut=False, budget=PAGE_CHARS):
+    """The same messages in less room: the oldest thinking goes first, then the oldest step labels, then long answers get
+    shorter. What the person wrote always stays, and a line says how many steps are left out.
+    `cut`: the answer had more messages than were read."""
+    size = [len(json.dumps(m)) for m in msgs]
+    left, total = 0, sum(size)
+    for kinds in (("reasoning",), ("tool", "patch")):
+        for i, m in enumerate(msgs):
+            if total <= budget:
+                break
+            if m["role"] == "user":
+                continue
+            keep = [x for x in m["items"] if x["t"] not in kinds]
+            if len(keep) != len(m["items"]):
+                left += sum(x["t"] == "tool" for x in m["items"]) if "tool" in kinds else 0
+                msgs[i] = {**m, "items": keep}
+                n = len(json.dumps(msgs[i])) if keep else 0
+                total, size[i] = total - size[i] + n, n
+    for i, m in enumerate(msgs):
+        if total <= budget:
+            break
+        if m["role"] != "user" and any(len(x.get("text") or "") > 2000 for x in m["items"]):
+            msgs[i] = {**m, "items": [{**x, "text": x["text"][:2000] + "…"} if len(x.get("text") or "") > 2000 else x for x in m["items"]]}
+            n = len(json.dumps(msgs[i]))
+            total, size[i] = total - size[i] + n, n
+    i = next((i for i, m in enumerate(msgs) if m["role"] != "user"), None)
+    if (left or cut) and i is not None:       # said where the first of them was
+        many = f"{'more than ' if cut else ''}{left}" if left else "some"
+        msgs[i] = {**msgs[i], "items": [{"t": "tool", "name": "steps", "summary": f"{many} earlier steps are not shown here"}, *msgs[i]["items"]]}
+    return [m for m in msgs if m["items"]]
+
+
+def conversation(session_id, before=None, limit=30, db=None, turn=False):
     """One page of a session's conversation from OpenCode's database, oldest to newest.
 
     Read-only. Reads the newer unified `session_message`/`session_part` layout when present, falling back to the
     older `message`/`part` tables (and to `part` for old sessions whose rows were copied into `session_message`).
     Returns text, reasoning, and tool-call labels; never tool output. {} if unavailable.
+
+    OpenCode stores every step of an answer as a message of its own, so a page can be all steps. With `turn`, such a
+    page reaches back to what the person asked, and is kept small enough to send (see _fit_page).
     """
     limit = max(1, min(int(limit), 100))
     db = db or find_db()
@@ -626,40 +664,55 @@ def conversation(session_id, before=None, limit=30, db=None):
             have = {r[0] for r in con.execute("select name from sqlite_master where type='table' "
                                               "and name in ('message','part','session_message','session_part')")}
             cols = {r[1] for r in con.execute("pragma table_info(session_message)")} if "session_message" in have else set()
-            new_ok = {"id", "type", "time_created", "data"} <= cols
-            msgs, new_schema = None, False
-            if new_ok:
-                try:
-                    args = [session_id] + ([int(before)] if before else [])
-                    msgs = con.execute("select id,type,time_created,data from session_message where session_id=? and type in ('user','assistant')" +
-                                       (" and time_created<?" if before else "") +
-                                       " order by time_created desc, id desc limit ?", [*args, limit + 1]).fetchall()
-                    new_schema = True
-                except sqlite3.Error:
-                    msgs = None
-            if msgs is None:
-                if "message" not in have:
-                    return {}
-                args = [session_id] + ([int(before)] if before else [])
-                msgs = con.execute("select id,time_created,data from message where session_id=?" + (" and time_created<?" if before else "") +
-                                   " order by time_created desc, id desc limit ?", [*args, limit + 1]).fetchall()
-            more = len(msgs) > limit
-            msgs = list(reversed(msgs[:limit]))
-            parts = {}
-            if msgs:
-                ids = [m["id"] for m in msgs]
-                q = ",".join("?" * len(ids))
-                if "session_part" in have:
+            new_schema = {"id", "type", "time_created", "data"} <= cols
+            where, args = " and time_created<?" if before else "", [session_id] + ([int(before)] if before else [])
+
+            def rows(more_where, more_args, n):
+                """Newest first."""
+                src = ("select id,type,time_created,data from session_message where session_id=? and type in ('user','assistant')" if new_schema
+                       else "select id,time_created,data from message where session_id=?")
+                return con.execute(src + more_where + " order by time_created desc, id desc limit ?", [*more_args, n]).fetchall()
+
+            def read(found):
+                """The messages in these rows that have something to read, oldest first."""
+                parts, ids = {}, [m["id"] for m in found]
+                for table, order in (("session_part", "ordinal, time_created"), ("part", "time_created, id")):
+                    missing = [mid for mid in ids if mid not in parts]
+                    if not missing or table not in have:
+                        continue
+                    q = ",".join("?" * len(missing))
                     try:
-                        for p in con.execute(f"select message_id,data from session_part where message_id in ({q}) order by ordinal, time_created", ids):
+                        for p in con.execute(f"select message_id,data from {table} where message_id in ({q}) order by {order}", missing):
                             parts.setdefault(p["message_id"], []).append(p["data"])
                     except sqlite3.Error:
-                        pass
-                missing = [mid for mid in ids if mid not in parts]
-                if missing and "part" in have:
-                    q2 = ",".join("?" * len(missing))
-                    for p in con.execute(f"select message_id,data from part where message_id in ({q2}) order by time_created, id", missing):
-                        parts.setdefault(p["message_id"], []).append(p["data"])
+                        if table == "part":
+                            raise
+                got = [_conv_message(m["id"], m["time_created"], m["data"], parts.get(m["id"], []),
+                                     role=("user" if m["type"] == "user" else "assistant") if new_schema else None) for m in reversed(found)]
+                return [m for m in got if m]
+
+            try:
+                msgs = rows(where, args, limit + 1) if new_schema else None
+            except sqlite3.Error:
+                msgs = None
+            if msgs is None:
+                new_schema = False
+                if "message" not in have:
+                    return {}
+                msgs = rows(where, args, limit + 1)
+            more, cut = len(msgs) > limit, False
+            msgs = msgs[:limit]
+            out = read(msgs)
+            if turn and more and not any(m["role"] == "user" for m in out):
+                asked = " and type='user'" if new_schema else " and data like '%\"role\"%\"user\"%'"
+                for ask in rows(" and time_created<=?" + asked, [session_id, msgs[-1]["time_created"]], 20):
+                    said = [m for m in read([ask]) if m["role"] == "user"]
+                    if said:                                                                 # not one that only carries a note of OpenCode's own
+                        msgs = rows(where + " and time_created>?", [*args, ask["time_created"]], TURN_ROWS + 1)
+                        cut, msgs = len(msgs) > TURN_ROWS, msgs[:TURN_ROWS]
+                        out = said + read(msgs)
+                        more = bool(rows(" and time_created<?", [session_id, ask["time_created"]], 1))
+                        break
             taken_back = _taken_back(con, session_id, "session_message" if new_schema else "message")
             if new_schema:
                 total = con.execute("select count(*) from session_message where session_id=? and type in ('user','assistant')",
@@ -670,11 +723,7 @@ def conversation(session_id, before=None, limit=30, db=None):
             con.close()
     except sqlite3.Error:
         return {}
-    out = []
-    for m in msgs:
-        msg = (_conv_message(m["id"], m["time_created"], m["data"], parts.get(m["id"], []),
-                             role="user" if m["type"] == "user" else "assistant")
-               if new_schema else _conv_message(m["id"], m["time_created"], m["data"], parts.get(m["id"], [])))
-        if msg:
-            out.append({**msg, "undone": True} if taken_back and m["time_created"] >= taken_back else msg)
+    if turn:
+        out = _fit_page(out, cut)
+    out = [{**m, "undone": True} if taken_back and m["time"] >= taken_back else m for m in out]
     return {"session": session_id, "messages": out, "more": more, "oldest": out[0]["time"] if out else None, "total": total}

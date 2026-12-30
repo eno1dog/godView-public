@@ -618,12 +618,12 @@ def redact(text):
     return HEXKEY_RE.sub("<redacted>", text)
 
 
-def load_conversation(session_id, before=None, limit=30):
+def load_conversation(session_id, before=None, limit=30, turn=False):
     """One page of a session's conversation from OpenCode's database, oldest to newest.
 
     Read-only. Returns text, reasoning, and tool-call labels; never tool output. {} if unavailable.
     """
-    return opencode_scan.conversation(session_id, before, limit, db=OC_DB)
+    return opencode_scan.conversation(session_id, before, limit, db=OC_DB, turn=turn)
 
 
 def activity_events(prev, panes, workspaces, now):
@@ -3616,7 +3616,7 @@ def chat_view(q):
                 sid = None
         if not sid:
             return 404, {"error": "no OpenCode session found for that pane", "tool": tool}
-        r = load_conversation(sid, before, 40) or {}
+        r = load_conversation(sid, before, 40, turn=True) or {}
         return 200, {"tool": tool, "session": sid, "messages": [dict(m, at=m.get("time")) for m in r.get("messages", [])], "more": r.get("more", False), "replace": True}
     if tool == "claude" and not sid:
         sid = transcripts.claude_pane_session(pane)

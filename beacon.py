@@ -1353,7 +1353,7 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
                     sid = _scan().pane_sessions([x for x in panes if x.get("agent") == "opencode"]).get(pane)
                 except Exception:
                     sid = None
-            conv = opencode_scan.conversation(sid, args.get("before") if isinstance(args.get("before"), int) else None, limit=40) if sid else {}
+            conv = opencode_scan.conversation(sid, args.get("before") if isinstance(args.get("before"), int) else None, limit=40, turn=True) if sid else {}
             if not sid or not conv:
                 return True, fit_json({"error": "no OpenCode session found for that pane" if not sid else "transcript not found yet", "tool": "opencode"})
             return True, fit_json(dict(conv, tool="opencode", replace=True, messages=[dict(m, at=m.get("time")) for m in conv.get("messages") or []]))

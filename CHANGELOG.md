@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A long OpenCode answer no longer hides the chat. OpenCode stores every step as its own message, so the newest page could be nothing but steps. It now reaches back to what you asked, and says how many of the oldest steps it leaves out.
 - Adding a computer without copying a code. `/add` in gv or on the web page (**Add a computer** in the app) shows the install command. The installer finds the hub on your own computers on Tailscale and asks to join; both sides show the same number, and you allow it. The hub takes such requests for 15 minutes after `/add`, one yes closes it, and agents can't allow one. `godctl join` does the same where God View is installed already; `godctl add` with its code stays. Setup asks once whether to open a new hub to your other computers.
 - The web page shows the pet you picked in gv beside the planet: the same name, level, hat and mood. Click it and it does a move on every screen. `/pet` hides or shows it, `/pet dance` asks for a move.
 - Adding a computer is one command. `godctl add` on the hub's computer opens the hub to your private network (Tailscale's address, with a password; it asks for one the first time) and prints a line to paste on the other computer. There it asks one question and then installs God View, herdr and the reporter, which run from every login. The code in it works once, for 15 minutes, and gives that computer a key that only works under its own name. `--watch` lets the hub only look; `godctl setup --undo` takes it back.
