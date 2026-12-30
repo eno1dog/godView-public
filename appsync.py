@@ -60,6 +60,7 @@ class Shared:
         self._undone = {}                                # session id -> [[from, to], ...] in ms: said, and then taken back
         self.carry_on = False                            # when a plan limit ends, agents that stopped at it go on by themselves
         self._snoozed = {}                               # agent id -> {"until", "folder"}: out of the list till then, unless it needs you
+        self._pinned = {}                                # agent id -> its folder: on top of the list, in the order they were pinned
         if self.path:
             self._load()
 
@@ -83,6 +84,8 @@ class Shared:
             self._snoozed = {str(k): {"until": float(v["until"]), "folder": str(v["folder"])} for k, v in d.get("snoozed", {}).items()}
         except (ValueError, KeyError, TypeError, AttributeError):
             self._snoozed = {}
+        p = d.get("pinned")
+        self._pinned = {str(k): str(v) for k, v in p.items()} if isinstance(p, dict) else {}
         try:
             self._undone = {str(k): [[float(a), float(b)] for a, b in v] for k, v in d.get("undone", {}).items()}
         except (ValueError, TypeError, AttributeError):
@@ -95,7 +98,7 @@ class Shared:
         try:
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w") as f:
-                json.dump({"cleared": self._cleared, "opened": self._opened, "hidden": self._hidden, "snoozed": self._snoozed, "undone": self._undone, "carry_on": self.carry_on, "away": self._away,
+                json.dump({"cleared": self._cleared, "opened": self._opened, "hidden": self._hidden, "snoozed": self._snoozed, "pinned": self._pinned, "undone": self._undone, "carry_on": self.carry_on, "away": self._away,
                            "emptied": {k: {"by": v["by"], "t": v["t"]} for k, v in self._drafts.items() if not v["text"]}}, f)
             os.replace(tmp, self.path)
         except OSError:
@@ -113,6 +116,9 @@ class Shared:
         hidden = {_pane(k): v for k, v in _group(changes, "hidden", MAX_ITEMS).items()}
         if not all(v is None or isinstance(v, str) and len(v) <= 1000 for v in hidden.values()):
             raise SyncError("bad hidden")
+        pinned = {_pane(k): v for k, v in _group(changes, "pinned", MAX_ITEMS).items()}
+        if not all(v is None or isinstance(v, str) and len(v) <= 1000 for v in pinned.values()):
+            raise SyncError("bad pinned")
         snoozed = {_pane(k): v for k, v in _group(changes, "snoozed", MAX_ITEMS).items()}
         for v in snoozed.values():
             if v is not None and not (isinstance(v, dict) and isinstance(v.get("folder"), str) and len(v["folder"]) <= 1000 and not isinstance(v.get("until"), bool)
@@ -131,7 +137,7 @@ class Shared:
                 sent, at = self._sent.get(k), typed.get(k)
                 if v and sent and isinstance(at, (int, float)) and at <= sent["t"] and sent["text"].startswith(v.strip()):
                     late[k] = ""                         # said again, to that device too
-            old = self._cleared, self._opened, self._hidden, self._snoozed, self.carry_on, self._away
+            old = self._cleared, self._opened, self._hidden, self._snoozed, self.carry_on, self._away, list(self._pinned.items())
             self.carry_on = self.carry_on if carry is None else carry
             self._cleared = max(self._cleared, cleared)
             self._away = max(self._away, away)
@@ -139,14 +145,17 @@ class Shared:
             self._opened = _newest(self._opened, MAX_ITEMS, lambda kv: kv[1])
             rest = {k: v for k, v in self._hidden.items() if k not in hidden}
             self._hidden = dict(list({**rest, **{k: v for k, v in hidden.items() if v is not None}}.items())[-MAX_ITEMS:])
+            pins = {k: v for k, v in {**self._pinned, **pinned}.items() if v is not None}      # one that is pinned already keeps its place
+            self._pinned = dict(list(pins.items())[-MAX_ITEMS:])
             naps = {**self._snoozed, **{k: v and {"until": float(v["until"]), "folder": v["folder"]} for k, v in snoozed.items()}}
             self._snoozed = _newest({k: v for k, v in naps.items() if v and v["until"] > now}, MAX_ITEMS, lambda kv: kv[1]["until"])
-            kept = old != (self._cleared, self._opened, self._hidden, self._snoozed, self.carry_on, self._away)
+            kept = old != (self._cleared, self._opened, self._hidden, self._snoozed, self.carry_on, self._away, list(self._pinned.items()))
             if kept:
                 try:
                     self._save_locked()
                 except OSError:
-                    self._cleared, self._opened, self._hidden, self._snoozed, self.carry_on, self._away = old
+                    self._cleared, self._opened, self._hidden, self._snoozed, self.carry_on, self._away, pins = old
+                    self._pinned = dict(pins)
                     raise
             # one that was emptied counts even if nothing was known of it: another device may have the words from before a restart
             new = {k: v for k, v in drafts.items() if k not in late and (k not in self._drafts or v != self._drafts[k]["text"])}
@@ -196,8 +205,8 @@ class Shared:
     def forget(self, pane):
         """An agent was ended: nothing kept about its pane id (hidden, snoozed, opened, half-written message) may reach the next one that gets the id."""
         with self._lock:
-            had = any(pane in d for d in (self._hidden, self._opened, self._snoozed, self._drafts))
-            for d in (self._hidden, self._opened, self._snoozed, self._drafts):
+            had = any(pane in d for d in (self._hidden, self._opened, self._snoozed, self._pinned, self._drafts))
+            for d in (self._hidden, self._opened, self._snoozed, self._pinned, self._drafts):
                 d.pop(pane, None)
             if had:
                 self.rev += 1
@@ -222,6 +231,7 @@ class Shared:
         with self._lock:
             return {"rev": self.rev, "cleared": self._cleared, "away": self._away, "opened": dict(self._opened), "hidden": dict(self._hidden),
                     "snoozed": {k: dict(v) for k, v in self._snoozed.items()}, "carry_on": self.carry_on,
+                    "pinned": dict(self._pinned), "pin_order": list(self._pinned),
                     "drafts": {k: {x: v[x] for x in ("text", "by", "rev")} for k, v in self._drafts.items()}}
 
 
@@ -232,7 +242,7 @@ def signature(panes, prompts=None, names=None):
     for p in panes or []:
         if isinstance(p, dict) and p.get("agent_status"):
             out.append((str(p.get("pane_id")), str(p.get("agent_status")), re.sub(r"^\W+", "", str(p.get("terminal_title") or p.get("title") or "")),
-                        p.get("revision") if p.get("agent_status") == "blocked" else None, label.get(p.get("workspace_id"), "")))
+                        p.get("revision") if p.get("agent_status") == "blocked" else None, label.get(p.get("workspace_id"), ""), tuple(j["id"] for j in p.get("running") or [])))
     return tuple(sorted(out, key=repr)), tuple(sorted((k, str(v.get("sig"))) for k, v in (prompts or {}).items()))
 
 

@@ -57,6 +57,7 @@ import projects  # noqa: E402
 import chatsearch  # noqa: E402
 import pulls  # noqa: E402
 import limits
+import running
 import files
 import groups
 import joining
@@ -1212,11 +1213,16 @@ def note_finished(events, machine, display_machine, now):
                     WORKING_SINCE.pop(key, None)
 
 
+def helpers_run(key):
+    """Its helper agents still work, and it goes on when they are done: that isn't finished. A command may run for good, like a site, so it doesn't count."""
+    return any(j["kind"] == "agent" for j in RUNNING.get(key) or ())
+
+
 def finished_tick(now=None):
     """Announce work that stayed finished, unless someone has the agent open in the app or a loop is running it."""
     now = now if now is not None else time.time()
     with FINISH_LOCK:
-        due = {k: r for k, r in FINISHING.items() if now - r["t"] >= FINISH_AFTER_S}
+        due = {k: r for k, r in FINISHING.items() if now - r["t"] >= FINISH_AFTER_S and not (helpers_run(k) and now - r["t"] < HELPERS_MOST_S)}
         since = {k: WORKING_SINCE.pop(k, None) for k in due}
         for k in due:
             del FINISHING[k]
@@ -1450,6 +1456,34 @@ def flag_limits(agents):
             a["limit"] = dict(LIMITS[a["id"]])
 
 
+RUNNING = {}                       # pane id as the app knows it -> what still runs in the background of its chat, see running.py
+RUNNING_HERE = running.Watch()
+HELPERS_MOST_S = 3 * 3600          # work that waits for its helpers this long is announced anyway
+
+
+def running_tick(snap=None):
+    """Gather what runs in the background of the chats, on every computer that reports."""
+    ok, d = snap or herdr("api", "snapshot")
+    if not ok:
+        return                                                # one failed look doesn't make it all disappear
+    with HIST_LOCK:
+        mapped = dict(PANE_SESSIONS)
+    here = {p["pane_id"]: (p.get("agent"), (p.get("agent_session") or {}).get("value") or mapped.get(p["pane_id"]), p.get("cwd") or "")
+            for p in d["result"]["snapshot"]["panes"] if p.get("pane_id")} if isinstance(d, dict) else {}
+    found = {m + "/" + p["pane_id"]: p["running"] for m, rec in list(MACHINES.items()) if time.time() - rec["t"] <= STALE_S for p in rec["data"]["panes"] if p.get("running")}
+    found.update(RUNNING_HERE.look(here, helpers=lambda sid: opencode_scan.subagents(sid, db=OC_DB)))
+    if found != RUNNING:
+        RUNNING.clear()
+        RUNNING.update(found)
+        SHARED.touch()
+
+
+def flag_running(agents):
+    for a in agents or []:
+        if a.get("id") in RUNNING:
+            a["running"] = [dict(j) for j in RUNNING[a["id"]]]
+
+
 def later_send(pane, text):
     """Type one queued task. Returns True, False (certainly not typed: it may be tried again) or None (nobody knows)."""
     machine, sep, there = pane.partition("/")
@@ -1488,6 +1522,7 @@ def later_forever():
     while True:
         try:
             limit_tick()
+            running_tick()
             later_tick()
             health_record("later", True)
         except Exception as e:                                # one bad look must not end it
@@ -4282,12 +4317,13 @@ def digest_now():
     rules_annotate(d.get("agents"), d.get("now"))
     flag_ending(d.get("agents"), time.time())
     flag_limits(d.get("agents"))
+    flag_running(d.get("agents"))
     return d
 
 
 def shared_view():
     v = SHARED.view()
-    return {**{k: v[k] for k in ("rev", "cleared", "opened", "hidden", "snoozed", "carry_on", "drafts")}, "later": LATER.view(), "joins": DOOR.view()["waiting"]}
+    return {**{k: v[k] for k in ("rev", "cleared", "opened", "hidden", "snoozed", "pinned", "pin_order", "carry_on", "drafts")}, "later": LATER.view(), "joins": DOOR.view()["waiting"]}
 
 
 def joins_view():
