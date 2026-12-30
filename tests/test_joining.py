@@ -534,3 +534,98 @@ def test_gvs_card_shows_the_number_and_y_allows_it():
     ui.msg = ""
     ui.say_joins([who])
     assert ui.msg == ""                                                                            # said once
+
+
+# ---------- godctl phone
+
+NAME = "homeserver.example.ts.net"
+
+
+@pytest.fixture
+def tailscale(mine, monkeypatch):
+    """A made-up Tailscale: what it serves, and what it answers to `serve --bg`."""
+    did, rec, data = mine
+    rec.append({"hash": "x"})
+    t = {"status": {"BackendState": "Running", "CertDomains": [NAME], "Self": {"DNSName": NAME + "."}}, "serving": {}, "answer": (True, ""), "asked": []}
+
+    def ts(*args, **k):
+        if args[0] == "status":
+            return True, json.dumps(t["status"])
+        if args[:2] == ("serve", "status"):
+            return True, json.dumps(t["serving"])
+        t["asked"].append(args)
+        return t["answer"]
+    monkeypatch.setattr(joining, "_ts", ts)
+    monkeypatch.setattr(joining, "answers_https", lambda url: t.setdefault("checked", url) and True)
+    return t
+
+
+def serve(port, to, funnel=False):
+    return {"TCP": {str(port): {"HTTPS": True}}, "Web": {f"{NAME}:{port}": {"Handlers": {"/": {"Proxy": to}}}}, **({"AllowFunnel": {f"{NAME}:{port}": True}} if funnel else {})}
+
+
+def test_phone_opens_the_hub_asks_tailscale_and_shows_the_address(tailscale, mine):
+    said = []
+    assert joining.phone(out=said.append) == 0
+    assert mine[0] == [{"port": 8787, "bind": "100.64.0.10", "auth": False}]                    # without this the hub refuses the https address
+    assert tailscale["asked"] == [("serve", "--bg", "--https=443", "http://127.0.0.1:8787")]
+    assert tailscale["checked"] == f"https://{NAME}" and f"https://{NAME}\n" in said[-1]
+
+
+def test_phone_twice_changes_nothing(tailscale):
+    tailscale["serving"] = serve(443, "http://127.0.0.1:8787")
+    assert joining.phone(out=lambda s: None) == 0 and tailscale["asked"] == []
+
+
+def test_phone_never_replaces_what_is_served_nor_uses_what_the_internet_can_open(tailscale):
+    tailscale["serving"] = serve(443, "http://127.0.0.1:3000")
+    said = []
+    assert joining.phone(out=said.append) == 0
+    assert tailscale["asked"] == [("serve", "--bg", "--https=8443", "http://127.0.0.1:8787")] and f"https://{NAME}:8443" in said[-1]
+    assert joining.https_place(serve(443, "http://127.0.0.1:8787", funnel=True), NAME, 8787) == (8443, False)
+    full = {"TCP": {str(p): {} for p in joining.HTTPS_PORTS}}
+    assert joining.https_place(full, NAME, 8787) == (None, False)
+    tailscale.update(serving=full, asked=[])
+    assert joining.phone(out=said.append) == 1 and tailscale["asked"] == []
+
+
+def test_phone_says_what_to_do_when_tailscale_says_no(tailscale, monkeypatch):
+    said = []
+    tailscale["answer"] = (False, "Serve is not enabled on your tailnet.\nTo enable, visit:\n\n  https://login.tailscale.com/f/serve?node=abc\n")
+    assert joining.phone(out=said.append) == 1 and "https://login.tailscale.com/f/serve?node=abc" in said[-1]
+    tailscale["answer"] = (False, "sending serve config: Access denied: serve config denied")
+    assert joining.phone(out=said.append) == 1 and "--operator=$USER" in said[-1]
+    tailscale["status"]["CertDomains"] = None
+    assert joining.phone(out=said.append) == 1 and "HTTPS Certificates" in said[-1]
+    tailscale["status"]["BackendState"] = "Stopped"
+    assert joining.phone(out=said.append) == 1 and "isn't connected" in said[-1]
+    tailscale["status"].update(BackendState="Running", CertDomains=[NAME])
+    tailscale["answer"] = (True, "")
+    monkeypatch.setattr(joining, "answers_https", lambda url: False)
+    assert joining.phone(out=said.append) == 1 and "doesn't answer yet" in said[-1]
+
+
+def test_a_tailscale_that_waits_for_the_person_is_stopped_and_its_link_kept(tmp_path):
+    exe = tmp_path / "tailscale"
+    exe.write_text("#!/bin/sh\necho 'To enable, visit: https://login.tailscale.com/f/serve?node=abc'\nexec sleep 30\n")
+    exe.chmod(0o755)
+    ok, said = joining._ts("serve", timeout=2, which=lambda x: str(exe))
+    assert not ok and joining.LINK.search(said)[0] == "https://login.tailscale.com/f/serve?node=abc"
+    exe.write_text("#!/bin/sh\necho 'Warning: client version differs' >&2\necho '{}'\n")
+    assert joining._ts("status", "--json", which=lambda x: str(exe)) == (True, "{}")
+
+
+@pytest.mark.parametrize("password", [True, False])
+def test_a_hub_without_a_password_refuses_the_https_address(door, monkeypatch, password):
+    """What `tailscale serve` sends: another host name and a forwarded header, over loopback."""
+    import urllib.error
+    import urllib.request
+    where, server, person = door
+    monkeypatch.setattr(server, "AUTH_ON", password)
+    r = urllib.request.Request(f"http://{where}/api/app/hello", headers={"Host": NAME, "X-Forwarded-For": "100.64.0.7", "X-Forwarded-Proto": "https"})
+    if password:
+        assert json.loads(urllib.request.urlopen(r).read()) == {"app": "godview", "api": server.APP_API, "sign_in": True, "join": True}
+    else:
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(r)
+        assert e.value.code == 403

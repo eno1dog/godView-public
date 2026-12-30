@@ -265,7 +265,7 @@ def reaches(address, port, seconds=20):
             time.sleep(0.5)
 
 
-def open_hub(address=None, out=print, password=None):
+def open_hub(address=None, out=print, password=None, again="godctl add"):
     """Let the person's other computers and phone reach the hub of this computer. "address:port", or None (and it says why)."""
     import auth
     import service
@@ -285,7 +285,7 @@ def open_hub(address=None, out=print, password=None):
         out("Your computers need a private network between them. The simplest is Tailscale, free for personal use:\n"
             "  1. install it on this computer and on the other one: https://tailscale.com/download\n"
             "  2. sign in on both with the same account\n"
-            "Then run this again:  godctl add")
+            f"Then run this again:  {again}")
         return None
     problem = why_not(address)
     if problem:
@@ -320,6 +320,122 @@ On the other computer, open a terminal and paste this:
 
 It works once, for {LASTS // 60} minutes. God View is already there?  godctl join  with the last part of it.
 Its web page, from any of your computers or your phone: http://{where}/godview""")
+    return 0
+
+
+# ---------- godctl phone
+
+HTTPS_PORTS = (443, 8443, 10000)
+LINK = re.compile(r"https://login\.tailscale\.com/\S+")
+
+
+def _ts(*args, timeout=30, which=shutil.which):
+    """(worked, what it said) from this computer's Tailscale. One that waits for the person (it printed a link) is stopped after `timeout`."""
+    said = "Tailscale isn't installed on this computer: https://tailscale.com/download"
+    for t in (which("tailscale"), "/Applications/Tailscale.app/Contents/MacOS/Tailscale"):
+        if not t or not os.path.exists(t):
+            continue
+        try:
+            p = subprocess.run([t, *args], capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
+            ok = p.returncode == 0
+            said = p.stdout if ok else p.stdout + p.stderr                  # a warning beside a good answer is not part of it
+        except subprocess.TimeoutExpired as e:
+            ok, said = False, (e.stdout or b"") + (e.stderr or b"")
+        except OSError as e:
+            ok, said = False, str(e).encode()
+        said = said.decode(errors="replace").strip()
+        if ok or LINK.search(said) or "denied" in said.lower():
+            return ok, said
+    return False, said
+
+
+def https_place(serving, name, port):
+    """(https port, is the hub there already) in what `tailscale serve status --json` lists, or (None, False). What the person serves already is
+    never replaced, and a port that Funnel opens to the internet is never used."""
+    web, tcp, funnel = serving.get("Web") or {}, serving.get("TCP") or {}, serving.get("AllowFunnel") or {}
+    hub = {f"http://{h}:{port}" for h in ("127.0.0.1", "localhost")}
+    free = None
+    for p in HTTPS_PORTS:
+        if funnel.get(f"{name}:{p}"):
+            continue
+        root = ((web.get(f"{name}:{p}") or {}).get("Handlers") or {}).get("/") or {}
+        if str(root.get("Proxy") or "").rstrip("/") in hub:
+            return p, True
+        if free is None and str(p) not in tcp and f"{name}:{p}" not in web:
+            free = p
+    return free, False
+
+
+def answers_https(url, seconds=90, sleep=time.sleep):
+    """The hub answers there, with a certificate this computer trusts. The first certificate can take a minute. With curl: a Mac's own Python may
+    not know any certificates."""
+    end = time.time() + seconds
+    while True:
+        try:
+            p = subprocess.run(["curl", "-fsS", "--noproxy", "*", "-m", "20", url + "/api/app/hello"], capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+            if p.returncode == 0 and json.loads(p.stdout).get("app") == "godview":
+                return True
+        except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+            pass
+        if time.time() > end:
+            return False
+        sleep(3)
+
+
+def phone(out=print, password=None):
+    """On the hub's computer: the https address the iPhone and iPad app needs, made by Tailscale and only for the person's own network."""
+    where = open_hub(out=out, password=password, again="godctl phone")
+    if not where:
+        return 1
+    port = int(where.rsplit(":", 1)[1])
+    try:
+        ok, said = _ts("status", "--json")
+        status = json.loads(said) if ok else {}
+        name = str((status.get("Self") or {}).get("DNSName") or "").rstrip(".")
+        if status.get("BackendState") != "Running":
+            out("Tailscale isn't connected on this computer. Turn it on, then run this again:  godctl phone")
+            return 1
+        if not name or not status.get("CertDomains"):
+            out("Tailscale has to be allowed to make https addresses, once for your whole network:\n"
+                "  1. open https://login.tailscale.com/admin/dns\n"
+                "  2. turn on MagicDNS, and below it HTTPS Certificates\n"
+                "Then run this again:  godctl phone")
+            return 1
+        ok, said = _ts("serve", "status", "--json")
+        serving = json.loads(said or "{}") if ok else None
+        if not isinstance(serving, dict):
+            raise ValueError
+    except (ValueError, AttributeError, TypeError):
+        out("Tailscale on this computer gave an answer God View doesn't understand. Update Tailscale, then run this again:  godctl phone")
+        return 1
+    at, there = https_place(serving, name, port)
+    if at is None:
+        out("Tailscale already uses this computer's https addresses for something else, and that is left alone. See them with:  tailscale serve status")
+        return 1
+    url = f"https://{name}" + ("" if at == 443 else f":{at}")
+    if not there:
+        out(f"Asking Tailscale for {url} …")
+        ok, said = _ts("serve", "--bg", f"--https={at}", f"http://127.0.0.1:{port}")
+        link = LINK.search(said)
+        if not ok:
+            if link:
+                out(f"Tailscale wants your OK first. Open this, allow it, then run  godctl phone  again:\n  {link[0]}")
+            elif "denied" in said.lower():
+                out("Tailscale only takes this from an administrator. Allow your own user once, then run  godctl phone  again:\n  sudo tailscale set --operator=$USER")
+            else:
+                out(f"Tailscale didn't do it: {said[-400:] or 'it gave no reason'}")
+            return 1
+    out("Checking that it answers (the first time can take a minute) …")
+    if not answers_https(url):
+        out(f"{url} doesn't answer yet. Wait a few minutes, then run this again:  godctl phone")
+        return 1
+    out(f"""
+Ready. On your iPhone or iPad, with Tailscale on and signed in to the same account:
+
+  address    {url}
+  password   the one you chose for this hub (a new one:  godview-hub --set-password)
+
+Only your own Tailscale network can open it, not the internet. To take it back:  tailscale serve --https={at} off""")
     return 0
 
 

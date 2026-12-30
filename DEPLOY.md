@@ -35,6 +35,8 @@ Open `http://<homeserver tailscale ip>:8787/godview` from any device on the tail
 
 Phone approvals use **Web Push** and need HTTPS. Tailscale Serve gives the hub a stable HTTPS name on your tailnet without exposing it anywhere else:
 
+`godctl phone` on the hub's computer does this for a hub that `godctl setup` or `godctl install hub` keeps running. By hand (the hub needs a password and `--bind` or `--auth`; without them it refuses any address but its own computer's):
+
 ```
 # on homeserver, once
 sudo apt install python3-cryptography        # or: python3 -m pip install cryptography; the hub still runs without it

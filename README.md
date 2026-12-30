@@ -111,6 +111,8 @@ The installer needs only Python 3.9+ and git, writes only inside your home folde
 - `gv` works on the other computer too, once it can `ssh` to the hub's computer without a password. The web page needs no ssh.
 - `godctl setup --undo` there takes it back.
 
+**An https address:** the iPhone and iPad app and phone push need one. Type `godctl phone` on the hub's computer. It asks for a password if the hub has none, opens the hub to your Tailscale network, gets the address from Tailscale, checks that it answers, and prints it. Tailscale may first want HTTPS certificates turned on, once, in its admin page; it tells you where. Only your own network can open the address, and nothing you already serve is replaced.
+
 Best on a computer that is always on: that one should run the hub. By hand, without the installer, over a tunnel, or with your own service files: [DEPLOY.md](DEPLOY.md).
 
 

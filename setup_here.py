@@ -170,6 +170,7 @@ def setup(yes=False, undo=False, ask=input, out=print, machine=None, watch=False
                         out(f"Open. From your other computers and your phone: http://{where}/godview")
             except (EOFError, KeyboardInterrupt):
                 pass
+        out("The iPhone or iPad app?  It needs an https address:  godctl phone")
         out("Another computer?  In gv, type /add. God View is on one already?  Put Tailscale on both, then here:  godctl join")
     return 1 if rc is None else rc
 
