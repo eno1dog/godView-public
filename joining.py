@@ -509,7 +509,8 @@ def join(where=None, machine=None, watch=False, yes=False, ask=input, out=print,
         service.install("beacon", url=f"http://{hub}", key_file=str(key_file()), machine=machine, scans=[], max_repos=20, **opts)
         service.restart_beacon()
         return f"this computer reports to the hub as {machine}, and starts doing so by itself"
-    head = [f"\nThis computer joins the hub {f"on {name} ({hub})" if name else f"at {hub}"}, and shows up there as \"{machine}\" (another name: --machine NAME)."]
+    which = f"on {name} ({hub})" if name else f"at {hub}"
+    head = [f"\nThis computer joins the hub {which}, and shows up there as \"{machine}\" (another name: --machine NAME)."]
     head.append("The hub will only see its agents (--watch)." if watch else
                 "From the hub, your phone and your other computers you can then start, message and answer agents here. Only look?  Add --watch.")
     rc = setup_here.steps("herdr and the reporter", report, head=head, first=first, yes=yes, ask=ask, out=out, later="godctl join" + (f" {where}" if where else ""))
