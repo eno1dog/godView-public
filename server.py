@@ -141,6 +141,7 @@ GROUPS = groups.Groups()
 SHARED = appsync.Shared()          # what those devices keep the same: read, hidden, half-written messages
 LIMITER = auth.LoginLimiter()
 JOIN_LIMIT, JOIN_LOCK = auth.LoginLimiter(), threading.Lock()
+JOIN_REPLAY, JOIN_REPEAT_S = {}, 120             # code hash -> name, address, until: the same lost answer for two minutes after a code was used
 DOOR = joining.Door(lambda: SHARED.touch())      # computers that ask to join; only a signed-in person can open it or allow one
 BOUND = ["127.0.0.1", 8787]             # where this hub listens
 from urllib.parse import parse_qs as _pq  # noqa: E402
@@ -4784,25 +4785,33 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(303, b"", "text/plain")
 
     def _join(self):
-        """Another computer trades the code from `godctl add` for a reporter key that only works for its own name."""
+        """Another computer trades the code from `godctl add` for a reporter key that only works for its own name. For two minutes after a
+        code was used, the same code from the same address for the same name gets the same answer again: the reply may have been lost."""
         who, b = self.client_address[0], self._read_json()
         ok, wait = JOIN_LIMIT.check(who, time.time())
         if not ok:
             return self._send(429, {"ok": False, "error": f"Too many wrong codes. Try again in {wait} seconds."})
         if not isinstance(b, dict) or not isinstance(b.get("machine"), str) or not beacon.NAME_RE.match(b["machine"]):
             return self._send(400, {"ok": False, "error": "That name can't be used: letters, digits, . _ - and at most 40 of them. Choose one with --machine NAME."})
-        name = b["machine"]
+        name, now, key = b["machine"], time.time(), joining._hash(b.get("code"))
         with JOIN_LOCK:
-            if not joining.is_right(DATA, b.get("code")):
-                JOIN_LIMIT.fail(who, time.time())
-                time.sleep(0.3)
-                return self._send(401, {"ok": False, "error": "This code is wrong, already used, or older than 15 minutes. Get a new one on the hub's computer:  godctl add"})
-            if name == gitview.machine_name() or time.time() - (MACHINES.get(name) or {}).get("t", 0) < STALE_S:
-                return self._send(409, {"ok": False, "error": f"A computer called {name} is there already. Give this one another name: add  --machine NAME  to the command. The code still works."})
-            if not joining.spend(DATA):
-                return self._send(401, {"ok": False, "error": "This code was just used. Get a new one on the hub's computer:  godctl add"})
+            for h in [h for h, r in JOIN_REPLAY.items() if r["until"] <= now]:
+                del JOIN_REPLAY[h]
+            was = JOIN_REPLAY.get(key)
+            replay = bool(was and was["name"] == name and was["address"] == who)
+            if not replay:
+                if not joining.is_right(DATA, b.get("code")):
+                    JOIN_LIMIT.fail(who, now)
+                    time.sleep(0.3)
+                    return self._send(401, {"ok": False, "error": "This code is wrong, already used, or older than 15 minutes. Get a new one on the hub's computer:  godctl add"})
+                if name == gitview.machine_name() or now - (MACHINES.get(name) or {}).get("t", 0) < STALE_S:
+                    return self._send(409, {"ok": False, "error": f"A computer called {name} is there already. Give this one another name: add  --machine NAME  to the command. The code still works."})
+                if not joining.spend(DATA):
+                    return self._send(401, {"ok": False, "error": "This code was just used. Get a new one on the hub's computer:  godctl add"})
+                JOIN_REPLAY[key] = {"name": name, "address": who, "until": now + JOIN_REPEAT_S}
         JOIN_LIMIT.success(who)
-        audit("computer_joined", {"name": name}, self)
+        if not replay:
+            audit("computer_joined", {"name": name}, self)
         return self._send(200, {"ok": True, "key": beacon_key_for(name), "user": getpass.getuser()})
 
     def _asker(self):
@@ -4835,10 +4844,11 @@ class Handler(BaseHTTPRequestHandler):
         who, b = self._asker(), self._read_json()
         if who is None or not isinstance(b, dict):
             return self._send(400, {"ok": False, "error": "bad request"})
-        state, name = DOOR.look(b.get("id"), b.get("ticket"), who)
+        state, name, first = DOOR.look(b.get("id"), b.get("ticket"), who)
         if state != "allowed":
             return self._send(200, {"ok": True, "state": state})
-        audit("computer_joined", {"name": name}, self)
+        if first:
+            audit("computer_joined", {"name": name}, self)
         return self._send(200, {"ok": True, "state": state, "key": beacon_key_for(name), "user": getpass.getuser()})
 
     def _joins(self):

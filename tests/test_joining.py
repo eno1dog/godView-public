@@ -22,6 +22,7 @@ def hub(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "AUTH_ON", True)
     monkeypatch.setattr(server, "MACHINES", {})
     monkeypatch.setattr(server, "JOIN_LIMIT", auth.LoginLimiter())
+    monkeypatch.setattr(server, "JOIN_REPLAY", {})
     monkeypatch.setattr(server, "AUDIT_FILE", data / "actions.log")
     monkeypatch.setattr(server.gitview, "machine_name", lambda: "homeserver")
     srv = server.HubServer(("127.0.0.1", 0), server.Handler)
@@ -41,6 +42,30 @@ def test_a_code_works_once_and_gives_a_key_for_that_name_only(hub):
         joining.trade(where, code, "laptop")
     log = (data / "actions.log").read_text()
     assert "computer_joined" in log and "studio" in log and code not in log and got["key"] not in log
+
+
+def test_the_same_code_from_the_same_computer_gets_the_same_answer_for_two_minutes(hub):
+    where, data, server = hub
+    code = joining.new_code(data)
+    first = joining.trade(where, code, "studio")
+    assert server.AUDIT_FILE.read_text().count("computer_joined") == 1
+    again = joining.trade(where, code, "studio")
+    assert again == first and server.AUDIT_FILE.read_text().count("computer_joined") == 1
+    with pytest.raises(joining.JoinError, match="already used"):
+        joining.trade(where, code, "laptop")                                                       # another name
+    used = list(server.JOIN_REPLAY)
+    assert len(used) == 1 and len(used[0]) == 64 and code not in json.dumps(server.JOIN_REPLAY)
+    assert used[0] not in (data / "actions.log").read_text()                                     # only the hash is kept, in memory
+    rec, who = server.JOIN_REPLAY[used[0]], server.JOIN_REPLAY[used[0]]["address"]
+    rec["address"] = "100.64.0.99"
+    with pytest.raises(joining.JoinError, match="already used"):
+        joining.trade(where, code, "studio")                                                       # another address
+    rec["address"] = who
+    assert joining.trade(where, code, "studio") == first                                         # the right address again: the same answer
+    rec["until"] = time.time() - 1
+    with pytest.raises(joining.JoinError, match="already used"):
+        joining.trade(where, code, "studio")                                                       # two minutes are up
+    assert server.AUDIT_FILE.read_text().count("computer_joined") == 1
 
 
 def test_an_old_code_a_wrong_one_and_none_at_all(hub):
@@ -108,6 +133,38 @@ def test_add_asks_for_a_password_opens_the_hub_and_prints_one_line(mine):
     line = next(x for x in said[-1].splitlines() if "install.sh" in x).strip()
     assert line.startswith("curl -fsSL https://godviewer.com/install.sh | sh -s -- --join 100.64.0.10:8787/")
     assert joining.is_right(data, joining.parse(line.split()[-1])[1])
+
+
+def test_add_repairs_a_hub_whose_tailscale_address_changed(mine, monkeypatch):
+    import service
+    did, rec, data = mine
+    monkeypatch.setattr(service, "hub_args", lambda: ["python3", "/x/server.py", "--port", "8787", "--bind", "100.64.0.10"])
+    monkeypatch.setattr(joining, "tailscale_ip", lambda *a: "100.64.0.20")
+    said = []
+    assert joining.add(out=said.append, password=lambda: rec.append({"hash": "x"}) or 0) == 0
+    assert did == [{"port": 8787, "bind": "100.64.0.20", "auth": False}]
+    assert "100.64.0.20:8787/" in said[-1] and "100.64.0.10" not in said[-1]
+
+
+def test_a_tailscale_bind_stays_when_the_address_is_unknown_or_given(mine, monkeypatch):
+    import service
+    did, rec, data = mine
+    rec.append({"hash": "x"})
+    monkeypatch.setattr(service, "hub_args", lambda: ["python3", "/x/server.py", "--port", "8787", "--bind", "100.64.0.10"])
+    monkeypatch.setattr(joining, "tailscale_ip", lambda *a: None)
+    assert joining.open_hub(out=lambda s: None) == "100.64.0.10:8787" and did == []
+    monkeypatch.setattr(joining, "tailscale_ip", lambda *a: "100.64.0.20")
+    assert joining.open_hub(address="100.64.0.10", out=lambda s: None) == "100.64.0.10:8787" and did == []
+    assert joining.open_hub(address="100.64.0.30", out=lambda s: None) == "100.64.0.30:8787" and did[-1]["bind"] == "100.64.0.30"
+
+
+def test_a_hub_bound_to_a_home_network_address_keeps_it(mine, monkeypatch):
+    import service
+    did, rec, data = mine
+    rec.append({"hash": "x"})
+    monkeypatch.setattr(service, "hub_args", lambda: ["python3", "/x/server.py", "--port", "8787", "--bind", "192.168.1.5"])
+    monkeypatch.setattr(joining, "tailscale_ip", lambda *a: "100.64.0.20")
+    assert joining.open_hub(out=lambda s: None) == "192.168.1.5:8787" and did == []
 
 
 def test_add_stops_without_a_password_a_network_or_a_hub(mine, monkeypatch):
@@ -265,7 +322,20 @@ def test_only_the_computer_that_asked_gets_the_key_and_once(door):
     for other in ({"id": mine["id"], "ticket": "guess"}, {"id": mine["id"]}, {"id": "x", "ticket": mine["ticket"]}, {"id": ["x"], "ticket": 1}):
         assert joining._call(where, "/api/join/wait", other)[1] == {"ok": True, "state": "gone"}
     asked = {"id": mine["id"], "ticket": mine["ticket"]}
-    assert joining._call(where, "/api/join/wait", asked)[1]["key"] and joining._call(where, "/api/join/wait", asked)[1]["state"] == "gone"
+    again = joining._call(where, "/api/join/wait", asked)[1]
+    assert joining._call(where, "/api/join/wait", asked)[1]["key"] and again["state"] == "allowed"
+
+
+def test_reading_the_allowed_answer_again_gives_the_same_key_and_audits_once(door):
+    where, server, person = door
+    person("open")
+    _, mine = joining._call(where, "/api/join/ask", {"machine": "studio"})
+    person("allow", id=mine["id"], number=mine["number"])
+    asked = {"id": mine["id"], "ticket": mine["ticket"]}
+    first = joining._call(where, "/api/join/wait", asked)[1]
+    again = joining._call(where, "/api/join/wait", asked)[1]
+    assert first["state"] == again["state"] == "allowed" and first["key"] == again["key"]
+    assert server.AUDIT_FILE.read_text().count("computer_joined") == 1
 
 
 def test_who_may_open_and_allow(door, monkeypatch):
@@ -330,6 +400,46 @@ def test_the_door_by_itself():
     late.open(now=1)
     late.ask("a", False, "100.64.0.1", now=joining.LASTS - 1)
     assert late.view(now=joining.LASTS + 2) == {"open": 0, "waiting": []}
+
+
+def test_an_answer_is_kept_for_two_minutes_and_does_not_block_a_new_ask():
+    d = joining.Door()
+    d.open(now=1000)
+    first = d.ask("a", False, "100.64.0.1", now=1001)
+    assert d.answer(first["id"], first["number"], True, now=1002) == "a"
+    assert d.view(now=1003)["waiting"] == [] and not d.view(now=1003)["open"]
+    one, two = d.look(first["id"], first["ticket"], "100.64.0.1", now=1004), d.look(first["id"], first["ticket"], "100.64.0.1", now=1004)
+    assert one[:2] == two[:2] == ("allowed", "a") and one[2] is True and not two[2]
+    assert d.look(first["id"], first["ticket"], "100.64.0.9", now=1004)[0] == "gone"             # from another address
+    assert d.look(first["id"], "guess", "100.64.0.1", now=1004)[0] == "gone"                     # with another ticket
+    d.open(now=1004)
+    again = d.ask("a", False, "100.64.0.1", now=1005)
+    assert again and [x["name"] for x in d.view(now=1005)["waiting"]] == ["a"]                   # the same name is free at once
+    assert d.look(first["id"], first["ticket"], "100.64.0.1", now=1121)[0] == "allowed"          # just inside two minutes
+    assert d.look(first["id"], first["ticket"], "100.64.0.1", now=1123)[0] == "gone"             # gone after it
+
+
+def test_a_refused_answer_stays_too_and_counts_for_neither_limit():
+    d = joining.Door()
+    d.open(now=1000)
+    asks = [d.ask(f"m{i}", False, f"100.64.0.{i}", now=1001) for i in range(1, 6)]
+    assert d.answer(asks[0]["id"], asks[0]["number"], False, now=1002) == "m1"
+    assert d.look(asks[0]["id"], asks[0]["ticket"], "100.64.0.1", now=1003)[:2] == ("refused", "m1")
+    assert d.view(now=1003)["waiting"] and "m1" not in [x["name"] for x in d.view(now=1003)["waiting"]]
+    assert d.ask("m1", False, "100.64.0.7", now=1003)                                             # same name, and one place is free again
+    with pytest.raises(joining.JoinError, match="Too many"):
+        d.ask("m9", False, "100.64.0.9", now=1003)
+    assert d.look(asks[0]["id"], asks[0]["ticket"], "100.64.0.1", now=1122)[:2] == ("refused", "m1")  # two minutes after the no
+    assert d.look(asks[0]["id"], asks[0]["ticket"], "100.64.0.1", now=1123)[0] == "gone"
+
+
+def test_a_waiting_ask_goes_after_45_seconds_of_silence():
+    d = joining.Door()
+    d.open(now=1000)
+    a = d.ask("a", False, "100.64.0.1", now=1001)
+    assert d.look(a["id"], a["ticket"], "100.64.0.1", now=1045)[0] == "waiting"                  # 44 seconds after it was last seen
+    assert d.look(a["id"], a["ticket"], "100.64.0.1", now=1090)[0] == "waiting"                  # 45: still there
+    assert d.look(a["id"], a["ticket"], "100.64.0.1", now=1136)[0] == "gone"                     # 46: gone
 
 
 def test_only_your_own_computers_are_looked_at():

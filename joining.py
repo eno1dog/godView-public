@@ -71,7 +71,7 @@ def spend(data):
 # ---------- the door, on the hub: requests to join, which only a signed-in person can allow. In memory: a restart closes it.
 
 class Door:
-    MOST, TRIES, QUIET = 5, 12, 20                                     # waiting at once; requests per address while open; seconds until one that stopped asking is gone
+    MOST, TRIES, QUIET, ANSWERED = 5, 12, 45, 120                       # waiting at once; requests per address while open; seconds until one that stopped asking is gone; seconds an answer is kept
 
     def __init__(self, changed=lambda: None):
         self._lock, self._changed = threading.Lock(), changed
@@ -80,7 +80,7 @@ class Door:
     def _tidy(self, now):
         if now >= self._until:
             self._asks = {i: a for i, a in self._asks.items() if a["state"] != "waiting"}
-        gone = [i for i, a in self._asks.items() if now - a["seen"] > self.QUIET]
+        gone = [i for i, a in self._asks.items() if now - a["seen"] > (self.QUIET if a["state"] == "waiting" else self.ANSWERED)]
         for i in gone:
             del self._asks[i]
 
@@ -111,7 +111,7 @@ class Door:
             self._asks = {i: a for i, a in self._asks.items() if a["address"] != address or a["state"] != "waiting"}      # asked again: the new one counts
             if sum(a["state"] == "waiting" for a in self._asks.values()) >= self.MOST:
                 raise JoinError("Too many computers are asking at once. Try again in a minute.")
-            if any(a["name"] == name for a in self._asks.values()):
+            if any(a["name"] == name and a["state"] == "waiting" for a in self._asks.values()):
                 raise JoinError(f"Another computer called {name} is asking right now. Give this one another name with --machine NAME.")
             taken = {a["number"] for a in self._asks.values()}
             number = next(n for n in iter(lambda: f"{secrets.randbelow(10000):04d}", None) if n not in taken)
@@ -122,17 +122,20 @@ class Door:
         return {"id": i, "ticket": ticket, "number": number}
 
     def look(self, i, ticket, address, now=None):
-        """How a request stands, for the computer that made it: (state, name). An answer is given once."""
+        """How a request stands, for the computer that made it: (state, name, first read of an answer). An answer is kept for two minutes, so a
+        lost reply can be read again; the same computer only."""
         now = now or time.time()
         with self._lock:
             self._tidy(now)
             a = self._asks.get(i) if isinstance(i, str) else None
             if not a or a["address"] != address or not hmac.compare_digest(a["ticket"], hashlib.sha256(str(ticket).encode()).hexdigest()):
-                return "gone", None
-            a["seen"] = now
-            if a["state"] != "waiting":
-                del self._asks[i]
-            return a["state"], a["name"]
+                return "gone", None, False
+            if a["state"] == "waiting":
+                a["seen"] = now
+                return a["state"], a["name"], False
+            first = not a.get("read")
+            a["read"] = True
+            return a["state"], a["name"], first
 
     def answer(self, i, number, allow, now=None):
         """A person allows or refuses the request that shows this number. Its name, or None when it isn't there any more. One yes closes the door."""
@@ -273,7 +276,11 @@ def open_hub(address=None, out=print, password=None):
         return None
     args = service.hub_args()
     bound = args[args.index("--bind") + 1] if "--bind" in args[:-1] else None
-    address = address or (bound if bound and why_not(bound) is None else None) or tailscale_ip()
+    if not address and bound and why_not(bound) is None:
+        address = bound
+        if ipaddress.ip_address(bound) in TAILNET:                            # a Tailscale address that changed: follow this computer's now
+            address = tailscale_ip() or bound
+    address = address or tailscale_ip()
     if not address:
         out("Your computers need a private network between them. The simplest is Tailscale, free for personal use:\n"
             "  1. install it on this computer and on the other one: https://tailscale.com/download\n"
