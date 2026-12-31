@@ -53,11 +53,26 @@ def test_the_name_on_the_screen_has_the_last_word(tmp_path):
     assert shown(tmp_path, said=B) == (None, True)
 
 
-def test_one_claude_in_a_terminal_stays_as_herdr_says(tmp_path):
+def test_the_terminals_own_process_beats_what_herdr_heard(tmp_path):
     claudes(tmp_path, FRONT)
-    assert shown(tmp_path, said=B) == (B, False)
+    assert shown(tmp_path, said=B) == (A, False)                       # B was a background one that has ended since, or the chat before /clear
     claudes(tmp_path)
-    assert shown(tmp_path, said=B) == (B, False)
+    assert shown(tmp_path, said=B) == (B, False)                       # no record at all: herdr's word is all there is
+    claudes(tmp_path, FRONT, {"sessionId": C, "kind": "interactive", "entrypoint": "sdk-cli", "name": "helper"})
+    assert shown(tmp_path, said=C) == (A, False)                       # a `claude -p` the agent ran itself has no screen
+
+
+def test_a_background_claude_opened_in_another_terminal(tmp_path):
+    """As it was on 2026-12-31: two terminals of the same project, both background sessions started from the first one."""
+    front2 = {"sessionId": "0a000009-0000-4000-8000-000000000000", "kind": "interactive", "name": "shop-de", "parkedJobId": "job1"}
+    claudes(tmp_path, {**FRONT, "parkedJobId": "job2"}, BACK, BACK2, front2)
+    at = {100: "w1:p1", 101: "w1:p1", 102: "w1:p1", 103: "w2:p1"}
+    names = {"w1:p1": "docs", "w2:p1": "adverts"}
+    for screen in (None, lambda pid: f"{LINE} {names[pid]} ─\n"):
+        ps = [{"pane_id": "w1:p1", "agent": "claude", "agent_status": "idle", "agent_session": {"value": B}}, {"pane_id": "w2:p1", "agent": "claude", "agent_session": {"value": front2["sessionId"]}}]
+        transcripts.claude_on_screen(ps, screen, tmp_path, at.get)
+        assert [p["agent_session"]["value"] for p in ps] == [C, B]
+    assert transcripts.claude_pane_session("w2:p1", tmp_path, at.get) == B
 
 
 def test_a_process_outside_a_terminal_is_not_asked_about_each_time(tmp_path):
@@ -212,4 +227,3 @@ def test_another_sessions_finish_is_not_this_ones(tmp_path):
     assert status("working", {**FRONT, "status": "idle"}, {**BACK, "status": "busy"}) == "idle"
     assert status("blocked", {**FRONT, "status": "busy"}, BACK) == "blocked"        # a question on the screen stays one
     assert status("done", {**FRONT, "status": "idle"}, BACK) == "done"
-    assert status("done", {**FRONT, "status": "busy"}) == "done"                    # one session: herdr's word

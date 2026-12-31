@@ -105,7 +105,8 @@ _PANE_OF = {}                                         # (who tells, pid, when it
 
 
 def _claude_running(home, pane_of):
-    """[(pane, session record)] of the Claude Code processes on this computer. Claude keeps ~/.claude/sessions/<pid>.json for each."""
+    """[(pane or "", session record)] of the Claude Code processes on this computer that a person can look at: terminals inside herdr, and
+    every background session. Claude keeps ~/.claude/sessions/<pid>.json for each."""
     out, seen = [], set()
     for f in (home / ".claude" / "sessions").glob("*.json"):
         try:
@@ -113,7 +114,7 @@ def _claude_running(home, pane_of):
             pid, sid = int(d["pid"]), str(d["sessionId"])
         except (OSError, ValueError, KeyError, TypeError):
             continue
-        if not SAFE_ID.match(sid):
+        if not SAFE_ID.match(sid) or str(d.get("entrypoint") or "").startswith("sdk"):      # `claude -p`, run by an agent: it has no screen
             continue
         key = (pane_of, pid, str(d.get("procStart") or d.get("startedAt")))
         seen.add(key)
@@ -121,7 +122,7 @@ def _claude_running(home, pane_of):
         if not pane and time.time() > again:             # not in a pane, or `ps` failed: asked again in a minute
             pane = pane_of(pid) or ""
             _PANE_OF[key] = (pane, time.time() + 60)
-        if pane:
+        if pane or d.get("kind") == "bg":
             out.append((pane, d))
     for gone in [k for k in _PANE_OF if k[0] is pane_of and k not in seen]:
         del _PANE_OF[gone]
@@ -137,64 +138,66 @@ def _shown_name(screen):
     return None
 
 
-def _on_screen(mine, screen):
-    """Which of the Claude sessions started from one pane is the one it shows: (session id or None, whether that is sure).
+def _on_screen(pane, running, screen=None, said=None):
+    """(session record or None, whether that is sure) of the Claude session a pane shows. (None, True): nothing is known here about it.
 
-    Claude Code can keep sessions in the background. They inherit the pane they were started from, so each of them looks like that
-    pane's session, and herdr remembers whichever came last. The one in front is the terminal's own process: its own session, or the
-    background one it says it handed over to. The name on the screen has the last word, because it is what the person sees.
+    The terminal's own process says it: its record names its chat (also after /clear), and when it shows a background session, that one's
+    job. A background session can be shown in any terminal, not only in the one it was started from, whose pane it still names; so what
+    herdr last heard (`said`) and where a session came from count for nothing here. The name on the screen has the last word.
     """
-    front = [d for d in mine if d.get("kind") != "bg"]
+    back = [d for _, d in running if d.get("kind") == "bg"]
+    front = [d for at, d in running if at == pane and d.get("kind") != "bg"]
     if not front:
-        return (str(mine[0]["sessionId"]), True) if len(mine) == 1 else (None, False)
+        own = [d for at, d in running if at == pane]
+        if not own:
+            return None, True
+        name = _shown_name(screen() if screen else "")
+        hit = [d for d in back if d.get("name") == name] if name else [d for d in own if str(d["sessionId"]) == said and len(own) == 1]
+        return (hit[0], True) if len(hit) == 1 else (None, False)
     top = max(front, key=lambda d: d.get("startedAt") or 0)
-    if len(mine) == 1:
-        return str(top["sessionId"]), True
     parked = top.get("parkedJobId")
-    pick = next((d for d in mine if d.get("kind") == "bg" and d.get("jobId") == parked), None) if parked else top
+    if not parked and len(front) == 1 and not any(at == pane for at, d in running if d.get("kind") == "bg"):
+        return top, True
+    pick = next((d for d in back if d.get("jobId") == parked), None) if parked else top
     name = _shown_name(screen() if screen else "")
     if name:
-        named = [d for d in mine if d.get("name") == name]
+        named = [d for d in [*front, *back] if d.get("name") == name]
         if len(named) == 1:
-            return str(named[0]["sessionId"]), True
+            return named[0], True
         if not (pick and pick in named):
             return None, False
-    return (str(pick["sessionId"]), True) if pick else (None, False)
+    elif len(front) > 1 and not parked:
+        return None, False
+    return (pick, True) if pick else (None, False)
 
 
 def claude_pane_session(pane, home=None, pane_of=_pane_of, screen=None):
-    """The session a pane's Claude Code shows, or None when nothing says so. Never guesses: the process itself has to name this
-    pane, and with several from one pane it has to be clear which one is in front."""
+    """The session a pane's Claude Code shows, or None when nothing says so. Never a guess."""
     if not pane:
         return None
-    home = Path(home) if home else Path.home()
-    mine = [d for at, d in _claude_running(home, pane_of) if at == pane]
-    return _on_screen(mine, screen)[0] if mine else None
+    d, _ = _on_screen(pane, _claude_running(Path(home) if home else Path.home(), pane_of), screen)
+    return str(d["sessionId"]) if d else None
 
 
 def claude_on_screen(panes, screen=None, home=None, pane_of=_pane_of):
-    """Put the session each Claude pane really shows in its record. herdr's word stands where one session belongs to the pane.
-    When it can't be told, the pane gets no session and `session_unclear`: showing no chat beats showing someone else's."""
+    """Put the session each Claude pane really shows in its record, instead of the last one herdr heard of. When it can't be told, the pane
+    gets no session and `session_unclear`: showing no chat beats showing someone else's."""
     claudes = [p for p in panes if isinstance(p, dict) and p.get("agent") == "claude" and p.get("pane_id")]
     if not claudes:
         return panes
-    running = {}
-    for at, d in _claude_running(Path(home) if home else Path.home(), pane_of):
-        running.setdefault(at, []).append(d)
+    running = _claude_running(Path(home) if home else Path.home(), pane_of)
     for p in claudes:
-        mine = running.get(p["pane_id"]) or []
-        if len(mine) < 2:
-            continue
-        sid, sure = _on_screen(mine, (lambda pid=p["pane_id"]: screen(pid)) if screen else None)
-        if sure:
-            p["agent_session"] = {**(p.get("agent_session") or {}), "agent": "claude", "kind": "id", "value": sid}
-            own = next((d.get("status") for d in mine if str(d["sessionId"]) == sid), None)      # herdr's status may be another session's too
-            if own == "busy" and p.get("agent_status") in ("idle", "done"):
-                p["agent_status"] = "working"
-            elif own == "idle" and p.get("agent_status") == "working":
-                p["agent_status"] = "idle"
-        else:
+        said = (p.get("agent_session") or {}).get("value")
+        d, sure = _on_screen(p["pane_id"], running, (lambda pid=p["pane_id"]: screen(pid)) if screen else None, said)
+        if not sure:
             p["agent_session"], p["session_unclear"] = None, True
+        elif d:
+            p["agent_session"] = {**(p.get("agent_session") or {}), "agent": "claude", "kind": "id", "value": str(d["sessionId"])}
+            if str(d["sessionId"]) != said or sum(at == p["pane_id"] for at, _ in running) > 1:      # herdr's status may be another session's too
+                if d.get("status") == "busy" and p.get("agent_status") in ("idle", "done"):
+                    p["agent_status"] = "working"
+                elif d.get("status") == "idle" and p.get("agent_status") == "working":
+                    p["agent_status"] = "idle"
     return panes
 
 
