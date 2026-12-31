@@ -127,6 +127,26 @@ def get_herdr():
     return shutil.which("herdr")
 
 
+def ask_projects(ask=input, out=print, home=None):
+    """Where new projects go on this computer. Enter keeps what it says; a folder that isn't there is made."""
+    import projects
+    home = home or str(Path.home())
+    now = projects.default_parent(home)
+    out("\nWhere should new projects go? Each one gets a folder of its own in there. You can pick another place for any of them, and change this later in gv: /projects folder")
+    for _ in range(3):
+        said = ask(f"Folder [{now}]: ").strip()
+        if not said and os.path.isdir(os.path.expanduser(now)):
+            return now
+        try:
+            got = projects.set_default_parent(said or now, home)
+            out(f"  New projects go into {got}")
+            return got
+        except (projects.ProjectError, OSError) as e:
+            out(f"  {e}")
+    out(f"  Left at {now}")
+    return now
+
+
 def setup(yes=False, undo=False, ask=input, out=print, machine=None, watch=False):
     """One question, then everything a computer needs."""
     import service
@@ -162,6 +182,11 @@ def setup(yes=False, undo=False, ask=input, out=print, machine=None, watch=False
         out("\nNow open a NEW terminal window. Start an agent as you always do (claude, codex, opencode), and in another window type:  gv")
         out("Agents that already run in other windows are listed too, but only to look at: start them again to answer and message them from here.")
         import joining
+        if not yes and rc == 0:
+            try:
+                ask_projects(ask, out)
+            except (EOFError, KeyboardInterrupt):
+                pass
         if not yes and rc == 0 and service.our_hub() is not None and joining.tailscale_ip():
             try:
                 if ask("\nUse this from your other computers and your phone too, over Tailscale? It asks you to choose a password. [y/N] ").strip().lower() in ("y", "yes"):

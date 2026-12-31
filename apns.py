@@ -59,7 +59,7 @@ def body_of(payload):
            "mutable-content": 1}          # lets the app ask this hub for the request or the answer, and play the sound chosen on that device
     if payload.get("event") == "blocked":                     # someone waits on you: also through a Focus, if the person lets this app do that
         aps["interruption-level"] = "time-sensitive"
-    return {"aps": aps, **{k: payload[k] for k in ("event", "pane") if payload.get(k)}}
+    return {"aps": aps, **{k: payload[k] for k in ("event", "pane", "session") if payload.get(k)}}
 
 
 def live_body(state, now, end=False):
@@ -127,7 +127,7 @@ class Relay:
         ref = "r-" + hmac.new(self._secret, about.encode(), hashlib.sha256).hexdigest()[:24]
         with self._lock:
             self._kept.pop(ref, None)
-            self._kept[ref] = (self.clock(), {k: payload[k] for k in ("title", "body", "event", "pane") if payload.get(k)})
+            self._kept[ref] = (self.clock(), {k: payload[k] for k in ("title", "body", "event", "pane", "session") if payload.get(k)})
             while len(self._kept) > RELAY_KEEP:
                 self._kept.popitem(last=False)
         return ref

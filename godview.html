@@ -2468,9 +2468,10 @@ function npMachines(){
 function npSuggestions(){
   const m=(S.git&&S.git.machines||[]).find(x=>x.machine===NP.machine),count={};
   (m?m.repos:[]).forEach(r=>{const d=r.path.replace(/\/[^/]+$/,'');count[d]=(count[d]||0)+1});
+  const own=(NP.homes||{})[NP.machine||S.localName];
   const chips=Object.entries(count).sort((a,b)=>b[1]-a[1]).slice(0,5).map(x=>x[0]);
-  if(!chips.includes('~/Projects'))chips.push('~/Projects');
-  return chips;
+  if(!own&&!chips.includes('~/Projects'))chips.push('~/Projects');
+  return own?[own,...chips.filter(c=>c!==own)]:chips;             // the folder chosen for this computer first
 }
 function npInit(){
   if(NP.el)return;
@@ -2480,7 +2481,7 @@ function npInit(){
   <div class="npb">
     <div class="nr" id="r-machine"><label>where</label><select id="np-machine"></select></div>
     <div class="nr" id="r-mode"><label>what</label><div class="seg" id="np-mode"><label><input type="radio" name="npmode" value="new" checked> new folder</label><label><input type="radio" name="npmode" value="existing"> existing folder</label><label><input type="radio" name="npmode" value="clone"> clone from git</label></div></div>
-    <div class="nr" id="r-parent"><label>in folder</label><input id="np-parent" placeholder="~/Projects" spellcheck="false" autocomplete="off"><button id="np-browse">browse</button></div>
+    <div class="nr" id="r-parent"><label>in folder</label><input id="np-parent" placeholder="~/Projects" spellcheck="false" autocomplete="off"><button id="np-browse">browse</button><button id="np-home" title="new projects on this computer go into this folder from now on">always here</button></div>
     <div class="nr" id="r-existing"><label>folder</label><input id="np-path" placeholder="~/Projects/my-app" spellcheck="false" autocomplete="off"><button id="np-browse2">browse</button></div>
     <div id="np-picker" class="picker"></div>
     <div class="nr" id="r-name"><label>name</label><input id="np-name" placeholder="my-project" spellcheck="false" autocomplete="off"></div>
@@ -2500,6 +2501,7 @@ function npInit(){
   <div class="npf"><button id="np-cancel">cancel</button><button id="np-go" class="go">create</button></div></div>`;
   const on=(id,ev,fn)=>NP.el.querySelector(id).addEventListener(ev,fn);
   on('#np-x','click',npClose);on('#np-cancel','click',npClose);on('#np-go','click',npCreate);
+  on('#np-home','click',npHome);on('#np-parent','input',e=>{e.target.dataset.typed=1});
   on('#np-machine','change',e=>{NP.machine=e.target.value;NP.browse=null;$('#np-picker').innerHTML='';npDefaults();npToolLabels();npModels();npSync()});
   on('#np-tool','change',()=>{npModels();npSync()});
   on('#np-mode','change',()=>{$('#np-trust').checked=npVal('npmode')==='new';npSync()});
@@ -2545,6 +2547,15 @@ function npToolLabels(){
   });
 }
 function npDefaults(){const ch=npSuggestions();$('#np-parent').value=ch[0]||'~/Projects'}
+async function npHomes(){                                     // where each computer's new projects go
+  try{const r=await fetch('/api/projects');if(r.ok)NP.homes=(await r.json()).homes||{}}catch{}
+}
+async function npHome(){
+  const path=$('#np-parent').value.trim();if(!path)return;
+  const r=await postTo('/api/project/home',{machine:NP.machine===S.localName?'':NP.machine||'',path});
+  if(!r.ok){toast(r.d.error||'could not change that');return}
+  (NP.homes=NP.homes||{})[NP.machine||S.localName]=r.d.result.folder;$('#np-parent').value=r.d.result.folder;toast('new projects go into '+r.d.result.folder);
+}
 async function npBrowse(path){
   const r=await postTo('/api/project/dirs',{machine:NP.machine,path});
   const el=$('#np-picker');
@@ -2602,7 +2613,7 @@ async function npOpen(){
   $('#np-machine').innerHTML=ms.map(m=>`<option value="${esc(m.id)}"${m.ok?'':' disabled'}>${esc(m.label)}${m.ok?'':' — '+esc(m.why)}</option>`).join('');
   NP.machine=(ms.find(m=>m.ok)||{}).id;$('#np-machine').value=NP.machine;
   NP.busy=false;NP.add=null;npReset();
-  NP.el.classList.add('on');npDefaults();npToolLabels();npModels();npSync();
+  NP.el.classList.add('on');npDefaults();npHomes().then(()=>{if(!$('#np-parent').dataset.typed)npDefaults()});npToolLabels();npModels();npSync();
   $('#np-name').focus();
 }
 /* the same popup, cut down to "start one more agent in this workspace": no folder, git or files, the folder is the workspace's own */
@@ -2708,7 +2719,7 @@ function mdHtml(src) {
 }
 // </md>
 /* ---------- chat view: talk to one agent like in its terminal, from its transcript (c, /talk) ---------- */
-const CHAT={on:false,pane:null,next:null,msgs:[],pend:[],timer:0,err:'',more:false,busy:false};
+const CHAT={on:false,pane:null,session:null,next:null,msgs:[],pend:[],timer:0,err:'',more:false,busy:false};
 const chatPane=()=>S.panes.find(x=>x.pane_id===CHAT.pane);
 function chatUrl(p,since){
   const d=p.discovered&&!p.remote&&S._disc&&S._disc[p.pane_id];
@@ -2718,7 +2729,7 @@ function chatUrl(p,since){
 function chatOpen(paneId){
   const p=S.panes.find(x=>x.pane_id===paneId);if(!p){toast('no such agent');return}
   if(isShell(p)||(!['claude','codex','opencode','hermes'].includes(p.agent)&&canTerm(p))){termOpen(paneId);return}      // no conversation to read: its terminal
-  Object.assign(CHAT,{on:true,pane:paneId,next:null,msgs:[],pend:[],err:'',more:false});
+  Object.assign(CHAT,{on:true,pane:paneId,session:null,next:null,msgs:[],pend:[],err:'',more:false});
   const ci=$('#chat-in'),dd=draftFor(paneId);ci.value=dd.text;ci.placeholder=(dd.by&&!dd.pending?'draft from '+draftByLabel(dd.by)+' · ':'')+'message  (Enter sends · Shift+Enter newline · Esc closes)';ci.style.height='';if(ci.value)chatGrow();
   $('#chat').classList.add('on');$('#chat-log').innerHTML='<div class="cwk">reading the conversation<i>▌</i></div>';$('#chat-e').textContent='';
   chatHead();chatPoll();setTimeout(()=>{if(!SPEC&&!viewOnly(p))$('#chat-in').focus()},30);
@@ -2746,9 +2757,11 @@ async function chatPoll(){
   const pane=CHAT.pane,p=chatPane();
   if(!p){$('#chat-e').textContent='this agent is gone';return}
   let d=null,err='';
-  try{const r=await fetch(chatUrl(p,CHAT.next));d=await r.json().catch(()=>null);if(!r.ok){err=(d&&d.error)||('error '+r.status);d=null}}catch{err='hub unreachable'}
+  try{const r=await fetch(chatUrl(p,CHAT.next));d=await r.json().catch(()=>null);if(!r.ok){err=(d&&d.error)||('error '+r.status);if(d&&d.unclear&&CHAT.on&&CHAT.pane===pane)Object.assign(CHAT,{session:null,next:null,msgs:[],more:false});d=null}}catch{err='hub unreachable'}
   if(!CHAT.on||CHAT.pane!==pane)return;
+  if(d&&CHAT.next!=null&&d.session!==CHAT.session){CHAT.next=null;return chatPoll()}      // another chat is on that screen now: read it from its start
   if(d){
+    CHAT.session=d.session||null;
     if(d.replace||CHAT.next==null){CHAT.msgs=d.messages||[];CHAT.more=!!d.more}else CHAT.msgs=CHAT.msgs.concat(d.messages||[]);
     if(!d.replace&&d.next!=null)CHAT.next=d.next;
     if(CHAT.msgs.length>400)CHAT.msgs=CHAT.msgs.slice(-300);
@@ -2795,7 +2808,7 @@ async function chatSend(){
   if(viewOnly(p)){toast(viewMsg(p));return}
   if(stOf(p)==='blocked'){$('#chat-e').textContent='it is waiting on a permission prompt: answer it first';return}
   CHAT.busy=true;$('#chat-e').textContent='';
-  const r=await post('send_prompt',{pane:p.pane_id,text:t});
+  const r=await post('send_prompt',{pane:p.pane_id,text:t,...(CHAT.session?{session:CHAT.session}:{})});
   CHAT.busy=false;
   if(r.ok){inp.value='';chatGrow();draftSet(p.pane_id,'');CHAT.pend.push({text:t,t:Date.now()});chatRender();clearTimeout(CHAT.timer);CHAT.timer=setTimeout(chatPoll,700);setTimeout(poll,800)}
   else $('#chat-e').textContent=r.status===409&&r.d.blocked?'it is waiting on a permission prompt: answer it first':(r.d.error||'send failed');

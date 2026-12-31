@@ -306,9 +306,11 @@ def turns(session_ids, db=None):
 def pane_sessions(panes, db=None):
     """{pane_id: OpenCode session id} for OpenCode panes on this computer.
 
-    herdr supplies `agent_session` for some agents but not always for OpenCode. When it is missing, match the pane's
-    `OC | <title>` title to a top-level session in the pane's folder first, then fall back to the newest top-level
-    session in that folder. Read-only; never guesses across folders, and never gives two panes the same session.
+    herdr supplies `agent_session` for some agents but not always for OpenCode. When it is missing, the pane's
+    `OC | <title>` names a top-level session in the pane's folder (OpenCode cuts a long title off). Where the title names
+    none, the folder has to have just one session that can be meant. Read-only; never guesses, not across folders and not
+    for the newest one, and never gives two panes the same session. Give it every OpenCode pane, not only the one you want:
+    otherwise it can't know that a chat belongs to another.
     """
     panes = [p for p in (panes or []) if isinstance(p, dict) and p.get("pane_id")]
     out = {}
@@ -328,33 +330,31 @@ def pane_sessions(panes, db=None):
         try:
             cols = "id,parent_id,directory,title,time_updated,time_archived"
 
-            def rows_for(where, args, limit=8):
-                return _query(con, f"select {cols} from {{t}} where {where} order by time_updated desc limit {int(limit)}", args)
-
-            recent = None
+            everything = _query(con, f"select {cols} from {{t}} where parent_id is null and time_archived is null order by time_updated desc limit 5000", ())
+            in_folder, left = {}, []
+            for r in everything:
+                if r["directory"]:
+                    in_folder.setdefault(os.path.realpath(r["directory"]), []).append(r)
+            shows = {}
             for p in todo:
-                raw_cwd = str(p.get("cwd") or "")
-                cwd = os.path.realpath(raw_cwd) if raw_cwd else ""
+                rows = in_folder.get(os.path.realpath(str(p.get("cwd") or "") or "/nowhere"), [])
                 title = str(p.get("terminal_title_stripped") or p.get("terminal_title") or "").strip()
                 title = re.sub(r"^OC\s*\|\s*", "", title).strip()
-                cands = []
-                if title:
-                    trows = rows_for("title=? and parent_id is null and time_archived is null", (title,))
-                    same = [r for r in trows if not cwd or (r["directory"] and os.path.realpath(r["directory"]) == cwd)]
-                    cands += same
-                if cwd:
-                    dents = rows_for("directory=? and parent_id is null and time_archived is null", (raw_cwd,))
-                    if not dents:
-                        if recent is None:
-                            recent = _query(con, f"select {cols} from {{t}} where parent_id is null and time_archived is null "
-                                                 "order by time_updated desc limit 300", ())
-                        dents = [r for r in recent if r["directory"] and os.path.realpath(r["directory"]) == cwd]
-                    cands += dents
-                for r in cands:
-                    if r["id"] not in taken:
-                        out[p["pane_id"]] = r["id"]
-                        taken.add(r["id"])
-                        break
+                cut = title[:-3] if title.endswith("...") and len(title) >= 40 else None
+                shows[p["pane_id"]] = rows, [r for r in rows if title and (r["title"] == title or (cut and str(r["title"] or "").startswith(cut)))]
+            for p in todo:                               # the titles first, for all of them
+                named = [r for r in shows[p["pane_id"]][1] if r["id"] not in taken]
+                if len(named) == 1:
+                    out[p["pane_id"]] = named[0]["id"]
+                    taken.add(named[0]["id"])
+                elif not shows[p["pane_id"]][1]:
+                    left.append(p)
+            for p in left:                               # no title to go by: only when nothing else can be meant
+                rows = shows[p["pane_id"]][0]
+                same = [q for q in left if os.path.realpath(str(q.get("cwd") or "")) == os.path.realpath(str(p.get("cwd") or ""))]
+                if len(rows) == 1 and len(same) == 1 and rows[0]["id"] not in taken:
+                    out[p["pane_id"]] = rows[0]["id"]
+                    taken.add(rows[0]["id"])
         finally:
             con.close()
     except (sqlite3.Error, OSError):

@@ -382,9 +382,9 @@ function termFit(cols,width,min=9,max=14){if(!cols||!width)return max;return Mat
 // </ansi>
 
 /* ---------- the conversation of the session on the bench, from its transcript ---------- */
-const CH={id:null,next:null,msgs:[],pend:[],err:'',more:false,timer:0,loaded:false,shown:null};
+const CH={id:null,session:null,next:null,msgs:[],pend:[],err:'',more:false,timer:0,loaded:false,shown:null};
 function chatReset(){
-  clearTimeout(CH.timer);Object.assign(CH,{id:D.sel,next:null,msgs:[],pend:[],err:'',more:false,loaded:false});
+  clearTimeout(CH.timer);Object.assign(CH,{id:D.sel,session:null,next:null,msgs:[],pend:[],err:'',more:false,loaded:false});
   const l=$('#log');l.innerHTML=D.sel?'<div class="cwk">reading the conversation<i>▌</i></div>':'';l.dataset.h='';
   if(D.sel)chatPoll();
 }
@@ -392,9 +392,11 @@ async function chatPoll(){
   clearTimeout(CH.timer);const id=CH.id,a=D.agents.find(x=>x.id===id);if(!id||!a)return;
   if(bare(a)||!live(a)){CH.loaded=true;chatRender();render();return}
   let d=null,err='';
-  try{const r=await fetch('/api/chat?pane='+encodeURIComponent(id)+(CH.next!=null?'&since='+CH.next:''),{headers:{'X-Herdr-Web':TOKEN}});d=await r.json().catch(()=>null);if(!r.ok){err=(d&&d.error)||('error '+r.status);d=null}}catch{err='the hub did not answer'}
+  try{const r=await fetch('/api/chat?pane='+encodeURIComponent(id)+(CH.next!=null?'&since='+CH.next:''),{headers:{'X-Herdr-Web':TOKEN}});d=await r.json().catch(()=>null);if(!r.ok){err=(d&&d.error)||('error '+r.status);if(d&&d.unclear&&CH.id===id)Object.assign(CH,{session:null,next:null,msgs:[],more:false});d=null}}catch{err='the hub did not answer'}
   if(CH.id!==id)return;
+  if(d&&CH.next!=null&&d.session!==CH.session){CH.next=null;return chatPoll()}      // another chat is on that screen now: read it from its start
   if(d){
+    CH.session=d.session||null;
     if(d.replace||CH.next==null){CH.msgs=d.messages||[];CH.more=!!d.more}else CH.msgs=CH.msgs.concat(d.messages||[]);
     if(!d.replace&&d.next!=null)CH.next=d.next;
     if(CH.msgs.length>400)CH.msgs=CH.msgs.slice(-300);
@@ -594,8 +596,8 @@ $('#in').addEventListener('focus',()=>render());$('#in').addEventListener('blur'
 async function send(){
   const a=selA(),inp=$('#in'),t=inp.value.trim();if(!a||!t||D.sending)return;
   if(stOf(a)==='blocked')return toast('it is waiting on a permission prompt: y / n first',true);
-  D.sending=true;const r=await act('send_prompt',{pane:a.id,text:t});D.sending=false;
-  if(!r.ok)return toast(r.status===409?'it is waiting on a permission prompt: answer it first':(r.d.error||'could not send'),true);
+  D.sending=true;const r=await act('send_prompt',{pane:a.id,text:t,...(CH.id===a.id&&CH.session?{session:CH.session}:{})});D.sending=false;
+  if(!r.ok)return toast(r.status===409&&r.d.blocked?'it is waiting on a permission prompt: answer it first':(r.d.error||'could not send'),true);
   inp.value='';D.drafts[a.id]='';grow();if(!noChat(a))CH.pend.push({text:t,t:Date.now()});seen(a.id);chatRender();
   clearTimeout(CH.timer);CH.timer=setTimeout(chatPoll,700);tWall=0;tFull=0;
 }

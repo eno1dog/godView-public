@@ -1002,7 +1002,8 @@ class AppPhones:
         return FRONT.devices(time.time()) if AUTH_ON else set()
 
     def send(self, phone, payload, ttl, urgency):
-        return APNS.send(phone[1], payload, ttl, urgency)
+        sid = chat_of(payload.get("pane"))                 # a reply typed in the alert goes to the chat it was about, or nowhere
+        return APNS.send(phone[1], {**payload, "session": sid} if sid else payload, ttl, urgency)
 
     def gone(self, phone):
         try:
@@ -1391,7 +1392,7 @@ def later_look():
     the computers whose list is known: "" is this one)."""
     ok, d = herdr("api", "snapshot")
     panes = d["result"]["snapshot"]["panes"] if ok and isinstance(d, dict) else []
-    rows = {p["pane_id"]: (p.get("agent_status") or "unknown", p.get("cwd") or "", str((p.get("agent_session") or {}).get("value") or "")[:80])
+    rows = {p["pane_id"]: ("unknown" if p.get("session_unclear") else p.get("agent_status") or "unknown", p.get("cwd") or "", str((p.get("agent_session") or {}).get("value") or "")[:80])
             for p in panes if p.get("agent") and not p.get("restore_error")}
     reporting = {""} if ok and isinstance(d, dict) else set()
     for m, rec in list(MACHINES.items()):
@@ -2724,6 +2725,28 @@ def loop_control(lid, action, hours=0, now=None, interrupt=None):
 SCREEN_CACHE = {}
 
 
+def chats_now(panes):
+    """{pane id as the app knows it: the id of the chat on its screen}, for those where it is known. panes: {id: herdr's record} here."""
+    out = {pid: str((p.get("agent_session") or {}).get("value") or "") for pid, p in panes.items()}
+    with HIST_LOCK:
+        out.update({pid: sid for pid, sid in PANE_SESSIONS.items() if pid in panes and not out.get(pid)})
+    for name, rec in list(MACHINES.items()):
+        if time.time() - rec["t"] <= STALE_S:
+            out.update({f"{name}/{p['pane_id']}": str(p.get("session_id") or "") for p in rec["data"]["panes"]})
+    return {k: v for k, v in out.items() if v}
+
+
+def chat_of(pane):
+    """The id of the chat on one agent's screen, or None. A bonus for an alert: it never holds the alert up."""
+    try:
+        machine, _, there = str(pane or "").rpartition("/")
+        if machine:
+            return next((p.get("session_id") for p in MACHINES[machine]["data"]["panes"] if p["pane_id"] == there), None)
+        return chats_now({there: local_pane(there) or {}}).get(there) if there else None
+    except Exception:
+        return None
+
+
 def wall_payload():
     """Every agent with what its terminal shows right now, for the all-terminals view. Local panes are read (cached by herdr's revision so a quiet
     terminal costs nothing); other computers' terminals come from their reporters."""
@@ -2747,6 +2770,7 @@ def wall_payload():
         SCREEN_CACHE[pid] = (key, lines)
         return pid, lines
     screens = dict(POOL.map(read, [a["id"] for a in agents if a["id"] in panes]))
+    chats = chats_now(panes)
     now = time.time()
     changes = {}
     for name, rec in MACHINES.items():
@@ -2759,6 +2783,8 @@ def wall_payload():
         active = {(x["machine"] + "/" if x["machine"] else "") + x["pane"]: loops.view(x, now) for x in LOOPS.values() if x["state"] != "stopped"}
     for a in agents:
         a["screen"] = screens.get(a["id"], [])
+        if chats.get(a["id"]):
+            a["session"] = chats[a["id"]]                     # the chat on its screen, as /api/chat calls it; left out when that isn't sure
         a["loop"] = active.get(a["id"])
         if a["id"] in STUCK and a.get("status") == "working" and not STUCK[a["id"]]["fine"]:
             a["stuck"] = {k: STUCK[a["id"]][k] for k in ("kind", "why", "t")}
@@ -3301,7 +3327,7 @@ def create_project(by, body):
     name = str(body.get("name") or "").strip()
     if not projects.NAME_RE.match(name) or name.endswith("."):
         raise starts.StartError("project name: letters, numbers, space . _ - only (max 64, must start with a letter or number)")
-    parent = str(body.get("parent") or "~/Projects").strip() or "~/Projects"
+    parent = str(body.get("parent") or "").strip() or project_homes().get(machine or gitview.machine_name(), "~/Projects")
     tool = "opencode"
     task = " ".join(str(body.get("task") or "").split())[:160]
     LEDGER.check_session()
@@ -3572,6 +3598,23 @@ def local_pane(pane):
     return PANE_META["panes"].get(pane)
 
 
+CHAT_FLAGS = {beacon.WRONG_CHAT: "wrong_chat", beacon.UNCLEAR_SEND: "unclear"}
+
+
+def not_sent(why):
+    return {"ok": False, "error": why, CHAT_FLAGS[why]: True}
+
+
+def wrong_chat(pane, session):
+    """The answer for a message meant for another chat than the one on this pane's screen, or None. Looked up afresh."""
+    if not isinstance(session, str) or not session:
+        return None
+    PANE_META["t"] = 0
+    p = local_pane(pane)
+    why = beacon.refuse_chat(p, list(PANE_META["panes"].values()), session, db=OC_DB)
+    return not_sent(why) if why else None
+
+
 def _remote_chat(machine, op, args, wait_s=None):
     """Queue a read-only command for a reporter and wait for its JSON reply. Returns (result, error, status)."""
     cid = enqueue_command(machine, op, args)
@@ -3639,23 +3682,19 @@ def chat_view(q):
             return status, {"error": err}
         if not r.get("error") and r.get("tool") == "opencode":
             r["replace"] = True                                 # OpenCode sends the newest page each poll, never a delta
-        return (404 if r.get("error") else 200), r
+        return (409 if r.get("unclear") else 404 if r.get("error") else 200), r
     p = local_pane(pane)
     if not p:
         return 404, {"error": "no such pane"}
-    tool, sid = p.get("agent") or "", (p.get("agent_session") or {}).get("value")
+    tool = p.get("agent") or ""
+    sid, unclear = beacon.chat_on_screen(p, [p, *(x for i, x in PANE_META["panes"].items() if i != pane)], db=OC_DB)
+    if unclear:                                              # no chat beats someone else's
+        return 409, {"error": beacon.UNCLEAR, "unclear": True, "tool": tool}
     if tool == "opencode":                                   # OpenCode keeps its chat in its database: newest page, replaced on every poll
-        if not sid:
-            try:
-                sid = opencode_scan.pane_sessions([p], db=OC_DB).get(pane)
-            except Exception:
-                sid = None
         if not sid:
             return 404, {"error": "no OpenCode session found for that pane", "tool": tool}
         r = load_conversation(sid, before, 40, turn=True) or {}
         return 200, {"tool": tool, "session": sid, "messages": [dict(m, at=m.get("time")) for m in r.get("messages", [])], "more": r.get("more", False), "replace": True}
-    if tool == "claude" and not sid:
-        sid = transcripts.claude_pane_session(pane)
     r = transcripts.read(tool, sid, p.get("cwd") or "", since=since, before=before)
     return (404 if r.get("error") else 200), r
 
@@ -4674,7 +4713,7 @@ class Handler(BaseHTTPRequestHandler):
             st, body = chat_view(parse_qs(u.query))
             return self._send(st, mark_undone(body) if st == 200 else body)
         if u.path == "/api/projects":
-            return self._send(200, {"projects": projects_now()})
+            return self._send(200, {"projects": projects_now(), "homes": project_homes()})
         if u.path == "/api/history":
             q = parse_prompt_q = parse_qs(u.query)
             try:
@@ -5078,6 +5117,8 @@ class Handler(BaseHTTPRequestHandler):
                             return self._send(404, {"ok": False, "error": "that session can't be messaged right now"})
                         if cwd and row[1] and cwd != row[1]:
                             return self._send(409, {"ok": False, "error": "another session has its place now"})
+                        if isinstance(b.get("session"), str) and b["session"] and row[2] and b["session"] != row[2]:      # the chat the person was reading
+                            return self._send(409, not_sent(beacon.WRONG_CHAT))
                         LATER.add(pane, row[1], b.get("text"), tid, time.time(), *row[2:], at=b.get("at") or 0)
                         return self._send(200, {"ok": True, "state": "queued", "waiting": len(LATER.view().get(pane) or []), "went": False})
                     finally:
@@ -5469,7 +5510,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, "message": loop_control(b.get("id"), str(b.get("action")), b.get("hours") or 0)})
             except loops.LoopError as e:
                 return self._send(400, {"ok": False, "error": str(e)})
-        if self.path in ("/api/project/dirs", "/api/project/create", "/api/project/start", "/api/project/session"):
+        if self.path in ("/api/project/dirs", "/api/project/home", "/api/project/move", "/api/project/create", "/api/project/start", "/api/project/session"):
             if not self._token_ok():
                 return self._send(403, {"ok": False, "error": "forbidden"})
             if self.path.endswith("/start"):
@@ -5613,6 +5654,10 @@ class Handler(BaseHTTPRequestHandler):
             if not op:
                 raise ValueError("unknown op")
             argv = op(body.get("args") or {})
+            if body.get("op") == "send_prompt":
+                why = wrong_chat(argv[2], args.get("session"))
+                if why:
+                    return self._send(409, why)
         except (ValueError, KeyError, TypeError) as e:
             return self._send(400, {"ok": False, "error": f"invalid request: {e}"})
         began = time.time()
@@ -5784,13 +5829,35 @@ def _resume(self, a):
     return self._send(200, {"ok": True, "result": r})
 
 
+PROJECT_OPS = {"dirs": "list_dirs", "session": "add_session", "create": "create_project", "home": "projects_home", "move": "move_project"}
+
+
+def project_homes():
+    """{computer: the folder its new projects go to}. A reporter from before this says nothing: ~/Projects."""
+    me = gitview.machine_name()
+    return {me: projects.default_parent(os.path.expanduser("~")),
+            **{m: str(rec["data"].get("projects_home") or "~/Projects") for m, rec in list(MACHINES.items()) if m != me}}
+
+
+def project_moved(machine, r):
+    """Whatever the hub keeps by folder follows a project to its new place."""
+    old, new = r.get("was_full"), r.get("full")
+    if not (r.get("moved") and isinstance(old, str) and isinstance(new, str)):
+        return
+    try:
+        GROUPS.moved(machine or gitview.machine_name(), old, new)
+    except OSError:
+        r.setdefault("notes", []).append("the hub could not save its new place in your projects: add the folder there again")
+    GIT_LOCAL["data"] = None                                  # look for repositories again right away
+
+
 def project_exec(what, machine, args, progress=None):
     """Folder picker / project creation on this computer or (if its reporter allows it) another one. Returns (http status, body)."""
-    op = {"dirs": "list_dirs", "session": "add_session"}.get(what, "create_project")
+    op = PROJECT_OPS[what]
     if not machine or machine == gitview.machine_name():
         ok, msg = beacon._project_op(op, args, herdr=spinup.herdr if shutil.which("herdr") else None, progress=progress)
         return (200, {"ok": True, "result": json.loads(msg)}) if ok else (400, {"ok": False, "error": msg})
-    if machine in starts.RELAY_MACHINES and what in ("create", "session"):
+    if machine in starts.RELAY_MACHINES and what in ("create", "session", "home", "move"):
         return 403, {"ok": False, "error": starts.relay_why(machine)}
     rec = MACHINES.get(machine)
     if not rec:
@@ -5802,11 +5869,12 @@ def project_exec(what, machine, args, progress=None):
     if progress:
         progress(f"sent to {machine}; waiting for it (each agent takes several seconds)")
     cid = enqueue_command(machine, op, args)
-    rec2, _ = await_command(cid, machine, 20 if what == "dirs" else 150)
+    rec2, _ = await_command(cid, machine, 20 if what in ("dirs", "home") else 150)
     if rec2 is None:
         return 504, {"ok": False, "error": "the computer did not answer in time; check it before trying again (a project or session may have been partly created)"}
     if not rec2["ok"]:
-        return 400, {"ok": False, "error": rec2["result"]}
+        old = what in ("home", "move") and ("is not allowed" in str(rec2["result"]) or rec2["result"] == "bad command")
+        return 400, {"ok": False, "error": f"{machine}'s reporter is too old for this: update it" if old else rec2["result"]}
     try:
         return 200, {"ok": True, "result": json.loads(rec2["result"])}
     except ValueError:
@@ -5814,7 +5882,7 @@ def project_exec(what, machine, args, progress=None):
 
 
 def _audit_project(self, what, machine, args):
-    op = {"dirs": "list_dirs", "session": "add_session"}.get(what, "create_project")
+    op = PROJECT_OPS[what]
     audit(op, {"machine": machine or gitview.machine_name(), "name": str(args.get("name") or args.get("path") or args.get("parent") or args.get("workspace") or "")[:80], "tool": args.get("tool")}, self)
 
 
@@ -5824,6 +5892,10 @@ def _project(self, what, body):
     args = {k: v for k, v in body.items() if k != "machine"}
     self._audit_project(what, machine, args)
     code, out = project_exec(what, machine, args)
+    if code == 200 and what == "home" and MACHINES.get(machine):
+        MACHINES[machine]["data"]["projects_home"] = out["result"]["folder"]      # until its next report says so itself
+    if code == 200 and what == "move":
+        project_moved(machine, out["result"])
     return self._send(code, out)
 
 
@@ -5966,7 +6038,7 @@ def _remote_action(self, body):
         args = {"pane": pane}
     elif op == "send_prompt":
         try:
-            args = {"pane": pane, "text": need_text(a.get("text"))}
+            args = {"pane": pane, "text": need_text(a.get("text")), **({"session": a["session"]} if isinstance(a.get("session"), str) and 0 < len(a["session"]) <= 80 else {})}
         except ValueError:
             return self._send(400, {"ok": False, "error": "bad text"})
         if status == "blocked":
@@ -6002,6 +6074,8 @@ def _wait_remote(self, machine, op, args, wait_s=None, req_id=None):
         return self._send(504, {"ok": False, "error": msg})
     if rec2["ok"] and req_id and op in ("send_prompt", "send_text"):
         mark_action_seen(req_id)
+    if rec2["result"] in CHAT_FLAGS:                                             # nothing was typed
+        return self._send(409, not_sent(rec2["result"]))
     return self._send(200 if rec2["ok"] else 502, {"ok": rec2["ok"], "result": rec2["result"]})
 
 

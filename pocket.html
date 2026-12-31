@@ -400,7 +400,7 @@ body.kb-open #v-read{padding:8px 10px 16px}
         <label for="q-name">new project name</label>
         <input id="q-name" placeholder="my-project" spellcheck="false" autocapitalize="off" autocomplete="off">
         <label for="q-parent">in folder</label>
-        <input id="q-parent" value="~/Projects" spellcheck="false" autocapitalize="off" autocomplete="off">
+        <input id="q-parent" placeholder="the folder chosen for that computer" spellcheck="false" autocapitalize="off" autocomplete="off">
         <div class="row"><button type="button" id="q-create" class="btn-ok">create &amp; start</button><button type="button" id="q-newx">cancel</button></div>
       </div>
     </div>
@@ -620,7 +620,7 @@ const P={
   agents:[],prompts:{},now:Date.now()/1000,localName:'this machine',booted:false,
   opened:OPENED,cleared:CLEARED,sel:null,tab:'read',
   hidden:(()=>{try{return JSON.parse(LS.get('pocket.hidden','{}'))||{}}catch{return{}}})(),showHidden:false,
-  chat:{pane:null,next:null,msgs:[],pend:[],more:false,err:'',loaded:false,busy:false,at:0,shown:null},
+  chat:{pane:null,session:null,next:null,msgs:[],pend:[],more:false,err:'',loaded:false,busy:false,at:0,shown:null},
   drafts:{},draftT:0,draftRev:0,
   term:{pane:null,shown:'',readonly:false,err:'',unlock:null,unlockSig:null,at:0,busy:false},
   qs:{tool:LS.get('gv.qstool','claude')||'claude',rows:[],order:[],sel:0,r:null,routed:null,busy:false,timer:0,seq:0,seqGo:0,mode:'new',agent:null,newOpen:false,open:false},
@@ -1362,7 +1362,7 @@ function adoptDrafts(hub){
   }
 }
 function chatReset(id){
-  Object.assign(P.chat,{pane:id,next:null,msgs:[],pend:[],more:false,err:'',loaded:false,busy:false,shown:null});
+  Object.assign(P.chat,{pane:id,session:null,next:null,msgs:[],pend:[],more:false,err:'',loaded:false,busy:false,shown:null});
   const log=$('#v-chatlog');log.innerHTML=id?'<div class="cwk">reading the conversation<i>▌</i></div>':'';log.dataset.h='';
   const w=$('#v-chatwarn');w.textContent='';
   const inp=$('#v-chatin');
@@ -1457,7 +1457,9 @@ async function chatPoll(){
   if(!isLive(a)){P.chat.loaded=true;P.chat.err='';chatRender();return}
   const d=await j('/api/chat?pane='+encodeURIComponent(id)+(P.chat.next!=null?'&since='+P.chat.next:''));
   if(P.sel!==id)return;
+  if(d&&P.chat.next!=null&&d.session!==P.chat.session){P.chat.next=null;return chatPoll()}      // another chat is on that screen now: read it from its start
   if(d){
+    P.chat.session=d.session||null;
     if(d.replace||P.chat.next==null){P.chat.msgs=d.messages||[];P.chat.more=!!d.more}
     else P.chat.msgs=P.chat.msgs.concat(d.messages||[]);
     if(!d.replace&&d.next!=null)P.chat.next=d.next;
@@ -1475,7 +1477,7 @@ async function chatSend(){
   if(stRaw(a)==='blocked'){$('#v-chatwarn').textContent='it is waiting on a request: answer it first (READ tab)';return}
   P.chat.busy=true;$('#v-chatwarn').textContent='';
   const id=a.id;
-  const r=await act('send_prompt',{pane:id,text});
+  const r=await act('send_prompt',{pane:id,text,...(P.chat.session?{session:P.chat.session}:{})});
   P.chat.busy=false;
   if(P.sel!==id)return;
   if(r.ok){inp.value='';inp.style.height='';draftSet('chat',id,'');chatDraftIdle(inp,{text:'',by:''});shareOut({drafts:{[id]:''}});P.chat.pend.push({text,t:Date.now()});chatRender();P.chatT=0;setTimeout(()=>{P.pollT=0;poll()},500)}
@@ -1712,12 +1714,12 @@ async function qsGo(){
 }
 async function qsCreate(){
   if(P.qs.busy)return;
-  const name=$('#q-name').value.trim(),parent=$('#q-parent').value.trim()||'~/Projects';
+  const name=$('#q-name').value.trim(),parent=$('#q-parent').value.trim();
   if(!name){qsStatus('give the new project a name first','err');$('#q-name').focus();return}
   if(!/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/.test(name)||name.endsWith('.')){qsStatus('project name: letters, numbers, space . _ - only (max 64, must start with a letter or number)','err');return}
   const text=$('#q-in').value.trim(),tool=P.qs.tool;
   const seq=++P.qs.seqGo;
-  P.qs.busy=true;qsStatus('creating '+name+' in '+parent+' with '+tool+'… this can take a moment','');
+  P.qs.busy=true;qsStatus('creating '+name+(parent?' in '+parent:'')+' with '+tool+'… this can take a moment','');
   const body={machine:'',mode:'new',name,parent,tool,count:1,model:'',prompt:text,trust:tool==='claude',git:'init',branch:'main',first_commit:true,readme:true,agents_md:true,label:name};
   const res=await postTo('/api/project/create',body);
   P.qs.busy=false;
@@ -1727,7 +1729,7 @@ async function qsCreate(){
   const pid=x.pane||((x.agents||[])[0]||{}).pane;
   const first=((x.agents||[])[0]||{}).name||'';
   qsNewClose();$('#q-name').value='';$('#q-in').value='';qsAfterSubmit();
-  const key=P.localName+':'+(x.path||(parent.replace(/\/+$/,'')+'/'+name));
+  const key=P.localName+':'+(x.path||((parent||'~/Projects').replace(/\/+$/,'')+'/'+name));
   LS.set('gv.recent',JSON.stringify([key,...qsRecent().filter(k=>k!==key)].slice(0,5)));
   LS.set('gv.qstool',tool);
   const warn=(x.warnings||[]).length?' · note: '+x.warnings[0]:'';

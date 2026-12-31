@@ -100,6 +100,91 @@ def resolve(path, home, must_exist=False, home_too=False):
     return p
 
 
+HOME_FILE = os.path.join(".config", "godview", "projects.json")
+
+
+def default_parent(home):
+    """Where new projects go on this computer when nobody says otherwise: "~/Projects", or the folder its person chose."""
+    try:
+        with open(os.path.join(home, HOME_FILE)) as f:
+            p = json.load(f)["folder"]
+        resolve(p, home)
+        return p
+    except (OSError, ValueError, KeyError, TypeError, ProjectError):
+        return "~/Projects"
+
+
+def set_default_parent(path, home):
+    """Choose that folder (made if it isn't there). Returns it as shown."""
+    p = resolve(path, home)
+    if os.path.exists(p) and not os.path.isdir(p):
+        raise ProjectError(f"{shown(p, home)} is a file, not a folder")
+    os.makedirs(p, exist_ok=True)
+    resolve(p, home, must_exist=True)
+    file = os.path.join(home, HOME_FILE)
+    os.makedirs(os.path.dirname(file), mode=0o700, exist_ok=True)
+    tmp = f"{file}.{os.getpid()}.tmp"
+    with open(tmp, "w") as f:
+        json.dump({"folder": shown(p, home)}, f)
+    os.replace(tmp, file)
+    return shown(p, home)
+
+
+def move(a, *, home, herdr=None, run=subprocess.run):
+    """Give a project another folder. Without `go` it only says what would happen. Never over something that exists, never while a
+    session is open in it (its agent would go on in a folder that isn't there), never to another disk (that would be a copy)."""
+    old = resolve(a.get("path"), home, must_exist=True)
+    name = str(a.get("name") or os.path.basename(old)).strip()
+    if not NAME_RE.match(name) or name.endswith("."):
+        raise ProjectError("name: letters, numbers, space . _ - only (max 64, must start with a letter or number)")
+    parent = resolve(a.get("to") or os.path.dirname(old), home, home_too=True)
+    new = resolve(os.path.join(parent, name), home)
+    if os.path.islink(old):
+        raise ProjectError(f"{shown(old, home)} is a link to another folder: move that one")
+    if os.path.dirname(old) == os.path.normpath(home) and os.path.basename(old) in ("Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", "Public"):
+        raise ProjectError("that folder belongs to the computer: it stays where it is")
+    inside = lambda p, folder: p == folder or p.startswith(folder + os.sep)      # noqa: E731
+    real_old, real_new = os.path.realpath(old), os.path.join(os.path.realpath(parent), name)
+    if real_old == real_new:
+        raise ProjectError("it is there already")
+    if inside(real_new, real_old):
+        raise ProjectError("a folder can't go into itself")
+    if inside(os.path.realpath(resolve(default_parent(home), home)), real_old):
+        raise ProjectError("new projects go into that folder: choose another one for them first")
+    if os.path.lexists(new):
+        raise ProjectError(f"{shown(new, home)} already exists; pick another name")
+    if os.path.exists(parent) and not os.path.isdir(parent):
+        raise ProjectError(f"{shown(parent, home)} is not a folder")
+    near = parent
+    while not os.path.isdir(near):
+        near = os.path.dirname(near)
+    if os.stat(near).st_dev != os.stat(old).st_dev:
+        raise ProjectError("that is on another disk: copy it there yourself, so nothing is lost if the copy fails")
+    if herdr:
+        try:
+            panes = herdr("api", "snapshot")["result"]["snapshot"]["panes"]
+        except (RuntimeError, OSError, KeyError, TypeError, subprocess.SubprocessError):
+            raise ProjectError("can't tell whether a session is open in that folder: herdr doesn't answer") from None
+        n = sum(1 for p in panes if p.get("cwd") and inside(os.path.realpath(p["cwd"]), real_old))
+        if n:
+            raise ProjectError(f"{n} terminal{'s are' if n > 1 else ' is'} open in that folder: end {'them' if n > 1 else 'it'} first, then move it")
+    git = os.path.lexists(os.path.join(old, ".git"))
+    out = {"path": shown(old, home), "to": shown(new, home), "was_full": old, "full": new, "moved": False,
+           "steps": ([] if os.path.isdir(parent) else [f"create folder {shown(parent, home)}"]) + [f"move {shown(old, home)} to {shown(new, home)}"]
+           + (["tell git about its new place"] if git else []),
+           "notes": ["Earlier Claude Code chats from this folder can still be read here, but `claude --resume` looks for them in the old folder."]}
+    if a.get("go") is not True:
+        return out
+    os.makedirs(parent, exist_ok=True)
+    os.rename(old, new)
+    out["moved"] = True
+    if git:                                                          # its worktrees and it point at each other with whole paths
+        ok, msg = _git(new, "worktree", "repair", run=run)
+        if not ok:
+            out["notes"].append(f"moved, but `git worktree repair` failed there: {msg[:120]}")
+    return out
+
+
 def shown(path, home):
     return "~" + path[len(home):] if path == home or path.startswith(home + os.sep) else path
 
@@ -124,7 +209,7 @@ def list_dirs(path, home, limit=200):
     except OSError as e:
         raise ProjectError(f"cannot read {shown(p, home)}: {e.strerror or e}") from None
     return {"path": shown(p, home), "parent": shown(os.path.dirname(p), home) if p != home else None, "dirs": names[:limit], "more": max(0, len(names) - limit),
-            "is_repo": os.path.isdir(os.path.join(p, ".git"))}
+            "is_repo": os.path.isdir(os.path.join(p, ".git")), "projects": default_parent(home)}
 
 
 def _tool(a):
@@ -164,7 +249,7 @@ def plan(a, home, which=shutil.which):
         name = str(a.get("name", "")).strip()
         if not NAME_RE.match(name) or name.endswith("."):
             raise ProjectError("name: letters, numbers, space . _ - only (max 64, must start with a letter or number)")
-        parent = resolve(a.get("parent") or "~/Projects", home)
+        parent = resolve(a.get("parent") or default_parent(home), home)
         out["name"], out["parent"], out["path"] = name, parent, os.path.join(parent, name)
         if os.path.exists(out["path"]):
             raise ProjectError(f"{shown(out['path'], home)} already exists; pick another name")

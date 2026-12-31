@@ -362,7 +362,7 @@ def test_pane_sessions_matches_opencode_panes_by_title_then_folder_without_dupli
         {"pane_id": "w1:p7", "agent": "opencode", "cwd": "/w/a", "terminal_title_stripped": "OC | Fix login"}]
     m = opencode_scan.pane_sessions(panes, db=db)
     assert m["w1:p1"] == "ses_title"                      # exact title in the same folder wins over a newer session
-    assert m["w1:p2"] == "ses_newer"                      # fallback: newest unclaimed top-level session in the folder
+    assert "w1:p2" not in m                               # its title names none and there are several: no guess
     assert m["w1:p3"] == "ses_b"                          # a same-title session in another folder is never borrowed
     assert "w1:p4" not in m and "w1:p6" not in m         # unknown folder, and non-OpenCode panes are ignored
     assert m["w1:p5"] == "ses_set"                        # herdr's own agent_session is kept

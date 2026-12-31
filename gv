@@ -1793,7 +1793,8 @@ class App:
                 gvtools.save_state(self.state)
 
     def load_projects(self):
-        self.projects = project_rows(self.hub.get("/api/projects").get("projects", []), self.cfg)
+        d = self.hub.get("/api/projects")
+        self.projects, self.homes = project_rows(d.get("projects", []), self.cfg), d.get("homes") or {}
 
     def _loader(self):
         while not self.stop:
@@ -2689,13 +2690,13 @@ class App:
         self.put(y0 + ch - 1, x0, "╰" + "─" * (cw - 2) + "╯", a)
         return y0 + 1, x0 + 2
 
-    def ask_card(self, title, label, hints=()):
+    def ask_card(self, title, label, hints=(), initial=""):
         """ask_line, but in a card in the middle of the screen. Enter returns the text, Esc None."""
         with self.typing_box():
-            return self._ask_card(title, label, hints)
+            return self._ask_card(title, label, hints, initial)
 
-    def _ask_card(self, title, label, hints=()):
-        buf = ""
+    def _ask_card(self, title, label, hints=(), initial=""):
+        buf = initial
         self.scr.timeout(1000 // FPS)
         set_cursor(1)
         try:
@@ -3320,7 +3321,14 @@ class App:
                              query=False, focus_of=lambda m: m["machine"])
             if not m:
                 return
-            machine, mode = m["machine"], {"mode": "new", "name": name}
+            try:
+                parent = self.choose_folder(m["machine"], name)
+            finally:
+                set_cursor(0)
+            if not parent:
+                self.msg = "nothing was made"
+                return
+            machine, mode = m["machine"], {"mode": "new", "name": name, "parent": parent}
             mrec = m
         else:
             machine, mode = proj["machine"], {"mode": "existing", "path": proj["path"]}
@@ -3358,6 +3366,8 @@ class App:
         def then(agents, warn):
             if mode.get("path"):
                 gvtools.touch_recent(self.state, machine, mode["path"])
+            if mode.get("parent"):
+                self.state.setdefault("last_parent", {})[machine] = mode["parent"]
             self.state.update(last_machine=machine, last_tool=tool)
             gvtools.save_state(self.state)
             if not agents:
@@ -3505,14 +3515,85 @@ class App:
                 tool = ts[(ts.index(tool) + 1) % len(ts)] if tool in ts else ts[0]
             elif k in ("\n", "\r", curses.KEY_ENTER):
                 if not ts:
-                    return machine, tool, ts, "~/Projects"
+                    return machine, tool, ts, self.new_home(machine)
                 try:
                     where = self.choose_folder(machine, name)
                 finally:
                     set_cursor(0)
                 return (machine, tool, ts, where or "")
 
-    def choose_folder(self, machine, name):
+    def new_home(self, machine):
+        """Where that machine's new projects go unless you say otherwise."""
+        if not self.__dict__.get("homes"):
+            try:
+                self.homes = self.hub.get("/api/projects").get("homes") or {}
+            except HubError:
+                self.homes = {}
+        return self.homes.get(machine) or "~/Projects"
+
+    def do_projects_folder(self):
+        """/projects folder: the folder new projects go into, for one machine."""
+        ms = self.machine_choices()
+        m = ms[0] if len(ms) == 1 else self.pick("New projects on which machine?", ms, lambda m: f"{short(self.cfg, m['machine']):<8} {self.new_home(m['machine'])}",
+                                                 query=False, focus_of=lambda m: m["machine"])[0]
+        if not m:
+            return
+        machine = m["machine"]
+        try:
+            where = self.choose_folder(machine, "", start=self.new_home(machine), ask="which folder should new projects go into", does="new projects go into")
+        finally:
+            set_cursor(0)
+        if not where:
+            return
+        try:
+            d = self.hub.post("/api/project/home", {"machine": "" if machine == self.hub_name else machine, "path": where}, timeout=25)
+        except HubError as e:
+            self.msg = f"not changed: {e}"
+            return
+        self.homes = {**(self.__dict__.get("homes") or {}), machine: d["result"]["folder"]}
+        (self.state.get("last_parent") or {}).pop(machine, None)                        # it starts there the next time
+        gvtools.save_state(self.state)
+        self.msg = f"new projects on {short(self.cfg, machine)} go into {d['result']['folder']}"
+
+    def do_move_project(self):
+        """/move project: another folder, or another name, for a project. Says first what will happen; never over anything that exists."""
+        try:
+            self.load_projects()
+        except HubError as e:
+            self.msg = f"could not list projects: {e}"
+            return
+        p, _ = self.pick("Move or rename which project's folder?", gvtools.order_projects(self.projects, self.state),
+                         lambda p: f"{p['name'][:28]:<28} {short(self.cfg, p['machine']):<8} {p['path']}", focus_of=lambda p: p.get("machine"))
+        if not p:
+            return
+        base = os.path.basename(p["path"].rstrip("/"))
+        name = self.ask_card("move project", "its folder's name", ["⏎ keep or change it, then pick where it goes · esc cancel"], base)
+        if not name or not name.strip():
+            return
+        name = " ".join(name.split())
+        if not gvtools.valid_name(name):
+            self.msg = "a project name is letters, digits, space, . _ - (starting with a letter or digit)"
+            return
+        try:
+            to = self.choose_folder(p["machine"], name, start=os.path.dirname(p["path"].rstrip("/")), ask=f"where should “{name}” go", does="moves it to")
+        finally:
+            set_cursor(0)
+        if not to:
+            return
+        body = {"machine": "" if p["machine"] == self.hub_name else p["machine"], "path": p["path"], "to": to, "name": name}
+        try:
+            d = self.hub.post("/api/project/move", body, timeout=150)["result"]
+            lines = [f"{i}. {x}" for i, x in enumerate(d["steps"], 1)] + [""] + [y for x in d["notes"] for y in textwrap.wrap(x, 70)]
+            if not self.confirm_card("move project", lines):
+                self.msg = "nothing was moved"
+                return
+            d = self.hub.post("/api/project/move", {**body, "go": True}, timeout=150)["result"]
+        except HubError as e:
+            self.msg = f"not moved: {e}"
+            return
+        self.msg = f"{base} is now {d['to']}" + "".join(f" · {x}" for x in d["notes"] if x.startswith(("moved, but", "the hub")))
+
+    def choose_folder(self, machine, name, start=None, ask=None, does="makes"):
         """Where a new project goes: a tiny shell on that machine. ls, cd, pwd, tab completes folder names, ↑ earlier lines,
         a folder name alone goes there, Enter on an empty line puts the project here. Esc goes back. Returns '~/…' or None."""
         mname = "" if machine == self.hub_name else machine
@@ -3523,20 +3604,20 @@ class App:
             if not d.get("ok", True):
                 raise HubError(d.get("error") or "cannot read that")
             return d["result"]
-        sh = gvtools.FolderShell(lister, (self.state.get("last_parent") or {}).get(machine) or "~/Projects")
+        sh = gvtools.FolderShell(lister, start or (self.state.get("last_parent") or {}).get(machine) or self.new_home(machine))
         self._folder_note(f"looking at {who}…")
-        for start in (sh.cwd, "~"):
+        for at in (sh.cwd, "~"):
             try:
-                sh.cwd = sh.listing(start)["path"]
+                sh.cwd = sh.listing(at)["path"]
                 break
             except Exception:
                 continue
-        out = [(f"where should “{name}” go on {who}?  ls · cd · tab completes · ⏎ on an empty line puts it here · esc back", "dim"), ("", None)]
+        out = [(f"{ask or f'where should “{name}” go'} on {who}?  ls · cd · mkdir · tab completes · ⏎ on an empty line picks this one · esc back", "dim"), ("", None)]
         buf, hist, back = "", [], 0
         while True:
             here = sh.cwd
-            target = f"{here.rstrip('/')}/{name}" if here != "~" else None
-            self._draw_folder(machine, who, out, buf, here, target)
+            target = f"{here.rstrip('/')}/{name}".rstrip("/") if here != "~" else None
+            self._draw_folder(machine, who, out, buf, here, target, does)
             try:
                 k = self.scr.get_wch()
             except curses.error:
@@ -3556,8 +3637,11 @@ class App:
                 if line in ("help", "?"):
                     out.append(("ls [folder] · cd folder · cd .. · cd ~ · pwd · a folder name alone goes there · tab completes · ⏎ alone puts it here", "dim"))
                     continue
+                if line.startswith("mkdir ") and sh.plan(line[6:]):
+                    out.append((f"{sh.cwd} is made when you press ⏎", "dim"))
+                    continue
                 if line.split(" ")[0] in ("mkdir", "rm", "mv", "touch"):
-                    out.append(("only ls, cd and pwd here; the project folder itself is made when you press ⏎", "warn"))
+                    out.append(("mkdir <name> plans a new folder; there is no rm, mv or touch here", "warn"))
                     continue
                 self._folder_note(f"asking {who}…")
                 lines, _ = sh.run(line)
@@ -3599,7 +3683,7 @@ class App:
         self.put(h - 2, 2, text[: w - 3], self.C["dim"])
         self.scr.refresh()
 
-    def _draw_folder(self, machine, who, out, buf, here, target):
+    def _draw_folder(self, machine, who, out, buf, here, target, does="makes"):
         """The little shell, drawn over the list; the planet stays on that machine."""
         self.draw()
         h, w = self.scr.getmaxyx()
@@ -3608,7 +3692,7 @@ class App:
         for y in range(top, h):
             self.put(y, 0, " " * (lw + 1))
         self.put(top, 0, "─" * lw, self.C["dim"])
-        self.put(top, 2, f" new project · folder on {who} ", self.C["accent"])
+        self.put(top, 2, f" {'new project · ' if does == 'makes' else ''}folder on {who} ", self.C["accent"])
         room = bottom - top - 1
         lines = [(x, st) for x, st in out]
         for i, (text, st) in enumerate(lines[-room:] if room > 0 else []):
@@ -3617,7 +3701,7 @@ class App:
         for y in (h - 3, h - 2, h - 1):
             self.put(y, 0, " " * (lw + 1))
         self.put(h - 3, 2, (prompt + buf)[-(lw - 3):], self.C["white"])
-        self.put(h - 2, 2, (f"⏎ on an empty line makes {target}" if target else "cd into a folder first")[: lw - 3], self.C["accent"] if target else self.C["warn"])
+        self.put(h - 2, 2, (f"⏎ on an empty line {does} {target}" if target else "cd into a folder first")[: lw - 3], self.C["accent"] if target else self.C["warn"])
         self.put(h - 1, 2, "tab completes · ↑ earlier lines · ⌃u clears · ⌃l clears the screen · esc back"[: lw - 3], self.C["dim"])
         if self.globe_w():
             self.draw_globe(2, h - 1, focus=machine, zoom_to=1.0)
@@ -5122,6 +5206,8 @@ class App:
             ("force end", "E", "end it now, whatever it is doing: Esc, Ctrl+C, close the terminal, stop what is left · shows what it will do first", lambda: r and self.do_force_end(r)),
             ("wrap all", "", "tick sessions and ask each to wrap up (they stay open); each row then shows if it committed and what's left to push", self.do_wrap_all),
             ("wrap status", "", "how each wrap-up went (committed? to push?) · p pushes those repos, after asking", self.do_wrap_status),
+            ("projects folder", "", "where new projects go on a machine: pick the folder once, + and N start there", self.do_projects_folder),
+            ("move project", "", "give a project another folder or name; says what it will do first, and asks", self.do_move_project),
             ("project template", "", "the files every new project starts with: opens the folder to edit them", self.open_template),
             ("update", "", "look for a newer godView and install it after asking (gv looks by itself once a day)", self.do_update),
             ("project", "", "put the highlighted session in a project (several chats and folders under one name, the same in the app), start one, or take it out", lambda: r and self.do_project(r)),

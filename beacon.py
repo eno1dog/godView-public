@@ -158,6 +158,10 @@ def mark_waiting(snap, read=None, now=None):
     read = read or (lambda pid: _herdr("pane", "read", pid, "--source", "visible", "--lines", "60", timeout=8))
     now = now if now is not None else time.time()
     mark_opencode(snap, read, now)
+    try:
+        transcripts.claude_on_screen(snap.get("panes") or [], read)
+    except Exception:                                           # herdr's own word stands
+        pass
     waiting = set()
     for p in snap.get("panes") or []:
         pid = p.get("pane_id")
@@ -443,7 +447,7 @@ def collect(machine, st, snapshot=None, reader=None, now=None, control=False, se
     ws = [{"workspace_id": w["workspace_id"], "label": w.get("label") or w["workspace_id"], "number": w.get("number") or 99}
           for w in snap.get("workspaces", []) if w.get("workspace_id")]
     return {"machine": machine, "herdr_version": str(snap.get("version", ""))[:20], "panes": panes, "workspaces": ws,
-            "control": bool(control), "create": bool(create), "discovered": found, "windows": herdr_windows() if snap.get("panes") else None, "past": past_list,
+            "control": bool(control), "create": bool(create), "projects_home": projects.default_parent(os.path.expanduser("~")), "discovered": found, "windows": herdr_windows() if snap.get("panes") else None, "past": past_list,
             "usage": _usage(st, now), "usage_other": _usage_other(st, now), "tools": _tools(st, now), "previews": _previews_report(st, now), "services": (servicestatus.collect() + homecheck.WATCH.notes())[:servicestatus.MAX_NOTES], "addr": _addr(st, now), "hw": _hw(st, now), "disks": _disks(st, now)}
 
 
@@ -578,11 +582,61 @@ def _clean_limit(x):
     return {"until": float(t), "auto": x.get("auto") is True} if isinstance(t, (int, float)) and not isinstance(t, bool) and 0 < t < 1e11 else None
 
 
+UNCLEAR = "It isn't clear which chat is open in that terminal, so none is shown."
+WRONG_CHAT = "Not sent: another chat is open in that terminal now. Look at it first, then send again."
+UNCLEAR_SEND = "Not sent: it isn't clear which chat is open in that terminal. Look at its screen."
+
+
+def chat_on_screen(p, panes, home=None, db=None):
+    """(session id or None, whether it can't be told) of the chat a pane shows. `panes`: every pane, because a chat belongs to one."""
+    tool, sid = p.get("agent") or "", (p.get("agent_session") or {}).get("value")
+    if sid or p.get("session_unclear"):
+        return sid or None, not sid
+    if tool == "claude":
+        return transcripts.claude_pane_session(p.get("pane_id"), home), False
+    if tool == "opencode":
+        try:
+            mine = [x for x in panes if x.get("agent") == "opencode"]
+            return (opencode_scan.pane_sessions(mine, db=db) if db else _scan().pane_sessions(mine)).get(p.get("pane_id")), False
+        except Exception:
+            return None, False
+    if tool == "codex":                                         # no name in its title yet: the one chat of its folder written since it was started
+        cwd = p.get("cwd") or ""
+        ids, some = transcripts.codex_since(cwd, _pane_began(p.get("pane_id")), home)
+        alone = sum(x.get("agent") == "codex" and x.get("cwd") == cwd for x in panes) <= 1
+        return (ids[0], False) if alone and len(ids) == 1 else (None, some)
+    return None, False
+
+
+def _pane_began(pane):
+    """When the program in front of a pane was started, or None."""
+    try:
+        d = json.loads(_herdr("pane", "process-info", "--pane", pane, timeout=5))["result"]
+        d = d.get("process_info") or d
+        pid = int(d["foreground_processes"][0]["pid"])
+        out = subprocess.run(["ps", "-o", "etime=", "-p", str(pid)], capture_output=True, text=True, timeout=5).stdout.strip()
+        days, _, rest = out.rpartition("-")
+        secs = 0
+        for x in rest.split(":"):
+            secs = secs * 60 + int(x)
+        return time.time() - secs - int(days or 0) * 86400 - 2
+    except (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError):
+        return None
+
+
+def refuse_chat(p, panes, session, home=None, db=None):
+    """Why a message meant for `session` may not be typed into this pane, or None. Nobody said which chat: nothing to check."""
+    if not session:
+        return None
+    sid, _ = chat_on_screen(p or {}, panes, home, db)
+    return None if sid == session else WRONG_CHAT if sid else UNCLEAR_SEND
+
+
 def session_record(p, home=None):
     """The file a Claude or Codex pane keeps its conversation in, or None."""
     tool, sid, cwd = p.get("agent"), (p.get("agent_session") or {}).get("value"), p.get("cwd") or ""
     if tool == "claude":
-        return transcripts.claude_file(sid or transcripts.claude_pane_session(p.get("pane_id"), home), cwd, home)
+        return None if p.get("session_unclear") else transcripts.claude_file(sid or transcripts.claude_pane_session(p.get("pane_id"), home), cwd, home)
     return transcripts.codex_file(sid, cwd, home) if tool == "codex" else None
 
 
@@ -605,6 +659,10 @@ def plan_limit(p, status, lines, since, st, home=None):
 
 
 CLEAN_WHY = {"v": ""}          # why the last clean_machine() refused a payload (sent back to the reporter, so mismatches are visible)
+
+
+def _clean_home(x):
+    return x if isinstance(x, str) and re.fullmatch(r"~(/[^/\0\n]{1,120}){1,8}", x) and ".." not in x.split("/") else "~/Projects"
 
 
 def clean_machine(d):
@@ -656,7 +714,7 @@ def clean_machine(d):
                          "status": x.get("status") if x.get("status") in ("working", "idle", "blocked") else "idle",
                          **({"session": sid} if re.match(r"^[A-Za-z0-9_.:-]{1,80}$", sid) else {}), **s})
         return {"machine": d["machine"], "herdr_version": str(d.get("herdr_version", ""))[:20], "panes": panes, "workspaces": ws,
-                "control": bool(d.get("control")), "create": bool(d.get("create")), "discovered": disc,
+                "control": bool(d.get("control")), "create": bool(d.get("create")), "projects_home": _clean_home(d.get("projects_home")), "discovered": disc,
                 "windows": d["windows"] if isinstance(d.get("windows"), int) and 0 <= d["windows"] < 100 else None, "past": _clean_past(d.get("past")), "usage": _clean_usage(d.get("usage")), "usage_other": _clean_usage_other(d.get("usage_other")), "tools": toolinfo.clean(d.get("tools")) if d.get("tools") else None, "previews": previews.clean_report(d.get("previews")), "services": servicestatus.clean_report(d.get("services")), "hw": hwstats.clean(d.get("hw")), "disks": diskstats.clean(d.get("disks")),
                 "addr": str(d.get("addr") or "") if re.match(r"^\d{1,3}(\.\d{1,3}){3}$", str(d.get("addr") or "")) else ""}
     except (KeyError, TypeError, ValueError, AttributeError) as e:
@@ -815,11 +873,15 @@ def read_notes(pane, snap=None):
 
 
 def _project_op(op, args, home=None, herdr=None, progress=None):
-    """list_dirs / create_project / add_session on this computer. Returns (ok, message): the message is JSON on success."""
+    """list_dirs / create_project / add_session / projects_home / move_project on this computer. Returns (ok, message): the message is JSON on success."""
     home = home or os.path.expanduser("~")
     try:
         if op == "list_dirs":
             return True, json.dumps(projects.list_dirs(str(args.get("path") or ""), home))
+        if op == "projects_home":
+            return True, json.dumps({"folder": projects.set_default_parent(args.get("path"), home)})
+        if op == "move_project":
+            return True, json.dumps(projects.move(args, home=home, herdr=herdr or (_herdr_json if shutil.which("herdr") else None)))
         if not shutil.which("herdr") and herdr is None:
             return False, "herdr is not installed on this computer"
         if op == "add_session":
@@ -1149,7 +1211,7 @@ def _pane_agent(pane):
     return (p or {}).get("agent") or ""
 
 
-def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True, allow_create=False, home=None, herdr=None, agent_of=None, ops=None):
+def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True, allow_create=False, home=None, herdr=None, agent_of=None, ops=None, herdr_snapshot=None):
     """Carry out one command from the hub on this computer. Only what a human could do from the God View:
     send a message, or interrupt with esc / ctrl+c. Returns (ok, message). The caller must only call this when --allow-control is on."""
     runner = runner or (lambda *a: (lambda out: (True, out.strip() or "ok") if out is not None else (False, "herdr failed"))(_herdr(*a, timeout=15)))
@@ -1188,7 +1250,7 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
                 return False, "changing files is not enabled on that computer (start its reporter with --allow-create)"
             ok, said = files.run(op, args if isinstance(args, dict) else {}, home)
             return ok, json.dumps(said) if ok else said
-        if op in ("list_dirs", "create_project", "add_session"):                        # making projects is its own permission, separate from controlling agents
+        if op in ("list_dirs", "create_project", "add_session", "projects_home", "move_project"):                        # making projects is its own permission, separate from controlling agents
             if not allow_create:
                 return False, "creating projects is not enabled on that computer (start its reporter with --allow-create)"
             return _project_op(op, args if isinstance(args, dict) else {}, home, herdr)
@@ -1224,6 +1286,11 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
             return False, "agent is waiting on a permission prompt: answer it first"
         if status is None:
             return False, "no such pane on this machine"
+        if args.get("session"):                                 # which chat the person was reading: typed only if that one is on the screen
+            panes = ((herdr_snapshot or snapshot_from_herdr)() or {}).get("panes", [])
+            why = refuse_chat(next((x for x in panes if x.get("pane_id") == pane), None), panes, args["session"], home)
+            if why:
+                return False, why
         if needs_a_pause(text, (agent_of or _pane_agent)(pane) if text.startswith("/") else ""):
             ok, out = runner("pane", "send-text", pane, text)
             time.sleep(MENU_S)
@@ -1353,21 +1420,15 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
         p = next((x for x in panes if x.get("pane_id") == pane), None)
         if not p:
             return False, "no such pane on this machine"
+        sid, unclear = chat_on_screen(p, panes, home)
+        if unclear:
+            return True, fit_json({"error": UNCLEAR, "unclear": True, "tool": p.get("agent") or ""})
         if (p.get("agent") or "") == "opencode":
-            sid = (p.get("agent_session") or {}).get("value")
-            if not sid:
-                try:
-                    sid = _scan().pane_sessions([x for x in panes if x.get("agent") == "opencode"]).get(pane)
-                except Exception:
-                    sid = None
             conv = opencode_scan.conversation(sid, args.get("before") if isinstance(args.get("before"), int) else None, limit=40, turn=True) if sid else {}
             if not sid or not conv:
                 return True, fit_json({"error": "no OpenCode session found for that pane" if not sid else "transcript not found yet", "tool": "opencode"})
             return True, fit_json(dict(conv, tool="opencode", replace=True, messages=[dict(m, at=m.get("time")) for m in conv.get("messages") or []]))
         since, before = args.get("since"), args.get("before")
-        sid = (p.get("agent_session") or {}).get("value")
-        if p.get("agent") == "claude" and not sid:
-            sid = transcripts.claude_pane_session(pane, home)
         r = transcripts.read(p.get("agent") or "", sid, p.get("cwd") or "",
                              since=int(since) if isinstance(since, int) and since >= 0 else None,
                              before=before if isinstance(before, int) and before >= 0 else None)

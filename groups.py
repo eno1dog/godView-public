@@ -148,6 +148,17 @@ class Groups:
             self._set(self._groups, {**{k: v for k, v in self._chats.items() if k != pane}, pane: {"group": gid, "folder": folder}})
         self.changed()
 
+    def moved(self, machine, old, new):
+        """A folder on that computer has another place now: every project that had it, or one inside it, follows."""
+        there = lambda p: new + p[len(old):] if inside(p, old) else p                      # noqa: E731
+        with self._lock:
+            groups = [{**g, "folders": [{**f, "path": there(f["path"])} if f["machine"] == machine else f for f in g["folders"]]} for g in self._groups]
+            if groups == self._groups:
+                return False
+            self._set(groups, self._chats)
+        self.changed()
+        return True
+
     def forget(self, pane):
         with self._lock:
             if pane not in self._chats:

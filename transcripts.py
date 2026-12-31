@@ -11,6 +11,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -100,47 +101,144 @@ def _pane_of(pid):
     return next((w[len("HERDR_PANE_ID="):] for w in reversed(words) if w.startswith("HERDR_PANE_ID=")), None)
 
 
-def claude_pane_session(pane, home=None, pane_of=_pane_of):
-    """The session a pane's Claude Code is in, when herdr can't say (its hook was not installed when that Claude started).
+_PANE_OF = {}                                         # (who tells, pid, when it started) -> (the pane it was started in, when to ask again if none)
 
-    Claude Code keeps ~/.claude/sessions/<pid>.json for each running session. Never guesses: the process itself has to
-    name this pane.
-    """
-    home, found = Path(home) if home else Path.home(), []
+
+def _claude_running(home, pane_of):
+    """[(pane, session record)] of the Claude Code processes on this computer. Claude keeps ~/.claude/sessions/<pid>.json for each."""
+    out, seen = [], set()
     for f in (home / ".claude" / "sessions").glob("*.json"):
         try:
             d = json.loads(f.read_text())
             pid, sid = int(d["pid"]), str(d["sessionId"])
-            if pane and SAFE_ID.match(sid) and pane_of(pid) == pane:
-                found.append((d.get("startedAt") or 0, sid))
         except (OSError, ValueError, KeyError, TypeError):
             continue
-    return max(found)[1] if found else None
+        if not SAFE_ID.match(sid):
+            continue
+        key = (pane_of, pid, str(d.get("procStart") or d.get("startedAt")))
+        seen.add(key)
+        pane, again = _PANE_OF.get(key) or ("", 0)
+        if not pane and time.time() > again:             # not in a pane, or `ps` failed: asked again in a minute
+            pane = pane_of(pid) or ""
+            _PANE_OF[key] = (pane, time.time() + 60)
+        if pane:
+            out.append((pane, d))
+    for gone in [k for k in _PANE_OF if k[0] is pane_of and k not in seen]:
+        del _PANE_OF[gone]
+    return out
+
+
+def _shown_name(screen):
+    """The name Claude Code writes in the line above its input box ("──── fix the tests ─"), or None."""
+    for line in reversed(str(screen or "").splitlines()):
+        m = re.match(r"^\s*─{8,}\s(\S.*?)\s─{1,8}\s*$", line)
+        if m:
+            return m[1]
+    return None
+
+
+def _on_screen(mine, screen):
+    """Which of the Claude sessions started from one pane is the one it shows: (session id or None, whether that is sure).
+
+    Claude Code can keep sessions in the background. They inherit the pane they were started from, so each of them looks like that
+    pane's session, and herdr remembers whichever came last. The one in front is the terminal's own process: its own session, or the
+    background one it says it handed over to. The name on the screen has the last word, because it is what the person sees.
+    """
+    front = [d for d in mine if d.get("kind") != "bg"]
+    if not front:
+        return (str(mine[0]["sessionId"]), True) if len(mine) == 1 else (None, False)
+    top = max(front, key=lambda d: d.get("startedAt") or 0)
+    if len(mine) == 1:
+        return str(top["sessionId"]), True
+    parked = top.get("parkedJobId")
+    pick = next((d for d in mine if d.get("kind") == "bg" and d.get("jobId") == parked), None) if parked else top
+    name = _shown_name(screen() if screen else "")
+    if name:
+        named = [d for d in mine if d.get("name") == name]
+        if len(named) == 1:
+            return str(named[0]["sessionId"]), True
+        if not (pick and pick in named):
+            return None, False
+    return (str(pick["sessionId"]), True) if pick else (None, False)
+
+
+def claude_pane_session(pane, home=None, pane_of=_pane_of, screen=None):
+    """The session a pane's Claude Code shows, or None when nothing says so. Never guesses: the process itself has to name this
+    pane, and with several from one pane it has to be clear which one is in front."""
+    if not pane:
+        return None
+    home = Path(home) if home else Path.home()
+    mine = [d for at, d in _claude_running(home, pane_of) if at == pane]
+    return _on_screen(mine, screen)[0] if mine else None
+
+
+def claude_on_screen(panes, screen=None, home=None, pane_of=_pane_of):
+    """Put the session each Claude pane really shows in its record. herdr's word stands where one session belongs to the pane.
+    When it can't be told, the pane gets no session and `session_unclear`: showing no chat beats showing someone else's."""
+    claudes = [p for p in panes if isinstance(p, dict) and p.get("agent") == "claude" and p.get("pane_id")]
+    if not claudes:
+        return panes
+    running = {}
+    for at, d in _claude_running(Path(home) if home else Path.home(), pane_of):
+        running.setdefault(at, []).append(d)
+    for p in claudes:
+        mine = running.get(p["pane_id"]) or []
+        if len(mine) < 2:
+            continue
+        sid, sure = _on_screen(mine, (lambda pid=p["pane_id"]: screen(pid)) if screen else None)
+        if sure:
+            p["agent_session"] = {**(p.get("agent_session") or {}), "agent": "claude", "kind": "id", "value": sid}
+        else:
+            p["agent_session"], p["session_unclear"] = None, True
+    return panes
+
+
+def _codex_recent(home=None, limit=80):
+    """The newest Codex chat files."""
+    try:
+        return sorted(((Path(home) if home else Path.home()) / ".codex" / "sessions").glob("*/*/*/rollout-*.jsonl"),
+                      key=lambda f: f.stat().st_mtime, reverse=True)[:limit]
+    except OSError:
+        return []
 
 
 def codex_file(session_id, cwd, home=None, limit=80):
-    home = Path(home) if home else Path.home()
-    root = home / ".codex" / "sessions"
-    try:
-        files = sorted(root.glob("*/*/*/rollout-*.jsonl"), key=lambda f: f.stat().st_mtime, reverse=True)[:limit]
-    except OSError:
+    """The file of a Codex chat. An id that isn't there (yet) is never another chat, and without an id only the folder's single
+    chat will do: the newest one may be someone else's."""
+    if session_id and not SAFE_ID.match(session_id):
         return None
-    if session_id and SAFE_ID.match(session_id):
-        hit = next((f for f in files if session_id in f.name), None)
+    files = _codex_recent(home, limit)
+    if session_id:
+        root = (Path(home) if home else Path.home()) / ".codex" / "sessions"
+        hit = next((f for f in files if session_id in f.name), None) or next(root.glob(f"*/*/*/rollout-*{session_id}*.jsonl"), None)
         if hit:
             return hit
-    for f in files:                                      # newest rollout started in this folder
+    mine = []
+    for f in files:
         try:
             with open(f, "r", errors="ignore") as fh:
                 meta = json.loads(fh.readline())
             p = meta.get("payload") or meta
-            if session_id and session_id in (p.get("id"), p.get("session_id")):
-                return f
-            if cwd and p.get("cwd") == cwd:
-                return f
+            if session_id:
+                if session_id in (p.get("id"), p.get("session_id")):
+                    return f
+            elif cwd and p.get("cwd") == cwd:
+                mine.append(f)
         except (OSError, ValueError, AttributeError):
             continue
-    return None
+    return mine[0] if len(mine) == 1 else None
+
+
+def codex_id(f):
+    """The chat id in a rollout file's name (rollout-<time>-<id>.jsonl)."""
+    m = re.search(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", f.stem)
+    return m[1] if m else f.stem
+
+
+def codex_since(cwd, start, home=None):
+    """(the ids of this folder's Codex chats written to since `start`, whether the folder has any chat at all)."""
+    mine = [f for f in _codex_recent(home) if cwd and _codex_cwd(f) == cwd]
+    return [codex_id(f) for f in mine if start and f.stat().st_mtime >= start], bool(mine)
 
 
 def codex_names(panes, home=None):
@@ -275,7 +373,7 @@ def _claude_items(r):
         p = a.get("prompt")
         s = p if isinstance(p, str) else "\n".join(str(x.get("text") or "") for x in p or [] if isinstance(x, dict) and x.get("type") == "text")
         return [] if _skip_user_text(s) else [(r.get("uuid") or id(r), "user", _ms(r.get("timestamp") or a.get("timestamp")), {"t": "text", "text": redact(s.strip())[:TEXT_MAX]})]
-    if t not in ("user", "assistant") or r.get("isSidechain") or r.get("isMeta"):
+    if t not in ("user", "assistant") or r.get("isSidechain") or r.get("isMeta") or r.get("isCompactSummary"):   # Claude's own summary: nobody typed that
         return []
     m = r.get("message") or {}
     if not isinstance(m, dict):

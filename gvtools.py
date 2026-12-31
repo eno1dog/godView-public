@@ -785,6 +785,16 @@ class FolderShell:
         except Exception as e:
             return [str(e) or "no such folder"], None
 
+    def plan(self, arg):
+        """mkdir: go to a folder that isn't there yet. Nothing is made here; whoever uses the answer makes it."""
+        parts = [x for x in arg.strip().strip("/").split("/")]
+        if self.cwd.startswith("/") or not all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}", x) for x in parts):
+            return False
+        path = self._join("/".join(parts))
+        self._cache.setdefault(path, {"path": path, "dirs": []})
+        self.cwd = path
+        return True
+
     def complete(self, line):
         """Tab: (new line, candidates shown when there is more than one)."""
         cmd, sep, token = line.partition(" ")

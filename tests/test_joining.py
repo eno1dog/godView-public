@@ -473,8 +473,9 @@ def test_setup_finds_the_hub_and_joins_after_one_question(second, door, monkeypa
 def test_setup_with_no_to_joining_makes_a_hub_of_its_own(second, monkeypatch):
     home, did = second
     monkeypatch.setattr(joining, "find_hubs", lambda: [("homeserver", "100.64.0.10:8787", True)])
-    answers = iter(["n", "y"])
+    answers = iter(["n", "y", "~/code", "n"])
     assert setup_here.setup(ask=lambda q: next(answers), out=lambda s: None) == 0
+    assert (home / "code").is_dir()                       # where new projects go is asked too
     assert any(d[0] == "hub" for d in did) and not any(d[0] == "beacon" for d in did) and not joining.key_file().exists()
 
 
