@@ -43,6 +43,7 @@ import agents as kinds
 import alerts
 import apns
 import appsync
+import herdr_cli
 import later
 import webpush
 import proxmox
@@ -304,7 +305,7 @@ def health_snapshot(now=None):
 def herdr(*args, timeout=15):
     """Run the herdr CLI (no shell) and return (ok, parsed-json-or-text)."""
     try:
-        p = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=timeout)
+        p = herdr_cli.run(*args, timeout=timeout)
     except FileNotFoundError:
         return False, "herdr not found on PATH"
     except subprocess.TimeoutExpired:
@@ -326,7 +327,7 @@ def herdr_screen(pane, timeout=8):
     """What a pane shows right now, exactly as herdr prints it (with colour codes; not stripped, so the first line keeps its indent), or None."""
     for extra in (("--ansi",), ()):
         try:
-            p = subprocess.run(["herdr", "pane", "read", pane, "--source", "visible", "--lines", "60", *extra], capture_output=True, text=True, timeout=timeout)
+            p = herdr_cli.run("pane", "read", pane, "--source", "visible", "--lines", "60", *extra, timeout=timeout)
         except (OSError, subprocess.TimeoutExpired):
             return None
         if p.returncode == 0:
@@ -5685,6 +5686,9 @@ def _permission(self, a):
         return self._send(409, {"ok": False, "error": "No permission prompt is showing in that pane any more."})
     if pr["sig"] != sig:
         return self._send(409, {"ok": False, "error": "The prompt changed since you looked. Review it and try again."})
+    why = prompts_mod.second_yes(pr, a)
+    if why:
+        return self._send(409, {"ok": False, "risky": why, "error": f"This {why}. It needs a second yes."})
     if choice in ("option", "options", "text"):
         ok, d = beacon.answer_question(lambda *argv: herdr(*argv), pane, pr, a, read=lambda: read_prompt(pane))
         return self._send(200, {"ok": True, "result": d}) if ok else self._send(409, {"ok": False, "error": d if isinstance(d, str) else "herdr failed"})
@@ -6009,6 +6013,9 @@ def _remote_action(self, body):
             return self._send(400, {"ok": False, "error": "on another machine you can answer once or reject (or pick a question's option), never always"})
         if status != "blocked" or not rpane.get("prompt") or rpane["prompt"]["sig"] != sig:
             return self._send(409, {"ok": False, "error": "The prompt changed since you looked. Review it and try again."})
+        why = prompts_mod.second_yes(rpane["prompt"], a)
+        if why:
+            return self._send(409, {"ok": False, "risky": why, "error": f"This {why}. It needs a second yes."})
         args = {"pane": pane, "choice": choice, "sig": sig}
         if choice == "option":
             if not isinstance(a.get("index"), int):

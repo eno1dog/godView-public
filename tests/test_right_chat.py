@@ -3,6 +3,7 @@ import json
 import os
 import sqlite3
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -163,3 +164,52 @@ def test_the_wall_and_an_alert_name_the_chat(monkeypatch):
     assert server.chats_now(here) == {"w1:p1": A, "studio/w5:p1": B}
     monkeypatch.setattr(server, "local_pane", here.get)
     assert [server.chat_of(p) for p in ("w1:p1", "w1:p2", "studio/w5:p1", "studio/w5:p2", "gone/w1:p1", None)] == [A, None, B, None, None, None]
+
+
+def test_background_claude_sessions_get_rows_of_their_own(tmp_path):
+    import agent_scan
+    ids = {n: f"0b00000{n}-0000-4000-8000-000000000000" for n in range(1, 6)}
+    recs = tmp_path / ".claude" / "sessions"
+    recs.mkdir(parents=True)
+
+    def rec(pid, n, **more):
+        (recs / f"{pid}.json").write_text(json.dumps({"pid": pid, "sessionId": ids[n], "cwd": "/work/app", "kind": "interactive", **more}))
+    rec(11, 1, parkedJobId="aaaa")                                       # a terminal that shows the background session aaaa
+    rec(12, 2, kind="bg", jobId="aaaa", name="shown-one", status="busy")
+    rec(13, 3, kind="bg", jobId="bbbb", name="night-work", status="busy")
+    rec(14, 4, kind="bg", jobId="cccc", name="ended", status="busy")
+    (recs / "15.json").write_text("{half")
+    chats = tmp_path / ".claude" / "projects" / "-work-app"
+    chats.mkdir(parents=True)
+    for n in (3, 5):
+        (chats / f"{ids[n]}.jsonl").write_text("{}\n")
+    found = agent_scan.background(tmp_path, alive=lambda pid: pid != 14)
+    assert [t["pid"] for t in found] == [13]
+    later = int(time.time() * 1000) + 3_600_000                          # nothing written for an hour, but it says it works
+    row, = agent_scan.discover(found, tmp_path, now_ms=later)
+    assert (row["session"], row["title"], row["status"], row["background"]) == (ids[3], "night-work", "working", True)
+    # a terminal outside herdr shows its own chat, not the newest one in the folder
+    rec(16, 3)
+    row, = agent_scan.discover([{"tool": "claude", "pid": 16, "cwd": "/work/app"}], tmp_path, now_ms=later)
+    assert row["session"] == ids[3] and "background" not in row
+    rec(17, 4)                                                           # nothing written yet: still never another chat
+    assert agent_scan.discover([{"tool": "claude", "pid": 17, "cwd": "/work/app"}], tmp_path)[0]["session"] == ids[4]
+
+
+def test_claudes_own_helpers_are_not_agents():
+    import agent_scan
+    lines = ["  21 1 /x/claude daemon run --origin transient", "  22 21 claude bg-pty-host --bg-pty-host /tmp/a.sock 200 50 -- /x", "  23 22 claude bg-spare --bg-spare /tmp/a.sock", "  24 1 claude --model opus"]
+    assert [t["pid"] for t in agent_scan.live_terminals(lambda: lines, lambda pid: "/work/app")] == [24]
+
+
+def test_another_sessions_finish_is_not_this_ones(tmp_path):
+    def status(herdr, *recs):
+        claudes(tmp_path, *recs)
+        p = {"pane_id": "w1:p1", "agent": "claude", "cwd": "/work", "agent_status": herdr, "agent_session": {"value": B}}
+        transcripts.claude_on_screen([p], None, tmp_path, lambda pid: "w1:p1")
+        return p["agent_status"]
+    assert status("done", {**FRONT, "status": "busy"}, {**BACK, "status": "idle"}) == "working"
+    assert status("working", {**FRONT, "status": "idle"}, {**BACK, "status": "busy"}) == "idle"
+    assert status("blocked", {**FRONT, "status": "busy"}, BACK) == "blocked"        # a question on the screen stays one
+    assert status("done", {**FRONT, "status": "idle"}, BACK) == "done"
+    assert status("done", {**FRONT, "status": "busy"}) == "done"                    # one session: herdr's word

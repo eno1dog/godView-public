@@ -353,6 +353,36 @@ def parse_claude_prompt(plain):
     return parse_claude_plan(plain) or _parse_claude_numbered(plain)
 
 
+RISKS = [(re.compile(p, re.I), why) for p, why in (
+    (r"\brm\s+(?:-\S+\s+)*-(?:[a-z]*[rf]|-recursive|-force)", "deletes files for good"),
+    (r"\bfind\b.*\s-delete\b|\bshred\b|\bgit\s+clean\s+-\w*f", "deletes files for good"),
+    (r"\bgit\b.*\bpush\b.*(?:\s--force|\s--mirror|\s--delete|\s-\w*[fd]\b|\s\+\S)", "overwrites or deletes what is on the server"),
+    (r"\bgit\b.*\breset\b.*--hard|\bgit\b.*\bbranch\b.*\s(?-i:-D)\b|\bgit\s+stash\s+(?:clear|drop)", "throws away work"),
+    (r"\b(?:curl|wget)\b.*\|\s*(?:sudo\s+)?(?:\S*/)?(?:(?:ba|z|da)?sh|python\d?|node|perl|ruby)\b|\b(?:ba|z)?sh\b\s+(?:-c\s+)?.?(?:<\(|\$\()\s*(?:curl|wget)", "runs a script straight from the internet"),
+    (r"\b(?:sudo|doas)\b", "runs as the computer's administrator"),
+    (r"\bmkfs|\bdd\b.*\bof=|\bdiskutil\s+(?:erase|partition)|>\s*/dev/(?:sd|disk|nvme)", "can wipe a disk"),
+    (r"\b(?:drop\s+(?:table|database|schema)|truncate\s+table)\b", "deletes data from a database"),
+    (r"\bterraform\b.*\bdestroy\b|\bkubectl\b.*\bdelete\b|\bgh\s+repo\s+delete\b", "takes down something that runs"))]
+
+
+def risk(pr):
+    """Why allowing this needs a second yes, or None. A few things that can't be undone, not everything that changes something."""
+    if not pr or "Allow once" not in (pr.get("options") or []):
+        return None
+    text = " ".join(str(x) for x in pr.get("summary") or [])            # a long command is cut into lines there
+    return next((why for r, why in RISKS if r.search(text)), None)
+
+
+def second_yes(pr, args):
+    """The reason to ask again, when who answers can ask (it sends "sure") and hasn't. Older pages and apps don't send it: as before."""
+    if "sure" not in args or args.get("sure") is True or args.get("choice") == "reject":
+        return None
+    options, i = (pr or {}).get("options") or [], args.get("index")
+    if args.get("choice") == "option" and isinstance(i, int) and 0 <= i < len(options) and options[i] == "Reject":
+        return None
+    return risk(pr)
+
+
 BLOCKED = "Auto mode blocked this. Run it anyway?"                 # first line of the summary; rules.py never answers one that starts so
 CARD_KEY_RE = re.compile(r"((?:ctrl|alt)\+\w(?: \w)?) (always|once|deny)\b")
 CARD_NAMES = {"once": "Allow once", "always": "Allow always", "deny": "Reject"}

@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import godclient
+import herdr_cli
 
 
 def command(name):
@@ -115,7 +116,7 @@ def remove_from_shell(file):
 
 def herdr_runs():
     try:
-        p = subprocess.run(["herdr", "status", "server"], capture_output=True, text=True, timeout=10)
+        p = herdr_cli.run("status", "server", timeout=10)
         return "status: running" in p.stdout
     except (OSError, subprocess.SubprocessError):
         return False

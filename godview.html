@@ -274,6 +274,10 @@ details.ctg{margin:2px 0 6px}details.ctg summary{cursor:pointer;color:var(--mute
 .wt .tf button{padding:1px 8px;font-size:11px}
 #np{position:fixed;inset:0;background:#000000d0;display:none;align-items:flex-start;justify-content:center;z-index:26;padding:5vh 0;overflow:auto}
 #np.on{display:flex}
+#fnd{position:fixed;inset:0;background:#000000d0;display:none;align-items:flex-start;justify-content:center;z-index:26;padding:5vh 0;overflow:auto}
+#fnd.on{display:flex}#fnd-b{max-height:78vh;overflow:auto}
+.fr{padding:9px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.fr:last-child{border-bottom:0}.fr a{color:var(--working)}.fr .ft{display:flex;gap:10px;justify-content:space-between;align-items:baseline}.fr .fh{margin-top:4px;font-size:12px;opacity:.85}
+.fr .bad{color:var(--bad)}.fr .ok{color:var(--done)}.fr .wait{color:var(--blocked)}
 .npbox{width:min(780px,96vw);background:var(--bg);border:1px solid var(--working);box-shadow:0 0 30px var(--bg)}
 .nph{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);color:var(--working);letter-spacing:.14em;font-size:12px}
 .npb{padding:10px 14px}.npf{display:flex;justify-content:flex-end;gap:8px;padding:10px 14px;border-top:1px solid var(--line)}
@@ -672,6 +676,7 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 <div id="thm" role="dialog" aria-label="color theme"><div class="tbox"><div class="th2"><b>THEME</b><span>hover to preview · click or ↵ to keep · esc to cancel</span></div><div id="tlist"></div></div></div>
 <div id="wall" role="dialog" aria-label="all terminals"><div class="wh"><b>ALL TERMINALS</b><span id="wsum"></span><span id="wchips"></span><input id="wsearch" placeholder="filter…" spellcheck="false" autocomplete="off"><button id="wbig">larger</button><button id="wclose" title="close (esc, or w)">close</button></div><div id="wgrid"></div><div id="wempty" style="display:none;padding:30px;color:var(--muted)">no terminal matches</div></div>
 <div id="np" role="dialog" aria-modal="true" aria-label="new project or session"></div>
+<div id="fnd" role="dialog" aria-modal="true" aria-label="results" tabindex="-1"><div class="npbox"><div class="nph"><b id="fnd-t"></b><button class="x" id="fnd-x" title="close (esc)">esc</button></div><div class="npb" id="fnd-b"></div></div></div>
 <div id="pal" role="dialog" aria-modal="true" aria-label="command palette"><div class="pbox"><div class="prow"><span class="pp">›</span><input id="pin" placeholder="type a request or a command · / for the list ( /help )" autocomplete="off" spellcheck="false" aria-label="command"></div><div id="phint"></div><div id="plist" role="listbox"></div></div></div>
 <div id="launch" role="presentation" aria-hidden="true"><div id="launch-s"></div></div>
 <div id="sa" role="dialog" aria-label="subagents"><div class="sabox"><div class="sah"><b id="sa-t">SUBAGENTS</b><span id="sa-s"></span><span class="sp"></span><button id="sa-x">close</button></div><div id="sa-b"></div></div></div>
@@ -811,7 +816,7 @@ const BUILD=(document.querySelector('meta[name=herdr-build]')||{}).content||'';
 let reloadAt=0;
 function checkBuild(mc){                                      // the hub was updated: this page is old, so reload it (when nothing is being typed or open)
   if(!mc||!mc.build||!BUILD||BUILD.startsWith('__')||mc.build===BUILD||mc.build==='unknown')return;
-  const busy=modalOpen||(NP.el&&NP.el.classList.contains('on'))||pal.classList.contains('on')||/INPUT|TEXTAREA|SELECT/.test((document.activeElement||{}).tagName);
+  const busy=modalOpen||(NP.el&&NP.el.classList.contains('on'))||$("#fnd").classList.contains("on")||pal.classList.contains('on')||/INPUT|TEXTAREA|SELECT/.test((document.activeElement||{}).tagName);
   let b=$('#upd');
   if(!b){b=document.createElement('button');b.id='upd';b.textContent='a newer God View is ready · reload';b.onclick=()=>location.reload();document.body.appendChild(b)}
   if(!reloadAt)reloadAt=Date.now()+4000;
@@ -1696,7 +1701,11 @@ async function perm(pane,choice,sig){
   if(SPEC)return;
   const p=S.panes.find(x=>x.pane_id===pane),pr=S.prompts[pane],yes=choice==='once';
   if(!await ask({title:yes?'Allow once?':'Reject request?',who:(p?nameOf(p):pane)+' · '+pane,text:(pr&&pr.summary)||'',label:yes?'Allow once':'Reject',tone:yes?'done':'bad'}))return;
-  const r=await post('permission',{pane,choice,sig});
+  let r=await post('permission',{pane,choice,sig,sure:false});
+  if(!r.ok&&r.d.risky){
+    if(!await ask({title:'Really allow this?',who:(p?nameOf(p):pane)+' · it '+r.d.risky,text:(pr&&pr.summary)||'',label:'Yes, allow it',tone:'bad'}))return;
+    r=await post('permission',{pane,choice,sig,sure:true});
+  }
   toast(r.ok?(choice==='once'?'allowed once':'rejected'):(r.d.error||'could not answer'));
   setTimeout(poll,600);
 }
@@ -1933,6 +1942,8 @@ const PCMDS=[
   {c:'preview',al:['previews','app'],who:true,text:true,use:'/preview <project> [stop|restart|reset]',d:'start a project\'s app on the computer where its agent works and open it here (stop or restart it too)'},
   {c:'ask',al:['tellbrain','wakebrain'],text:true,use:'/ask <what you want the manager to do>',d:'wake the AI manager right now with an instruction (it only acts within its allowed ops)'},
   {c:'herdr',al:['window'],use:'/herdr',d:'open a herdr terminal window on this computer'},
+  {c:'pulls',al:['prs','pr'],use:'/pulls',d:'your open pull requests on GitHub and how their checks stand'},
+  {c:'search',al:['said','chats'],text:true,use:'/search <words>',d:'find words in what was said in any chat, on every computer'},
   {c:'usage',al:['tokens'],use:'/usage',d:'token usage across every OpenCode session'},
   {c:'past',al:['history'],use:'/past',d:'show or hide past sessions that are not running'},
   {c:'resume',who:true,use:'/resume <session>',d:'continue a past session in a new herdr workspace'},
@@ -2282,6 +2293,8 @@ async function palRun(v){
     const r=await postTo('/api/controllers/limits',{paused:!ct.paused});toast(r.ok?(r.d.paused?'manager paused':'manager resumed'):'failed');return'done';
   }
   if(c==='filter'){$('#q').value=P.text;S.q=P.text;renderCards();return'done'}
+  if(c==='pulls'){await showPulls();return'done'}
+  if(c==='search'){if(!P.text){toast('type the words to look for');return'stay'}await showFound(P.text);return'done'}
   if(c==='usage'){tab('use');renderUsage();return'done'}
   if(c==='past'){$('#past-h').click();return'done'}
   if(c==='resume'){
@@ -2454,6 +2467,33 @@ pal.addEventListener('keydown',e=>{
     else palSubmit();
   }
 });
+
+/* ---------- results in a panel: pull requests, and words in chats ---------- */
+const FND={n:0,back:null};
+function fndOpen(title){FND.back=document.activeElement;$('#fnd-t').textContent=title;$('#fnd-b').innerHTML='<div class="muted">looking on every computer…</div>';$('#fnd').classList.add('on');$('#fnd').focus();return++FND.n}
+function fndClose(){FND.n++;$('#fnd').classList.remove('on');if(FND.back&&FND.back.focus)FND.back.focus()}
+$('#fnd-x').onclick=fndClose;
+$('#fnd').addEventListener('mousedown',e=>{if(e.target.id==='fnd')fndClose()});
+document.addEventListener('keydown',e=>{if($('#fnd').classList.contains('on')&&e.key==='Escape'){e.preventDefault();e.stopPropagation();fndClose()}},true);
+// <found>
+const ghLink=u=>/^https:\/\/github\.com\//.test(String(u||''))?String(u):'';
+function pullsHtml(d,now){
+  if(!d)return'<div class="muted">the hub did not answer</div>';
+  const checks=p=>p.checks==='bad'?`<span class="bad">failing: ${esc((p.failing||[]).join(', '))}</span>`:p.checks==='wait'?`<span class="wait">${+p.waiting||0} still running</span>`:p.checks==='ok'?`<span class="ok">${+p.passed||0} checks passed</span>`:'no checks';
+  const rows=(d.pulls||[]).map(p=>`<div class="fr"><div class="ft"><a href="${esc(ghLink(p.url))}" target="_blank" rel="noopener">${esc(p.title)}</a><span class="muted">${esc(p.repo)} #${+p.number||0}</span></div><div class="fh">${p.draft?'draft · ':''}${checks(p)}${p.conflict?' · <span class="bad">has conflicts</span>':''}${p.review==='approved'?' · <span class="ok">approved</span>':p.review==='changes'?' · <span class="wait">changes asked</span>':p.review==='needed'?' · needs a review':''} · +${+p.added||0} −${+p.removed||0} in ${+p.files||0} file${p.files===1?'':'s'} · ${esc(p.branch)}</div></div>`).join('');
+  const why=Object.entries(d.why||{}).map(([m,w])=>`${m}: ${w}`).concat((d.silent||[]).map(m=>`${m} did not answer`));
+  return(rows||'<div class="muted">no open pull requests</div>')+(why.length?`<div class="muted">${esc(why.join(' · '))}</div>`:'');
+}
+function foundHtml(d,now){
+  if(!d)return'<div class="muted">nothing came back: type at least two letters, or try again</div>';
+  const rows=(d.chats||[]).map(c=>`<div class="fr"><div class="ft"><b>${esc(c.title||c.cwd.split('/').pop()||c.session)}</b><span class="muted">${esc(c.machine)} · ${esc(c.tool)}</span></div>${c.hits.map(h=>`<div class="fh"><span class="muted">${h.role==='user'?'you':'agent'}${h.time?' · '+ago(Math.max(0,now-(h.time>1e12?h.time/1000:h.time))):''}</span> ${esc(h.text)}</div>`).join('')}${c.pane?`<div class="fh"><button data-fpane="${esc(c.pane)}">open its chat</button></div>`:'<div class="muted">not running now</div>'}</div>`).join('');
+  const why=[...(d.silent||[]).map(m=>`${m} did not answer`),...(d.partial||[]).map(m=>`${m} has more than it could look through`)];
+  return(rows||'<div class="muted">those words were not found</div>')+(why.length?`<div class="muted">${esc(why.join(' · '))}</div>`:'');
+}
+// </found>
+async function showPulls(){const n=fndOpen('PULL REQUESTS'),d=await j('/api/app/pulls');if(n===FND.n)$('#fnd-b').innerHTML=pullsHtml(d,Date.now()/1000)}
+async function showFound(q){const n=fndOpen('IN CHATS: '+q.slice(0,60)),d=await j('/api/app/search?q='+encodeURIComponent(q));if(n===FND.n)$('#fnd-b').innerHTML=foundHtml(d,Date.now()/1000)}
+$('#fnd-b').addEventListener('click',e=>{const b=e.target.closest('[data-fpane]');if(b){fndClose();chatOpen(b.dataset.fpane)}});
 
 /* ---------- new project / session popup ---------- */
 const NP={el:null,machine:'',browse:null,busy:false,models:null};

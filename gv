@@ -36,6 +36,7 @@ import agents  # noqa: E402
 import gvglobe  # noqa: E402
 import gvproxy  # noqa: E402
 import gvtools  # noqa: E402
+import herdr_cli  # noqa: E402
 PROXY = os.path.join(os.path.dirname(os.path.realpath(__file__)), "gvproxy.py")
 
 HOME = os.path.expanduser("~")
@@ -168,8 +169,9 @@ class HubError(Exception):
     """not_sent: certain the hub did nothing with the request (couldn't reach it, token or request refused before running,
     or the machine never picked it up and it was cancelled), so trying again is safe. False: it may have happened."""
 
-    def __init__(self, msg, not_sent=False, code=None):
+    def __init__(self, msg, not_sent=False, code=None, risky=None):
         super().__init__(msg)
+        self.risky = risky                                 # why the hub wants a second yes before it allows something
         self.not_sent, self.code = not_sent, code          # code: what the hub answered, None when it did not
 
 
@@ -240,7 +242,7 @@ class Hub:
                 return self._req(method, path, body, timeout, retried=True)
             why = str(d.get("error") or (d.get("result") if isinstance(d.get("result"), str) else ""))
             refused = e.code in (400, 401, 403, 404, 409) or (e.code == 504 and "cancelled" in why)   # turned away before running
-            raise HubError(why or f"hub said {e.code}", not_sent=refused, code=e.code)
+            raise HubError(why or f"hub said {e.code}", not_sent=refused, code=e.code, risky=d.get("risky"))
         except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
             self.token = None
             why = getattr(e, "reason", e)
@@ -2870,7 +2872,7 @@ class App:
             # gv is in a herdr pane and the session is in the same herdr: switch the view to it rather than nest herdr.
             ws = r["pane"].split(":")[0]
             try:
-                p = subprocess.run(["herdr", "workspace", "focus", ws], capture_output=True, text=True, errors="replace", timeout=10)
+                p = herdr_cli.run("workspace", "focus", ws, errors="replace", timeout=10)
                 self.msg = (f"switched herdr to {display_name(r)} · ctrl+b b, then gv's workspace, comes back" if p.returncode == 0
                             else f"could not switch herdr: {(p.stderr or p.stdout).strip()[:100]}")
             except (OSError, subprocess.SubprocessError) as e:
@@ -2939,7 +2941,16 @@ class App:
             self.msg = "that session ended; its pane id now belongs to another session"
             return
         try:
-            self.hub.act("permission", dict(args, pane=r["id"], sig=a.get("sig")))
+            args = dict(args, pane=r["id"], sig=a.get("sig"))
+            try:
+                self.hub.act("permission", dict(args, sure=False))
+            except HubError as e:
+                if not e.risky:
+                    raise
+                if not self.confirm_card("Really allow this?", [f"It {e.risky}:", ""] + textwrap.wrap(" ".join(str(x) for x in a.get("detail") or []) or a.get("question") or "", 70)[:14], yes="Y"):
+                    self.msg = "not answered"
+                    return
+                self.hub.act("permission", dict(args, sure=True))
             self.msg = f"{said} · {display_name(r)} ({short(self.cfg, r['machine'])})"
             self.pet_award("answered", quick=(r.get("since") or 999) < 120)
             with self.lock:                                       # drop it from the list now; the next refresh confirms
@@ -5612,7 +5623,7 @@ def _open_cli(cfg, row):
     if INSIDE_HERDR and row["machine"] == cfg["local"]:
         ws = row["pane"].split(":")[0]
         try:
-            p = subprocess.run(["herdr", "workspace", "focus", ws], capture_output=True, text=True, errors="replace", timeout=10)
+            p = herdr_cli.run("workspace", "focus", ws, errors="replace", timeout=10)
         except (OSError, subprocess.SubprocessError) as e:
             print(f"gv: could not switch herdr: {e}")
             return 1

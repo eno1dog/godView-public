@@ -729,3 +729,12 @@ def test_network_listener_waits_for_tailscale_after_a_reboot(monkeypatch, capsys
     server.serve_network("100.64.0.9", 8787, retry_s=0.01)
     err = capsys.readouterr().err
     assert len(tries) == 3 and "waiting for 100.64.0.9" in err and "password required" in err
+
+
+def test_herdr_is_started_in_one_place():
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    direct = re.compile(r"""(?:run|Popen|check_output|call)\(\s*\[\s*["']herdr["']""")
+    found = {f.name: len(direct.findall(f.read_text())) for f in [*root.glob("*.py"), root / "gv", root / "godctl"]}
+    assert {k: v for k, v in found.items() if v} == {"gv": 1}            # that one is a small script gv runs on the other computer

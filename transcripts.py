@@ -188,6 +188,11 @@ def claude_on_screen(panes, screen=None, home=None, pane_of=_pane_of):
         sid, sure = _on_screen(mine, (lambda pid=p["pane_id"]: screen(pid)) if screen else None)
         if sure:
             p["agent_session"] = {**(p.get("agent_session") or {}), "agent": "claude", "kind": "id", "value": sid}
+            own = next((d.get("status") for d in mine if str(d["sessionId"]) == sid), None)      # herdr's status may be another session's too
+            if own == "busy" and p.get("agent_status") in ("idle", "done"):
+                p["agent_status"] = "working"
+            elif own == "idle" and p.get("agent_status") == "working":
+                p["agent_status"] = "idle"
         else:
             p["agent_session"], p["session_unclear"] = None, True
     return panes

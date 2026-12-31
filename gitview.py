@@ -653,13 +653,48 @@ def add_worktree(top, branch, name, root="~/idea-builds"):
     return (True, dest) if rc == 0 else (False, "git worktree add failed: " + err.strip()[:160])
 
 
+INCLUDE, INCLUDE_FILES, INCLUDE_BYTES = ".worktreeinclude", 200, 50_000_000
+
+
+def copy_included(top, dest):
+    """Copy what git ignores and the project's .worktreeinclude names (like .env) into a new worktree. It is the file Claude Code reads for
+    its own worktrees, written like .gitignore. Never a tracked file, a link, anything outside the project or over a file that is there.
+    Returns how many were copied."""
+    import shutil
+    if not os.path.isfile(os.path.join(top, INCLUDE)):
+        return 0
+    named = _git(top, "ls-files", "-z", "--others", "--ignored", f"--exclude-from={os.path.join(top, INCLUDE)}") or ""
+    ignored = set((_git(top, "ls-files", "-z", "--others", "--ignored", "--exclude-standard") or "").split("\0"))
+    done = size = 0
+    real, into = os.path.realpath(top), os.path.realpath(dest)
+    for rel in named.split("\0"):
+        src, to = os.path.join(real, rel), os.path.join(into, rel)
+        if not rel or rel not in ignored or os.path.realpath(src) != src or not os.path.isfile(src) or os.path.lexists(to):
+            continue
+        size += os.path.getsize(src)
+        if done >= INCLUDE_FILES or size > INCLUDE_BYTES:
+            break
+        try:
+            os.makedirs(os.path.dirname(to), exist_ok=True)
+            if not (os.path.realpath(os.path.dirname(to)) + os.sep).startswith(into + os.sep):
+                continue
+            shutil.copy2(src, to)
+            done += 1
+        except OSError:
+            continue
+    return done
+
+
 def session_worktree(top, tool, root="~/gv-worktrees", now=None):
     """An isolated session's own checkout: git worktree add -b gv/TOOL-MMDD-HHMMSS ~/gv-worktrees/REPO-TOOL-MMDD-HHMMSS from the main
     branch. The folder the person works in is never touched. Returns (ok, path or reason)."""
     tool = re.sub(r"[^a-z0-9]+", "", str(tool or "agent").lower())[:12] or "agent"
     stamp = time.strftime("%m%d-%H%M%S", time.localtime(now))
     repo = re.sub(r"[^a-z0-9]+", "-", os.path.basename(main_checkout(top).rstrip("/")).lower()).strip("-")[:24].strip("-") or "repo"
-    return add_worktree(main_checkout(top), f"gv/{tool}-{stamp}", f"{repo}-{tool}-{stamp}", root)
+    ok, dest = add_worktree(main_checkout(top), f"gv/{tool}-{stamp}", f"{repo}-{tool}-{stamp}", root)
+    if ok:
+        copy_included(main_checkout(top), dest)
+    return ok, dest
 
 
 def project_brief(top, max_chars=9000):

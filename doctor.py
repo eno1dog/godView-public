@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 import agents
+import herdr_cli
 
 HERE = Path(__file__).resolve().parent
 HERDR_NAME = {"agy": "antigravity-cli"}                  # where herdr's add-on has another name than herdr's agent
@@ -23,7 +24,7 @@ OLDEST_HERDR = (0, 9, 3)                                 # what God View is test
 
 def _herdr(*args, timeout=15):
     try:
-        p = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=timeout)
+        p = herdr_cli.run(*args, timeout=timeout)
         return p.returncode == 0, (p.stdout or p.stderr or "").strip()
     except (OSError, subprocess.SubprocessError):
         return False, ""

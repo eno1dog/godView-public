@@ -1121,11 +1121,16 @@ function pushClear(pane){
 async function sendAnswer(a,pr,choice,extra){
   if(P.busy){toast('one answer at a time…',true);return}
   P.busy=true;
-  const args={pane:a.id,choice,sig:pr.sig};
+  const args={pane:a.id,choice,sig:pr.sig,sure:false};
   if(choice==='option')args.index=extra.index;
   if(choice==='text')args.text=extra.text;
   if(choice==='options'){args.indexes=extra.indexes;if(extra.text)args.text=extra.text}
-  const r=await act('permission',args);
+  let r=await act('permission',args);
+  if(!r.ok&&r.d.risky){
+    const yes=await confirmAct({title:'Really allow this?',html:`It <b>${esc(r.d.risky)}</b>.<br><br>${esc([].concat(pr.summary||[]).join('\n'))}`,label:'Yes, allow it',tone:'bad'});
+    if(!yes){P.busy=false;return}
+    r=await act('permission',{...args,sure:true});
+  }
   P.busy=false;
   if(r.ok){
     pushClear(a.id);

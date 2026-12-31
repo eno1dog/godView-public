@@ -18,6 +18,8 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlparse
 
+import herdr_cli
+
 PROVIDER = ""                   # a provider in OpenCode's config; "": any of them, by full name (provider/model)
 DEFAULT_MODEL = ""              # "": whatever OpenCode itself uses
 LABEL = ""                      # what to call the model service on the pages
@@ -72,7 +74,7 @@ def full_model(model):
 
 
 def herdr(*args):
-    p = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=60)
+    p = herdr_cli.run(*args, timeout=60)
     out = (p.stdout or "").strip()
     try:
         data = json.loads(out)

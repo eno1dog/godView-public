@@ -23,6 +23,7 @@ import chatsearch
 import homecheck
 import hwstats
 import asks
+import herdr_cli
 import opencode_scan
 import transcripts
 import previews
@@ -45,7 +46,7 @@ NOISE = re.compile(r"Jump to latest|Instructions updated|ctrl\+p|^[│┃╹▀�
 
 def _herdr(*args, timeout=10):
     try:
-        p = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=timeout)
+        p = herdr_cli.run(*args, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return p.stdout if p.returncode == 0 else None
@@ -160,7 +161,11 @@ def mark_waiting(snap, read=None, now=None):
     now = now if now is not None else time.time()
     mark_opencode(snap, read, now)
     try:
+        was = {p.get("pane_id"): p.get("agent_status") for p in snap.get("panes") or []}
         transcripts.claude_on_screen(snap.get("panes") or [], read)
+        now_is = {p["pane_id"]: p["agent_status"] for p in snap.get("panes") or [] if p.get("agent_status") != was.get(p.get("pane_id"))}
+        for a in snap.get("agents") or [] if now_is else ():
+            a["agent_status"] = now_is.get(a.get("pane_id"), a.get("agent_status"))
     except Exception:                                           # herdr's own word stands
         pass
     waiting = set()
@@ -839,7 +844,7 @@ def wait_for_change(interval, sig, check=None, sleep=time.sleep, clock=time.time
 
 def _herdr_json(*args):
     """Run a herdr command and return its parsed JSON; raise with herdr's own message if it fails."""
-    p = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=120)
+    p = herdr_cli.run(*args, timeout=120)
     if p.returncode != 0:
         raise RuntimeError(f"herdr {' '.join(args[:2])} failed: {(p.stderr or p.stdout).strip()[:200]}")
     try:

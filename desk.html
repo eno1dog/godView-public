@@ -604,7 +604,9 @@ async function send(){
 async function approve(id,yes){
   const pr=D.prompts[id];
   if(!pr||!pr.sig){toast('the prompt is not readable yet: press t to answer it in the terminal',true);return}
-  const r=await act('permission',{pane:id,choice:yes?'once':'reject',sig:pr.sig});
+  const args={pane:id,choice:yes?'once':'reject',sig:pr.sig};
+  const r=await act('permission',{...args,sure:D.risky===id+pr.sig&&Date.now()-D.riskyT>600&&Date.now()-D.riskyT<15000});
+  if(!r.ok&&r.d.risky){D.risky=id+pr.sig;D.riskyT=Date.now();return toast(`this ${r.d.risky}: read it, then press again to really allow it`,true)}
   if(!r.ok)return toast(r.d.error||'could not answer',true);
   toast(yes?'approved once':'denied');
   D.queue=D.queue.filter(q=>q.id!==id);delete D.prompts[id];if(D.came&&D.sel===id)D.came=null;render();tWall=0;

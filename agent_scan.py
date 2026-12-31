@@ -18,6 +18,8 @@ WORKING_WITHIN_S = 30
 WAITING_AFTER_S = 20
 CODEX_CALLS = {"function_call", "custom_tool_call", "local_shell_call"}
 CLAUDE_HEADLESS = {"-p", "--print"}
+CLAUDE_NON_TUI = {"daemon", "bg-pty-host", "bg-spare"}        # Claude Code's own helpers for background sessions; background() lists those
+BUSY = {"busy": "working", "shell": "working", "waiting": "blocked", "idle": "idle"}
 CODEX_NON_TUI = {"exec", "e", "app-server", "login", "logout", "mcp", "mcp-server", "proto", "completion", "debug", "apply", "a", "help", "review", "cloud", "sandbox"}
 TOOL_PREFIX = {"claude": "cc", "codex": "cx"}
 
@@ -53,7 +55,7 @@ def live_terminals(ps_lines=opencode_scan._ps_lines, cwd_of=opencode_scan._cwd_o
         if tool not in TOOL_PREFIX:
             continue
         rest = argv[1:]
-        if tool == "claude" and (CLAUDE_HEADLESS & set(rest)):
+        if tool == "claude" and (CLAUDE_HEADLESS & set(rest) or (rest and rest[0] in CLAUDE_NON_TUI)):
             continue
         if tool == "codex" and rest and rest[0] in CODEX_NON_TUI:
             continue
@@ -70,10 +72,38 @@ def _encode(cwd):
     return re.sub(r"[^A-Za-z0-9]", "-", cwd)               # Claude Code names a project's folder after its path, every symbol as "-"
 
 
-def _claude_session(cwd, home):
+def _claude_records(home):
+    """What Claude Code writes down about each of its running processes: {pid: record}. Its own files, so anything odd is left out."""
+    out = {}
+    for f in (home / ".claude" / "sessions").glob("*.json"):
+        try:
+            d = json.loads(f.read_text())
+            if int(d["pid"]) == int(f.stem) and re.fullmatch(r"[0-9a-f-]{36}", str(d["sessionId"])) and str(d.get("cwd") or "").startswith("/"):
+                out[int(f.stem)] = d
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return out
+
+
+def background(home=None, alive=None):
+    """[{tool, pid, cwd, record}] for Claude Code sessions that run in the background and that no terminal shows right now."""
+    def runs(pid):
+        try:
+            os.kill(pid, 0)
+            return True
+        except OSError:
+            return False
+    recs = _claude_records(Path(home) if home else Path.home())
+    recs = {pid: d for pid, d in recs.items() if (alive or runs)(pid)}
+    shown = {d.get("parkedJobId") for d in recs.values() if d.get("kind") != "bg" and d.get("parkedJobId")}
+    return [{"tool": "claude", "pid": pid, "cwd": d["cwd"], "record": d} for pid, d in sorted(recs.items())
+            if d.get("kind") == "bg" and d.get("jobId") and d["jobId"] not in shown]
+
+
+def _claude_session(cwd, home, session=None):
     d = home / ".claude" / "projects" / _encode(cwd)
     try:
-        files = sorted(d.glob("*.jsonl"), key=lambda f: f.stat().st_mtime, reverse=True)
+        files = [d / f"{session}.jsonl"] if session else sorted(d.glob("*.jsonl"), key=lambda f: f.stat().st_mtime, reverse=True)
     except OSError:
         return None
     if not files:
@@ -196,12 +226,17 @@ def known_dirs(home=None, limit=40):
 
 def discover(terminals=None, home=None, now_ms=None):
     """Claude Code and Codex terminals outside herdr, shaped like the OpenCode ones plus `tool`."""
-    terminals = live_terminals() if terminals is None else terminals
     home = Path(home) if home else Path.home()
+    terminals = live_terminals() + background(home) if terminals is None else terminals
+    recs = _claude_records(home) if any(t["tool"] == "claude" for t in terminals) else {}
     now_ms = now_ms if now_ms is not None else int(time.time() * 1000)
     out, taken = [], set()
     for t in terminals:
-        sess = (_claude_session if t["tool"] == "claude" else _codex_session)(t["cwd"], home) or {}
+        rec = t.get("record") or (recs.get(t["pid"]) if t["tool"] == "claude" else None)
+        if rec:                                           # the process itself says which chat it has
+            sess = _claude_session(rec["cwd"], home, rec["sessionId"]) or {"session": rec["sessionId"]}
+        else:
+            sess = (_claude_session if t["tool"] == "claude" else _codex_session)(t["cwd"], home) or {}
         if sess.get("session") in taken:                  # several terminals in one folder: the newest transcript is only one of them
             sess = {}
         taken.add(sess.get("session"))
@@ -209,8 +244,11 @@ def discover(terminals=None, home=None, now_ms=None):
         quiet = not updated or now_ms - updated >= WORKING_WITHIN_S * 1000
         waiting = bool(sess.get("file")) and updated and now_ms - updated >= WAITING_AFTER_S * 1000 and _open_call(sess["file"], t["tool"])
         name = os.path.basename(t["cwd"].rstrip("/")) or t["cwd"]
+        status = "blocked" if waiting else "idle" if quiet else "working"
+        if t.get("record") and not waiting:               # a long step writes nothing for a while: Claude Code says itself that it works
+            status = BUSY.get(t["record"].get("status"), status)
         out.append({
             "id": f"oc:{TOOL_PREFIX[t['tool']]}{t['pid']}", "pid": t["pid"], "tool": t["tool"], "session": sess.get("session"), "cwd": t["cwd"],
-            "title": sess.get("title") or f"{'Claude Code' if t['tool'] == 'claude' else 'Codex'} · {name}", "model": None, "tokens": 0,
-            "updated": updated, "status": "blocked" if waiting else "idle" if quiet else "working"})
+            "title": (t.get("record") or {}).get("name") or sess.get("title") or f"{'Claude Code' if t['tool'] == 'claude' else 'Codex'} · {name}", "model": None, "tokens": 0,
+            "updated": updated, "status": status, **({"background": True} if t.get("record") else {})})
     return out

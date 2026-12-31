@@ -95,7 +95,7 @@ def test_every_answer_goes_through_a_confirmation_with_the_exact_prompt():
         assert "confirmAct(" in body, fn
         assert "summaryText(pr)" in body, fn
     assert "async function sendAnswer(a,pr,choice,extra)" in HTML
-    assert "const args={pane:a.id,choice,sig:pr.sig};" in HTML
+    assert "const args={pane:a.id,choice,sig:pr.sig,sure:false};" in HTML
     assert "if(pr.selected==null)" in HTML                                         # an unreadable highlight is never guessed
     assert "if(choice==='always'&&String(id).includes('/'))" in HTML                # other computers: once or reject only
     assert "opts.includes('Allow always')&&!remote" in HTML
