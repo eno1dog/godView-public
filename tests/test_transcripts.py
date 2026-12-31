@@ -135,10 +135,12 @@ def test_a_claude_herdr_knows_nothing_about_is_found_by_its_own_process(tmp_path
     d = tmp_path / ".claude" / "sessions"
     d.mkdir(parents=True)
     for pid, sid, at in ((11, "s-old", 1), (12, "s-new", 2), (13, "s-other", 3)):
-        (d / f"{pid}.json").write_text(json.dumps({"pid": pid, "sessionId": sid, "startedAt": at}))
+        (d / f"{pid}.json").write_text(json.dumps({"pid": pid, "sessionId": sid, "startedAt": at, "name": sid}))
     (d / "14.json").write_text("half a fi")
     panes = {11: "w3:p1", 12: "w3:p1", 13: "w4:p1"}
-    assert transcripts.claude_pane_session("w3:p1", tmp_path, panes.get) == "s-new"
+    assert transcripts.claude_pane_session("w4:p1", tmp_path, panes.get) == "s-other"
+    assert transcripts.claude_pane_session("w3:p1", tmp_path, panes.get) is None        # two terminals' worth behind one pane: the newest is a guess
+    assert transcripts.claude_pane_session("w3:p1", tmp_path, panes.get, lambda: "─" * 20 + " s-old ─") == "s-old"      # its screen says which
     assert transcripts.claude_pane_session("w9:p1", tmp_path, panes.get) is None        # no process names it: no guess
     assert transcripts.claude_pane_session("", tmp_path, lambda pid: "") is None
     assert transcripts.claude_pane_session("w3:p1", tmp_path / "none", panes.get) is None
