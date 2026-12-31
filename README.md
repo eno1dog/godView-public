@@ -89,6 +89,12 @@ curl -fsSL https://godviewer.com/install.sh | sh     # read it first at the same
 ```
 It asks one question, "Do this now?", and then gets [herdr](https://herdr.dev) (which runs your agents) with herdr's own installer, keeps herdr and the hub running from every login, and adds a few lines to your shell's startup file. Open a new terminal window, start `claude`, `codex` or `opencode` as you always do, and type `gv` in another one, or open http://127.0.0.1:8787/godview.
 
+After that it asks where new projects should go, and whether to add herdr's own add-ons and Claude Code's plan limits. Enter is fine for both.
+
+Something not right? `godctl doctor` says in plain words what works and what fixes the rest; `godctl doctor --fix` adds what is missing after asking.
+
+`godctl approvals watch` tries the surer way to answer Claude Code (its own hook instead of keys) without using it yet; `godctl approvals` shows how often both agreed, `on` uses it, `off` takes it back. Claude Code's question stays in the terminal all the time, and the first answer counts.
+
 Said no, or installed earlier? `godctl setup` asks again. `godctl setup --undo` takes it all back; your keys, history and running agents stay.
 
 **Which sessions it finds:** all of them, by itself and without a restart, also ones that ran before the hub did. Agents inside herdr you can answer, message and stop from anywhere. Claude Code, Codex and OpenCode sessions outside it are listed too, but only to look at. That is what the lines in your startup file are for: they make those three start inside herdr from any terminal (zsh and bash). `GV_PLAIN=1 claude` skips it once. An alias that points straight at a program file, like `alias claude="/some/path/claude"`, goes around it.

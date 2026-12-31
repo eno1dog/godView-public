@@ -4341,6 +4341,8 @@ def digest_now():
     last = dict(POOL.map(pane_last, panes))
     blocked = [p["pane_id"] for p in panes if p.get("agent_status") == "blocked"]
     prompts = {pid: pr for pid, pr in zip(blocked, POOL.map(read_prompt, blocked)) if pr}
+    for p in panes:
+        beacon.watch_asks(p, prompts.get(p["pane_id"]))
     prompts.update(remote_prompts())
     with HIST_LOCK:
         ps = dict(PANE_SESSIONS)

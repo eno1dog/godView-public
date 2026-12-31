@@ -13,6 +13,7 @@ os.environ.pop("GODVIEW_DATA", None)            # a real hub's data folder is ne
 @pytest.fixture(autouse=True)
 def no_real_opencode(monkeypatch):
     import beacon
+    import doctor
     import godsimple
     import server
     monkeypatch.setattr(godsimple, "PERSON", None)                                     # not the name or prefixes saved on this computer
@@ -23,6 +24,8 @@ def no_real_opencode(monkeypatch):
     for k, v in (("PROVIDER", "horizon-gpu"), ("DEFAULT_MODEL", "glm-5.3"), ("LABEL", "Horizon GPU"), ("FALLBACK_MODELS", ["glm-5.3"]),
                  ("CONFIG", "/nonexistent/opencode.json"), ("CHECK_URL", ""), ("NOTE", "")):       # never this computer's own OpenCode config
         monkeypatch.setattr(server.spinup, k, v)
+    monkeypatch.setattr(doctor, "_herdr", lambda *a, **k: (False, ""))                       # never this computer's own herdr, agents or settings
+    monkeypatch.setattr(doctor, "installed", lambda *a: [])
     monkeypatch.setattr(beacon, "_scan", lambda: SimpleNamespace(session_info=lambda ids: {}, discover=lambda mapped: []))
     monkeypatch.setattr(beacon, "_all_past", lambda exclude: [])
     monkeypatch.setattr(server, "past_local", lambda: [])

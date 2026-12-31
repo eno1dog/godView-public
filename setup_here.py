@@ -157,6 +157,13 @@ def setup(yes=False, undo=False, ask=input, out=print, machine=None, watch=False
             gone = service.install_hub(uninstall=True)["removed"]
         except RuntimeError as e:
             gone = out(f"  left    {e}")
+        import asks
+        import doctor
+        try:
+            asks.turn(None)
+        except (RuntimeError, OSError) as e:
+            out(f"  left    {e}")
+        doctor.undo(out=out)
         for done, text in ((gone, "the hub stopped, and no longer starts by itself"), (service.leave(), "this computer no longer reports to a hub"),
                            (service.forget_herdr(), "herdr no longer starts by itself (it runs on for now, with your agents)"),
                            (remove_from_shell(file), f"the lines in {tilde(file)} are gone")):
@@ -181,12 +188,14 @@ def setup(yes=False, undo=False, ask=input, out=print, machine=None, watch=False
     if rc is not None:
         out("\nNow open a NEW terminal window. Start an agent as you always do (claude, codex, opencode), and in another window type:  gv")
         out("Agents that already run in other windows are listed too, but only to look at: start them again to answer and message them from here.")
+        import doctor
         import joining
         if not yes and rc == 0:
             try:
                 ask_projects(ask, out)
             except (EOFError, KeyboardInterrupt):
                 pass
+            doctor.fix(ask=ask, out=out)
         if not yes and rc == 0 and service.our_hub() is not None and joining.tailscale_ip():
             try:
                 if ask("\nUse this from your other computers and your phone too, over Tailscale? It asks you to choose a password. [y/N] ").strip().lower() in ("y", "yes"):
@@ -195,7 +204,9 @@ def setup(yes=False, undo=False, ask=input, out=print, machine=None, watch=False
                         out(f"Open. From your other computers and your phone: http://{where}/godview")
             except (EOFError, KeyboardInterrupt):
                 pass
-        out("The iPhone or iPad app?  It needs an https address:  godctl phone")
+        out("\nHow it stands now (any time:  godctl doctor):")
+        doctor.say(doctor.look(hub=doctor.hub_row), out)
+        out("\nThe iPhone or iPad app?  It needs an https address:  godctl phone")
         out("Another computer?  In gv, type /add. God View is on one already?  Put Tailscale on both, then here:  godctl join")
     return 1 if rc is None else rc
 

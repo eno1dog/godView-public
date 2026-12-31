@@ -22,6 +22,7 @@ import pictures
 import chatsearch
 import homecheck
 import hwstats
+import asks
 import opencode_scan
 import transcripts
 import previews
@@ -429,6 +430,7 @@ def collect(machine, st, snapshot=None, reader=None, now=None, control=False, se
             pane["running"] = busy[pid]
         pc = st.setdefault("prompts", {})
         if status != "blocked" or p.get("agent") not in agents.FULL:
+            watch_asks(p, None)
             pc.pop(pid, None)                                    # a new wait must never show the last one's question; other tools' questions are never read
         else:                                                    # read the permission prompt here, where the screen is
             pkey = (key, int(now // PROMPT_REREAD_S))            # herdr's revision does not always move, so re-read a waiting screen every few seconds
@@ -439,6 +441,7 @@ def collect(machine, st, snapshot=None, reader=None, now=None, control=False, se
                     pc[pid] = (pkey, None)
             if pc[pid][1]:
                 pane["prompt"] = pc[pid][1]
+                watch_asks(p, pc[pid][1])
         panes.append(pane)
     for gone in set(since) - seen:
         since.pop(gone, None)
@@ -766,8 +769,32 @@ def answer_question(runner, pane, pr, args, look=None, read=None):
     return ok, said
 
 
+def _claude_chat(pane):
+    snap = snapshot_from_herdr() or {}
+    p = next((x for x in snap.get("panes", []) if x.get("pane_id") == pane), None)
+    return chat_on_screen(p, snap["panes"])[0] if p else None
+
+
+def watch_asks(p, pr):
+    """Compare what a Claude's screen asks with what its hook said, while that trial runs. Never in the way of anything."""
+    try:
+        if p.get("agent") != "claude" or not asks.mode():
+            return
+        sid = (p.get("agent_session") or {}).get("value")
+        if pr:
+            asks.compare(p["pane_id"], pr, sid)
+        elif p.get("agent_status") not in ("blocked", "unknown"):
+            asks.settle(p["pane_id"], sid)
+    except Exception:
+        pass
+
+
 def answer_choice(runner, pane, pr, choice, read=None):
     """Answer a permission prompt; the highlight is looked at once more before Enter. Returns (ok, said)."""
+    if asks.mode() == "answer" and pr.get("agent") == "claude":  # Claude Code's own hook, when it is there for exactly this question
+        said = asks.through_hook(pane, pr, choice, read or (lambda: _prompt_of(pane)), _claude_chat(pane))
+        if said:
+            return said
     keys, why = prompts.keys_for_choice(pr, choice)
     if not keys:
         return False, why

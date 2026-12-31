@@ -73,11 +73,11 @@ def _errlog(msg):
 
 
 BUNDLES = {
-    "reporter": ["godctl", "godclient.py", "gitview.py", "beacon.py", "opencode_scan.py", "running.py", "agent_scan.py", "prompts.py", "projects.py", "service.py", "godview-tunnel", "toolinfo.py", "toolusage.py", "previews.py", "servicestatus.py", "homecheck.py", "sites.py", "chatsearch.py", "pulls.py", "undo.py", "groups.py", "files.py", "hwstats.py", "diskstats.py", "transcripts.py", "agentcmds.py", "agents.py", "ending.py", "limits.py", "pictures.py"],
-    "runner": ["godctl", "godclient.py", "gitview.py", "beacon.py", "opencode_scan.py", "running.py", "agent_scan.py", "prompts.py", "projects.py", "service.py", "godview-tunnel", "toolinfo.py", "toolusage.py", "previews.py", "servicestatus.py", "homecheck.py", "sites.py", "chatsearch.py", "pulls.py", "undo.py", "groups.py", "files.py", "hwstats.py", "diskstats.py", "transcripts.py", "agentcmds.py", "agents.py", "ending.py", "limits.py", "pictures.py",
+    "reporter": ["godctl", "godclient.py", "gitview.py", "beacon.py", "opencode_scan.py", "running.py", "agent_scan.py", "prompts.py", "projects.py", "service.py", "godview-tunnel", "toolinfo.py", "toolusage.py", "previews.py", "servicestatus.py", "homecheck.py", "sites.py", "chatsearch.py", "pulls.py", "undo.py", "groups.py", "files.py", "hwstats.py", "diskstats.py", "transcripts.py", "agentcmds.py", "agents.py", "ending.py", "limits.py", "pictures.py", "doctor.py", "claude_status.py", "asks.py", "ask_hook.py"],
+    "runner": ["godctl", "godclient.py", "gitview.py", "beacon.py", "opencode_scan.py", "running.py", "agent_scan.py", "prompts.py", "projects.py", "service.py", "godview-tunnel", "toolinfo.py", "toolusage.py", "previews.py", "servicestatus.py", "homecheck.py", "sites.py", "chatsearch.py", "pulls.py", "undo.py", "groups.py", "files.py", "hwstats.py", "diskstats.py", "transcripts.py", "agentcmds.py", "agents.py", "ending.py", "limits.py", "pictures.py", "doctor.py", "claude_status.py", "asks.py", "ask_hook.py",
                "controller.py", "controllers.py", "godview_mcp.py", "godsimple.py", "controllers.example.json"],
     "hub": ["server.py", "auth.py", "spinup.py", "manager.py", "controllers.py", "controller.py", "godclient.py", "gitview.py",
-            "beacon.py", "opencode_scan.py", "running.py", "agent_scan.py", "prompts.py", "projects.py", "service.py", "godview-tunnel", "toolinfo.py", "toolusage.py", "previews.py", "servicestatus.py", "homecheck.py", "sites.py", "chatsearch.py", "pulls.py", "undo.py", "groups.py", "files.py", "stuck.py", "petmoves.py", "hwstats.py", "diskstats.py", "transcripts.py", "agentcmds.py", "agents.py", "ending.py", "limits.py", "pictures.py", "starts.py", "loops.py", "rules.py", "alerts.py", "webpush.py", "apns.py", "appsync.py", "later.py", "sw.js", "godsimple.py", "godctl", "godview_mcp.py", "index.html", "godview.html", "desk.html", "pocket.html", "godview-docs.html", "godview-themes.js", "manifest.webmanifest", "manifest-pocket.webmanifest", "icons", "docs.html", "login.html",
+            "beacon.py", "opencode_scan.py", "running.py", "agent_scan.py", "prompts.py", "projects.py", "service.py", "godview-tunnel", "toolinfo.py", "toolusage.py", "previews.py", "servicestatus.py", "homecheck.py", "sites.py", "chatsearch.py", "pulls.py", "undo.py", "groups.py", "files.py", "stuck.py", "petmoves.py", "hwstats.py", "diskstats.py", "transcripts.py", "agentcmds.py", "agents.py", "ending.py", "limits.py", "pictures.py", "doctor.py", "claude_status.py", "asks.py", "ask_hook.py", "starts.py", "loops.py", "rules.py", "alerts.py", "webpush.py", "apns.py", "appsync.py", "later.py", "sw.js", "godsimple.py", "godctl", "godview_mcp.py", "index.html", "godview.html", "desk.html", "pocket.html", "godview-docs.html", "godview-themes.js", "manifest.webmanifest", "manifest-pocket.webmanifest", "icons", "docs.html", "login.html",
             "MANAGER.md", "controllers.example.json", "proxmox.py", "setup_here.py", "joining.py", "proxmox.example.json", "router.py", "router.example.json", "assistants.example.json", "roles.example.json", "models.example.json", "ideas.py", "box.py"],
 }
 
@@ -146,7 +146,9 @@ def build_parser():
             p.add_argument(*a[0], **a[1])
         return p
 
-    add("doctor", "check URL, key, lease, controller and runner")
+    add("doctor", "is everything here as it should be? In plain words, each problem with its fix (as JSON when a program asks: URL, key, lease, controller)",
+        (["--fix"], {"action": "store_true", "help": "add what is missing, after asking"}), (["--undo"], {"action": "store_true", "help": "take back what --fix did"}),
+        (["--yes"], {"action": "store_true", "help": "don't ask"}))
     add("status", "one-line summary: counts, attention, lease, controller")
     add("digest", "compact status of every agent plus an attention list")
     add("events", "status changes since a sequence number", (["--since"], {"type": int, "default": 0}))
@@ -215,6 +217,8 @@ def build_parser():
         (["verb"], {"choices": ["overview", "read", "message", "stop", "approvals", "answer", "changes", "git", "help"]}), (["rest"], {"nargs": "*"}))
     add("bundle", "write a .tgz of the files a machine needs: 'hub' (the God View server) or 'reporter' (beacon only) or 'runner' (reporter plus the controller runner and the MCP server, for the manager's computer). Never includes keys",
         (["kind"], {"choices": ["hub", "reporter", "runner"]}), (["-o", "--out"], {"help": "output path (default: godview-<kind>.tgz in the current folder)"}))
+    add("approvals", "how Allow and Reject reach Claude Code on this computer: through keys, or through Claude Code's own hook",
+        (["to"], {"nargs": "?", "choices": ["status", "watch", "on", "off"], "default": "status", "help": "watch: only compare the hook with the screen. on: answer through the hook. off: keys only"}))
     add("setup", "ask once, then set up this computer: herdr, the hub at every login, and agents typed in a terminal that start inside herdr",
         (["--yes"], {"action": "store_true", "help": "don't ask"}), (["--undo"], {"action": "store_true", "help": "take it back; keys, history and running agents stay"}),
         (["--machine"], {"help": "when it joins a hub: the name this computer shows under"}), (["--watch"], {"action": "store_true", "help": "when it joins a hub: the hub may only look at agents here"}))
@@ -259,6 +263,31 @@ def main(argv=None):
         except (ValueError, RuntimeError) as e:
             print(json.dumps({"ok": False, "error": str(e)}), file=sys.stderr)
             return 1
+    if a.cmd == "doctor" and (a.fix or a.undo or sys.stdout.isatty()):
+        import doctor
+        import joining
+        if a.undo:
+            return 0 if doctor.undo() else print("Nothing to take back.") or 0
+        if a.fix and doctor.fix(yes=a.yes) is None and not doctor.todo()[0] and not doctor.todo()[1]:
+            print("Nothing to add.")
+        print("\nThis computer:")
+        return doctor.say(doctor.look(hub=doctor.hub_row, tailscale=joining.tailscale_ip))
+    if a.cmd == "approvals":
+        import asks
+        try:
+            if a.to != "status":
+                asks.turn({"watch": "watch", "on": "answer", "off": None}[a.to])
+        except (RuntimeError, OSError) as e:
+            print(e, file=sys.stderr)
+            return 1
+        r = asks.report()
+        print({None: "Off: Allow and Reject are typed as keys.", "watch": "Watching: the hook is only compared with the screen; Allow and Reject are typed as keys.",
+               "answer": "On: Allow and Reject go through Claude Code's hook; keys are used where a Claude Code was started before this."}[r["mode"]])
+        if r["mode"] or r["since"]:
+            print(f"Last 7 days: {r['same']} questions the same in both, {r['different']} different, {r['no hook']} without the hook.")
+        if a.to in ("watch", "on"):
+            print("Claude Code sessions started from now on use it. To take it back:  godctl approvals off")
+        return 0
     if a.cmd == "setup":
         import setup_here
         return setup_here.setup(yes=a.yes, undo=a.undo, machine=a.machine, watch=a.watch)
