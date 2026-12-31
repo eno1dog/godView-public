@@ -18,6 +18,7 @@ beacon.key
 .claude/settings.local.json
 godView-log/
 loops.json
+budgets.json
 rules.json
 roles.json
 models.json

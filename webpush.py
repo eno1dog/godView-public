@@ -191,7 +191,8 @@ def event_payload(event, key, name="", workspace="", detail="", machine="", gene
         out["title"], out["body"] = "Finished", who or "An agent finished"
         out["url"], out["pane"] = url or "/godview#sel=" + urllib.parse.quote(key, safe=""), key
     elif event == "stuck":
-        out["title"], out["body"] = "May be stuck", _join([name_s, ws_s, machine_s]) or "An agent may be stuck"
+        who = _join([name_s, ws_s, machine_s])
+        out["title"], out["body"] = ("Stopped at its limit", who or detail_s) if detail_s else ("May be stuck", who or "An agent may be stuck")
         out["url"], out["pane"] = url or "/godview#sel=" + urllib.parse.quote(key, safe=""), key
     elif event == "loop":
         low = detail_s.lower()

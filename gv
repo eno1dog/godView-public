@@ -4928,6 +4928,26 @@ class App:
                 pass
         self.msg = f"sent to {ok} of {len(rows)}"
 
+    def do_limit(self, r):
+        """Stop the agent after so much work, and say so. Counts only while it works, for the chat it has now."""
+        if r["view_only"]:
+            self.msg = "view only"
+            return
+        said = (self.ask_line("stop it after how much work? 90m, 2h, or off: ") or "").strip().lower()
+        m = re.fullmatch(r"(?:(off|none|0)|(\d+(?:\.\d+)?)\s*(m|min|h)?)", said)
+        if not m:
+            self.msg = "not changed: 90m, 2h or off" if said else ""
+            return
+        minutes = 0 if m[1] else round(float(m[2]) * (60 if m[3] == "h" else 1))
+        if not self.same_session(r):
+            self.msg = "that session ended; its pane id now belongs to another session"
+            return
+        try:
+            self.hub.post("/api/limit", {"pane": r["id"], "minutes": minutes})
+            self.msg = f"{display_name(r)} stops after {minutes} minutes of work" if minutes else f"no limit for {display_name(r)}"
+        except HubError as e:
+            self.msg = f"not changed: {e}"
+
     def do_stop(self, r, then_message=False):
         if r["view_only"]:
             self.msg = "view only"
@@ -5231,6 +5251,7 @@ class App:
             ("idle", "", "put the read-only displays (the Pi desk) on their idle screen, or wake them · /idle on, /idle off, /idle 2h", lambda: self.do_idle("")),
             ("usage", "", "plan limits, today, the busy chart, tokens by machine and agent · /usage claude, /usage codex, /usage opencode, /usage studio …", lambda: self.do_usage("")),
             ("stop", "s", "press Esc in it: stop what it is doing", lambda: r and self.do_stop(r)),
+            ("limit", "", "stop it after so much work and tell you: 90m, 2h, or off", lambda: r and self.do_limit(r)),
             ("redirect", "", "stop it, then give it new instructions", lambda: r and self.do_stop(r, then_message=True)),
             ("add", "", "add a computer: the command to run there, and who asks to join (the same number on both sides, then y allows it)", self.do_add),
             ("allow all once", "Y", "allow once every waiting approval together (never always) · asks first, lists each one", self.do_allow_all),

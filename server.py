@@ -43,6 +43,7 @@ import agents as kinds
 import alerts
 import apns
 import appsync
+import budgets
 import herdr_cli
 import later
 import webpush
@@ -268,7 +269,7 @@ def release_action(rid):
 
 HEALTH_LOCK = threading.Lock()
 HEALTH = {"started": time.time(), "tasks": {}, "loop_errors": {}}
-HEALTH_MAX_AGE = {"sample": 45, "watch": 180, "loops": 90, "blocked": 180, "unread": 180, "stuck": 900, "finished": 30, "ideas": 180, "ideas_daily": 90100}
+HEALTH_MAX_AGE = {"sample": 45, "watch": 180, "loops": 90, "blocked": 180, "unread": 180, "stuck": 900, "limits": 180, "finished": 30, "ideas": 180, "ideas_daily": 90100}
 
 
 def health_record(name, ok, error=None, now=None):
@@ -1282,6 +1283,61 @@ def stuck_tick(now=None, rows=None, chat=None):
         if not SHARED.is_snoozed(key, now):
             machine, _, pid = key.rpartition("/")
             PUSH.notify_event("stuck", key, name=NAMED.view().get(key) or "", workspace=os.path.basename(rows[key][1]), machine=machine or gitview.machine_name(), now=now)
+
+
+BUDGETS = budgets.Budgets(DATA / "budgets.json", lambda d: atomic_write_json(DATA / "budgets.json", d))
+
+
+def budget_stop(key, tool):
+    """Esc, once (twice for OpenCode, which only then stops). Only while it works: Esc on a question would answer it."""
+    machine, _, pane = key.rpartition("/")
+    for i in range(2 if tool == "opencode" else 1):
+        if i:
+            time.sleep(0.5)
+        elif _pane_status(key) != "working":
+            return False
+        if machine:
+            rec = MACHINES.get(machine)
+            if not rec or not rec["data"]["control"]:
+                return False
+            r, _ = await_command(enqueue_command(machine, "send_keys", {"pane": pane, "keys": ["esc"]}), machine, 12)
+            ok = bool(r and r.get("ok"))
+        else:
+            ok = herdr("pane", "send-keys", pane, "esc", timeout=10)[0]
+        if not ok:
+            return False
+    return True
+
+
+def budget_tick(now=None, rows=None, stop=None):
+    """Agents over their time limit: stop them and tell the person. One that couldn't be stopped is tried again at the next look."""
+    if not BUDGETS.d:
+        return
+    now = now if now is not None else time.time()
+    rows = rows if rows is not None else later_rows()
+    for key in BUDGETS.tick(rows, now):
+        machine, _, pane = key.rpartition("/")
+        there = next((p for p in MACHINES.get(machine, {"data": {"panes": []}})["data"]["panes"] if p["pane_id"] == pane), None) if machine else local_pane(pane)
+        if not (stop or budget_stop)(key, (there or {}).get("agent")):
+            continue
+        minutes = BUDGETS.d[key]["minutes"]
+        BUDGETS.stopped(key, now)
+        audit("limit_reached", {"pane": key, "minutes": minutes})
+        SHARED.touch()
+        PUSH.notify_event("stuck", key, name=NAMED.view().get(key) or "", workspace=os.path.basename(rows[key][1]), machine=machine or gitview.machine_name(),
+                          detail=f"Stopped at your limit of {minutes} minutes", now=now)
+
+
+def set_budget(b, rows=None):
+    pane, minutes = b.get("pane"), b.get("minutes")
+    if not isinstance(pane, str) or not ID_RE.match(pane.rpartition("/")[2]):
+        raise ValueError("bad pane id")
+    row = (rows if rows is not None else later_rows()).get(pane)
+    if minutes and not row:
+        raise ValueError("that agent can't be stopped from here")
+    BUDGETS.set(pane, minutes, row[2] if row else "")
+    SHARED.touch()
+    return BUDGETS.view(pane, row[2]) if row else None
 
 
 HELD = {}                             # (event, agent id) -> an alert that only went to the device in use
@@ -2659,7 +2715,7 @@ def ideas_tick():
 
 def watch_forever():
     while True:
-        for name, f in (("watch", watch_tick), ("blocked", blocked_tick), ("unread", unread_tick), ("stuck", stuck_tick), ("ideas", ideas_tick), ("ideas_daily", ideas_daily)):
+        for name, f in (("watch", watch_tick), ("blocked", blocked_tick), ("unread", unread_tick), ("stuck", stuck_tick), ("limits", budget_tick), ("ideas", ideas_tick), ("ideas_daily", ideas_daily)):
             try:
                 f()
                 health_record(name, True)
@@ -2787,6 +2843,9 @@ def wall_payload():
         if chats.get(a["id"]):
             a["session"] = chats[a["id"]]                     # the chat on its screen, as /api/chat calls it; left out when that isn't sure
         a["loop"] = active.get(a["id"])
+        limit = BUDGETS.view(a["id"], a.get("session"))
+        if limit:
+            a["work_limit"] = limit
         if a["id"] in STUCK and a.get("status") == "working" and not STUCK[a["id"]]["fine"]:
             a["stuck"] = {k: STUCK[a["id"]][k] for k in ("kind", "why", "t")}
         if "/" in a["id"]:
@@ -5226,6 +5285,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._app_live()
         if self.path == "/api/app/later":
             return self._later(app=True)
+        if self.path == "/api/limit":                         # stop this agent after so many minutes of work; 0: no limit
+            b = self._read_json()
+            if not isinstance(b, dict):
+                return self._send(400, {"ok": False, "error": "bad request"})
+            try:
+                now_is = set_budget(b)
+            except ValueError as e:
+                return self._send(400, {"ok": False, "error": str(e)})
+            audit("limit", {"pane": b.get("pane"), "minutes": b.get("minutes")}, self)
+            return self._send(200, {"ok": True, "limit": now_is})
         if self.path == "/api/later":                         # the same for gv and the pages
             return self._later(app=False)
         if self.path in ("/api/app/move", "/api/pet/move"):   # the pet does a move, on every screen (the second is for gv and the pages)

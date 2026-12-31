@@ -1958,6 +1958,7 @@ const PCMDS=[
   {c:'loops',use:'/loops',d:'list self-improvement loops that are running'},
   {c:'loopstop',al:['stoploop'],who:true,use:'/loopstop <who>',d:'stop an agent\'s loop after its current phase'},
   {c:'stopnow',al:['killloop','loopkill','stoploopnow'],who:true,use:'/stopnow <who>',d:'stop an agent\'s loop IMMEDIATELY and press Esc on the agent (red)'},
+  {c:'limit',al:['budget'],who:true,text:true,use:'/limit <who> 90m|2h|off',d:'stop this agent after so much work and tell you; only the time it works counts, and only for the chat it has now'},
   {c:'subagents',al:['kids','sub','helpers'],who:true,use:'/subagents <who>',d:'open a view of what an OpenCode agent\'s subagents are doing right now'},
   {c:'looppause',al:['pauseloop'],who:true,use:'/looppause <who>',d:'pause an agent\'s loop (resume with /loopresume)'},
   {c:'loopresume',al:['resumeloop'],who:true,use:'/loopresume <who>',d:'resume a paused loop'},
@@ -2324,6 +2325,14 @@ async function palRun(v){
     const ls=palWho(P.who).map(loopOf).filter(Boolean);
     if(!ls.length){toast('that agent has no loop running');return'stay'}
     for(const l of ls)await loopCtl(l.id,'stop_now');return'done';
+  }
+  if(c==='limit'){
+    const t=palWho(P.who).filter(p=>!viewOnly(p)&&!isShell(p));
+    if(t.length!==1){toast(t.length?'pick exactly one agent':'no agent you can control matches');return'stay'}
+    const m=/^\s*(?:(off|none|0)|(\d+(?:\.\d+)?)\s*(m|min|h)?)\s*$/i.exec(P.text||'');
+    if(!m){toast('how long? 90m, 2h or off');return'stay'}
+    const minutes=m[1]?0:Math.round(+m[2]*((m[3]||'m').toLowerCase()==='h'?60:1)),r=await postTo('/api/limit',{pane:t[0].pane_id,minutes});
+    toast(r.ok?(minutes?`${nameOf(t[0])} stops after ${minutes} minutes of work`:'no limit'):(r.d.error||'could not set it'));return r.ok?'done':'stay';
   }
   if(c==='subagents'){
     const t=palWho(P.who).filter(p=>p.agent==='opencode');
