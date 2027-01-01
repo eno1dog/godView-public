@@ -28,8 +28,8 @@ from pathlib import Path
 #   Google sign-in on Gemini CLI ("migrate to Antigravity"); only an API key or Vertex still works.
 #   Qwen Code, Kilo and Copilot showed working, needs-you (a real command approval) and finished with a stand-in model instead of an account.
 #   Gemini showed all three there too. So did Grok, Kimi and Cline.
-#   Trust and sign-in pages, and Kimi at work without herdr's add-on, are idle to herdr: othersigns.py corrects that. Amp, Cursor, Devin, Droid, Kiro and
-#   Qoder were only seen up to their sign-in page.
+#   Trust and sign-in pages, and Kimi at work without herdr's add-on, are idle to herdr: othersigns.py corrects that. Amp, Cursor, Devin, Droid,
+#   Kiro and Qoder showed all three with real accounts. Amp asks only where its settings say so; Devin's question is done to herdr (othersigns.py).
 #   Pi: idle, working and finished seen; it asks no permission questions of its own, so needs-you never came up.
 #   checked  ("herdr version", "date") once someone has run the tool in godView and seen working, needs-you and finished
 #            all show up correctly. None: not yet. Do not call a tool supported in the docs until this is filled in.
@@ -38,22 +38,22 @@ KINDS = [
     ("codex",      "Codex",           "X",  "full",  True,  "codex",      ("herdr 0.9.3", "2026-12-29")),
     ("opencode",   "OpenCode",        "O",  "full",  True,  "opencode",   ("herdr 0.9.3", "2026-12-29")),
     ("gemini",     "Gemini CLI",      "G",  "basic", False, "gemini",     ("herdr 0.9.3 + Gemini CLI 0.74.1", "2027-01-01")),
-    ("cursor",     "Cursor Agent",    "U", "basic", True,  "cursor-agent", None),
+    ("cursor",     "Cursor Agent",    "U", "basic", True,  "cursor-agent", ("herdr 0.9.3 + Cursor Agent 2026.12.29", "2027-01-01")),
     ("copilot",    "GitHub Copilot",  "P", "basic", True,  "copilot",    ("herdr 0.9.3 + Copilot CLI 1.0.129", "2026-12-29")),
     ("pi",         "Pi",              "π", "basic", True,  None,         ("herdr 0.9.5 + Pi 1.8.0", "2026-12-29")),
-    ("amp",        "Amp",             "A",  "basic", True,  None,         None),
-    ("droid",      "Droid",           "D",  "basic", True,  None,         None),
+    ("amp",        "Amp",             "A",  "basic", True,  None,         ("herdr 0.9.3 + Amp 0.0.1798833632", "2027-01-01")),
+    ("droid",      "Droid",           "D",  "basic", True,  None,         ("herdr 0.9.3 + Droid 1.44.1", "2027-01-01")),
     ("qwen",       "Qwen Code",       "Q",  "basic", True,  "qwen",       ("herdr 0.9.3 + Qwen Code 0.35.1", "2026-12-31")),
     ("grok",       "Grok Build",      "R", "basic", False, "grok",       ("herdr 0.9.3 + Grok Build 1.0.122", "2027-01-01")),
     ("kimi",       "Kimi",            "K", "basic", False, "kimi",       ("herdr 0.9.3 + Kimi Code 2.12.0", "2027-01-01")),
-    ("kiro",       "Kiro",            "I", "basic", False, "kiro-cli",   None),
+    ("kiro",       "Kiro",            "I", "basic", False, "kiro-cli",   ("herdr 0.9.3 + Kiro CLI 3.14.0", "2027-01-01")),
     ("cline",      "Cline",           "L", "basic", False, "cline",      ("herdr 0.9.3 + Cline 3.0.77", "2027-01-01")),
     ("kilo",       "Kilo",            "B", "basic", False, None,         ("herdr 0.9.3 + Kilo 7.11.3", "2026-12-31")),
-    ("devin",      "Devin",           "V", "basic", False, "devin",      None),
+    ("devin",      "Devin",           "V", "basic", False, "devin",      ("herdr 0.9.3 + Devin 3000.18.13", "2027-01-01")),
     ("agy",        "Antigravity",     "Y", "basic", True,  "agy",        ("herdr 0.9.3 + agy 1.5.26", "2026-12-29")),
     ("omp",        "Oh My Pi",        "Z", "basic", False, None,         None),
     ("mastracode", "Mastra Code",     "S", "basic", False, "mastracode", None),
-    ("qodercli",   "Qoder",           "W", "basic", False, "qodercli",   None),
+    ("qodercli",   "Qoder",           "W", "basic", False, "qodercli",   ("herdr 0.9.3 + Qoder CLI 1.2.9", "2027-01-01")),
     ("letta",      "Letta Code",      "T",  "basic", False, "letta",      None),
     ("maki",       "Maki",            "k", "basic", False, None,         None),
     ("muse",       "Muse Code",       "u", "basic", False, "muse",       None),

@@ -21,6 +21,14 @@ PAGES = {
     "kiro": "  You are not logged in. Login now?\n❯ Yes\n  No",
     "devin": " How would you like to log in?\n\n ┃ 1 Log in with browser\n ┃   Recommended for most users\n   2 Paste a token manually\n     For SSH\n   3 Log in with Windsurf for Enterprise\n     For enterprise customers only\n\n ↑↓ select · ↵ confirm · esc cancel",
 }
+TRUST = {                                            # shown once the person has signed in (2027-01-01)
+    "cursor": "  │  Cursor Agent can execute code and access files in this directory.  │\n  │  Do you trust the contents of this directory?  │\n  │    /tmp/app  │\n  │  ▶ [a] Trust this workspace  │\n  │    [q] Quit  │\n  │  Use arrow keys to navigate, Enter to select, or press the key shown  │\n  ╰────╯",
+    "kiro": " ────\n Trust this workspace?\n ────\n /tmp/app\n This folder can contain hooks that run commands on your machine. Only trust folders\n you know.\n Trusting lets Kiro use this workspace's configuration.\n ❯ Trust, continue\n   Don't trust, exit\n ────\n esc to exit · ↑↓ to navigate · ↵ to select\n Revoke later by removing workspaceTrusted from\n /tmp/permissions.yaml",
+    "qodercli": " Do you trust the files in this folder?\n────\n Please confirm this is your own project or from a trusted source.\n /tmp/app\n  ❯ 1. Trust folder\n    2. Don't trust and exit\n ↑/↓ navigate · Enter select · Esc back",
+    "devin": " ✱ Do you trust the authors of this directory?\n   For security, devin should not be run in directories with untrusted content.\n /tmp/app\n ┃ 1 Yes, trust\n   2 No, exit\n ↑↓ select · ↵ confirm · esc cancel",
+}
+ALLOW = {"devin": " ⏺ Running command\n └ $ touch plum.txt && sleep 4\n┃ Allow        ← ◼◼◼◼ → Once     Exec(touch)\n  Bypass mode\n  Deny\n↑↓ select · ←→ 1-4 scope · e edit · ↵ confirm · esc cancel"}
+ALL = [*PAGES.items(), *TRUST.items(), *ALLOW.items()]
 
 
 @pytest.fixture(autouse=True)
@@ -37,12 +45,12 @@ def state(tool, screen, said="idle", now=100.0, **more):
 
 def test_every_page_that_waits_counts_as_needs_you():
     assert set(PAGES) == set(othersigns.ASKS)
-    for i, (tool, page) in enumerate(PAGES.items()):
+    for i, (tool, page) in enumerate(ALL):
         assert state(tool, page, "working" if tool == "cline" else "idle", 100 + 9 * i) == "blocked", tool
 
 
 def test_words_in_a_chat_are_not_such_a_page():
-    for i, (tool, page) in enumerate(PAGES.items()):
+    for i, (tool, page) in enumerate(ALL):
         said = "\n".join("  the docs say: " + x for x in page.splitlines())
         assert state(tool, said + "\n" + BOX, now=100 + 9 * i) == "idle", tool                       # not at the beginning of the line
         assert state(tool, page + "\n" + "\n".join(f"line {n}" for n in range(20)) + "\n" + BOX, now=900 + 9 * i) == "idle", tool      # further up

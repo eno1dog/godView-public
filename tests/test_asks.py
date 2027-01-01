@@ -18,7 +18,7 @@ SCREEN = "─" * 60 + "\n Bash command\n\n   git push origin\n   main --tags\n  
 
 
 def event(command="git push origin main --tags", session=A, **more):
-    return {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": command, "description": "x"}, "session_id": session, "cwd": "/work", **more}
+    return {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": command, "description": "x"}, "session_id": session, "transcript_path": f"/home/me/.claude/projects/-work/{session}.jsonl", "cwd": "/work", **more}
 
 
 @pytest.fixture
@@ -127,3 +127,12 @@ def test_the_hook_itself_says_nothing_when_anything_is_wrong(tmp_path):
     for text, env in (("not json", {"HERDR_PANE_ID": "w1:p1"}), (json.dumps(event()), {}), ("[]", {"HERDR_PANE_ID": "w1:p1"})):
         r = run(text, **env)
         assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
+
+
+def test_only_claude_code_is_waited_for(tmp_path):
+    """Devin runs Claude Code's hooks too, and doesn't ask the person before they are done: waiting there would hold it up for ten minutes."""
+    devin = {**event(), "session_id": "salty-tailor"}
+    devin.pop("transcript_path")
+    for other in (devin, {**event(), "transcript_path": None}, {**event(), "transcript_path": "/home/me/.other/chats/1.jsonl"}, {**event(), "session_id": ""}):
+        assert asks.begin(other, "w1:p1", tmp_path) is None
+    assert asks.begin(event(), "w1:p1", tmp_path)

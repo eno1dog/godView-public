@@ -1152,6 +1152,7 @@ class App:
         self.focus_mode, self.later_sent, self.pet_event, self.last_busy = False, {}, (None, 0.0), time.time()
         self.prev_heads, self.fail_sig = {}, {}
         self.nudged, self.welcome, self.welcome_done = {}, None, False
+        self.opening = None                                       # when the opening began; loop() starts it
         self.last_seen0, self.seen_saved = self.state.get("last_seen"), 0.0
         threading.Thread(target=self._loader, daemon=True).start()
 
@@ -1507,7 +1508,7 @@ class App:
         self.put(h - 2, max(0, (w - len(hint)) // 2), hint, self.C["dim"])
         if self.msg:
             self.put(h - 1, 1, self.msg[: w - 2], self.C["warn"])
-        self.scr.refresh()
+        self.show()
 
     def pet_award(self, kind, n=1, quick=False):
         """XP for the pet; a level-up cheers and says what it brought."""
@@ -2041,6 +2042,19 @@ class App:
                 self.put(top + i, x, text, self.G.get(col, 0))
                 x += len(text)
 
+    def show(self):
+        """What was drawn goes on the screen, with the opening over it while that lasts."""
+        if self.opening is not None:
+            h, w = self.scr.getmaxyx()
+            now = time.time()
+            over = gvglobe.opening(w, h, now - self.opening, self.aspect, gvglobe.sun_position(now), self.state.get("globe_style", "solid"))
+            if over is None:
+                self.opening = None
+                self.scr.timeout(1000 // FPS)
+            for y, x, text, col in over or ():
+                self.put(y, x, text, self.C["warn"] | curses.A_BOLD if col == "name" else self.G.get(col, 0))
+        self.scr.refresh()
+
     def draw(self):
         self.scr.erase()
         h, w = self.scr.getmaxyx()
@@ -2239,7 +2253,7 @@ class App:
             self.draw_globe_extras(need, work)
         if self.welcome:
             self.draw_welcome(self.welcome)
-        self.scr.refresh()
+        self.show()
 
     def draw_welcome(self, wl):
         W, D = self.C["white"], self.C["dim"]
@@ -5172,6 +5186,7 @@ class App:
             ("nudges", st.get("nudges", True), "a Mac notification when something has waited 10 min (then every 20)",
              lambda: self.toggle_extra("nudges", "nudge notifications")),
             ("aurora", st.get("aurora", False), "northern (and southern) lights over the planet", lambda: self.toggle_extra("aurora", "aurora", False)),
+            ("opening animation", st.get("opening", True), "the planet comes together from characters when gv starts", lambda: self.toggle_extra("opening", "the opening animation")),
             ("globe style", st.get("globe_style") or "solid", "the planet as solid shading or the older braille dots", self.toggle_globe_style),
             ("big banner", st.get("banner", True), "the big clock and ALL CLEAR / NEEDS YOU under the list", lambda: self.toggle_extra("banner", "the big banner")),
             ("isolate new sessions", st.get("isolate_new", False), "N starts each session in its own worktree on a gv/ branch (git projects only)", lambda: self.toggle_extra("isolate_new", "isolated new sessions", False)),
@@ -5582,7 +5597,9 @@ class App:
             self.msg = "opened the sign-in page in the browser"
 
     def loop(self):
-        self.scr.timeout(1000 // FPS)
+        if self.state.get("opening", True) and not os.environ.get("GV_NO_OPENING"):
+            self.opening = time.time()
+        self.scr.timeout(1000 // (30 if self.opening else FPS))
         while True:
             if self.__dict__.get("starting"):
                 self.finish_starts()
@@ -5596,6 +5613,9 @@ class App:
             except curses.error:
                 continue
             self.last_key_t = time.time()
+            if self.opening is not None:                         # a key ends the opening and still does what it does
+                self.opening = None
+                self.scr.timeout(1000 // FPS)
             if self.welcome:                                     # the "since you left" card: any key closes it (w also jumps)
                 self.welcome = None
                 if k != "w":

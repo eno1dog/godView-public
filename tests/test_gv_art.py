@@ -449,3 +449,56 @@ def test_globe_handles_an_empty_screen_without_dividing_by_zero():
     assert gvglobe.frame(0, 0, 1.0, MS) == []
     assert len(gvglobe.frame(0, 5, 1.0, MS)) == 5
     assert len(gvglobe.frame(5, 0, 1.0, MS)) == 0
+
+
+def test_the_opening_fits_every_screen_and_ends():
+    sun = gvglobe.sun_position(1_798_800_000)
+    for w, h in ((40, 14), (80, 24), (203, 61), (40, 90)):
+        for n in range(33):
+            for y, x, text, col in gvglobe.opening(w, h, n / 20, 1.0, sun) or ():
+                assert 0 <= y < h and 0 <= x and x + len(text) <= w
+        at = gvglobe.OPENS_S * gvglobe.SETTLED + 0.01
+        assert gvglobe.opening(w, h, at, 1.0, sun) and gvglobe.opening(w, h, 1.7, 1.0, sun) is None
+        said = "".join(t for _, _, t, col in gvglobe.opening(w, h, at, 1.0, sun) if col == "name")
+        assert said.replace(" ", "") == "GODVIEW"
+    assert gvglobe.opening(39, 24, 0.5) is None and gvglobe.opening(80, 13, 0.5) is None and gvglobe.opening(80, 24, -1) is None
+
+
+def test_the_opening_lands_on_the_real_planet_and_uncovers_the_screen():
+    sun = gvglobe.sun_position(1_798_800_000)
+    held = lambda age: sum(len(t) for _, _, t, _ in gvglobe.opening(90, 30, age, 1.0, sun))      # noqa: E731
+    assert held(0.5) == held(gvglobe.OPENS_S) == 90 * 30 > held(1.5) > held(1.6)
+    assert all(0 <= wait + flight < gvglobe.SETTLED for *_, wait, flight in gvglobe._flies(90, 30, 1.0, sun, "solid"))
+    assert gvglobe.opening_name(0.1) != "GOD VIEW" == gvglobe.opening_name(0.52)
+
+
+def test_a_key_ends_the_opening_and_still_counts(monkeypatch, tmp_path):
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader("gv_open", str(Path(gvglobe.__file__).with_name("gv")))
+    gv = importlib.util.module_from_spec(importlib.util.spec_from_loader("gv_open", loader))
+    loader.exec_module(gv)
+    monkeypatch.setattr(gv.gvtools, "save_state", lambda s: None)
+    monkeypatch.delenv("GV_NO_OPENING", raising=False)
+
+    class Scr:
+        def timeout(self, n):
+            waits.append(n)
+
+        def get_wch(self):
+            return "x"
+
+    def start(state):
+        app = object.__new__(gv.App)
+        app.scr, app.state, app.opening, app.welcome, app.seen_saved = Scr(), state, None, None, time.time()
+        app.draw = lambda: seen.append(app.opening is not None)
+        app.handle = lambda k: keys.append(k) or "quit"
+        app.restore_autosnap = lambda: None
+        app.loop()
+        return app
+    waits, seen, keys = [], [], []
+    assert start({}).opening is None and seen == [True] and keys == ["x"] and waits == [1000 // 30, 1000 // gv.FPS]
+    start({"opening": False})
+    monkeypatch.setenv("GV_NO_OPENING", "1")
+    start({})
+    assert seen == [True, False, False]

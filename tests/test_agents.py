@@ -49,7 +49,7 @@ def test_pi_counts_only_when_the_program_really_is_pi(tmp_path):
 
 
 def test_nothing_new_is_called_checked_until_someone_has_run_it():
-    assert agents.checked("droid") is None and agents.checked("amp") is None
+    assert agents.checked("muse") is None and agents.checked("letta") is None
     assert agents.checked("copilot")[1] == "2026-12-29" and agents.checked("agy")[1] == "2026-12-29"
     assert agents.checked("claude")[0].startswith("herdr")
 

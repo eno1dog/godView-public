@@ -13,6 +13,7 @@ world -> spin about the polar axis (yaw) -> tilt toward the viewer (TILT) -> (x 
 A point is hidden by the planet when it is behind it (z < 0) and inside its disc (x^2 + y^2 < 1).
 """
 import math
+import random
 
 import gvland
 
@@ -582,3 +583,92 @@ def satellite(cv, x, y, col, s=1.0):
                 for py in range(int(-2 * s), int(2 * s) + 1):
                     cv.dot(px, y + py, "orbit")
         cv.dot(x + side * (b + 1), y, col)
+
+
+# ---------------------------------------------------------------------------------------------- the opening
+NAME, NOISE, SPARK = "GOD VIEW", "#%@*+=-:/\\<>|", " .:-=+*#%@"
+OPENS_S, SETTLED, LEAVES, GONE = 1.25, 0.86, 1.0, 1.3        # the app's own opening (Opening.swift), a little slower: a terminal draws fewer pictures
+_FLIES = {}
+
+
+def opening_name(s):
+    """The name after s seconds: letters settle from the left, the rest is noise."""
+    at = [0.16 + 0.05 * i for i in range(len(NAME))]
+    return "".join(c if c == " " or s >= at[i] else " " if s < at[i] - 0.3 else NOISE[(i * 7 + int(s * 28)) % len(NOISE)] for i, c in enumerate(NAME))
+
+
+def _turned(sun, s):
+    """The moment to draw the planet at, so that its day side faces you whatever the hour."""
+    return ((-sun[1] - math.pi / 2 - 0.9) % (2 * math.pi) + s * 0.6) / 0.06 if sun else s
+
+
+def _cells(rows):
+    return {(y, x0 + i): (ch, col) for y, runs in enumerate(rows) for x0, (text, col) in zip(_starts(runs), runs) for i, ch in enumerate(text) if ch != " "}
+
+
+def _starts(runs):
+    x = 0
+    for text, _ in runs:
+        yield x
+        x += len(text)
+
+
+def _flies(w, h, aspect, sun, style):
+    """Where each character of the planet comes from and when: [(cell, character, colour, start, bend, delay, flight)]."""
+    key = (w, h, round(aspect, 2), sun and round(sun[1], 2), style)
+    if key not in _FLIES:
+        rnd, out, r = random.Random(7), [], min(w * 0.60, h * 1.32 * aspect)         # the planet's radius in dots
+        for (y, x), (ch, col) in _cells(frame(w, h, _turned(sun, 0.7), [], aspect=aspect, sun=sun, style=style, sky=False)).items():
+            if col == "star":
+                continue
+            a, far = rnd.uniform(0, 2 * math.pi), r * rnd.uniform(2.0, 4.6)
+            spot = lambda ang, d: (w / 2 + math.cos(ang) * d / 2, h / 2 + math.sin(ang) * d / 4 / aspect)      # noqa: E731  dots to cells
+            out.append(((y, x), ch, col, spot(a, far), spot(a + 1.5, far * 0.45), rnd.uniform(0, 0.16), rnd.uniform(0.40, 0.56)))
+        _FLIES.clear()
+        _FLIES[key] = out
+    return _FLIES[key]
+
+
+def opening(w, h, age, aspect=1.0, sun=None, style="solid"):
+    """The opening `age` seconds after the start, for the whole screen: [(row, column, text, colour)], or None when it is over or has no room.
+    The planet comes together from flying characters while the name works itself out of noise; then it grows past you, and what is under it shows."""
+    s = age / OPENS_S
+    if w < 40 or h < 14 or not 0 <= s < GONE:
+        return None
+    q = max(0.0, (s - LEAVES) / (GONE - LEAVES)) ** 2
+    cells = {}
+    if s < SETTLED:
+        for (y, x), ch, col, (x0, y0), (x1, y1), wait, flight in _flies(w, h, aspect, sun, style):
+            t = (s - wait) / flight
+            if t >= 1:
+                cells[(y, x)] = (ch, col)
+            elif t > 0.06:
+                e = t * t * (3 - 2 * t)
+                px, py = ((1 - e) ** 2 * p0 + 2 * e * (1 - e) * p1 + e * e * p2 for p0, p1, p2 in ((x0, x1, x), (y0, y1, y)))
+                at = (int(round(py)), int(round(px)))
+                if 0 <= at[0] < h and 0 <= at[1] < w:
+                    k = SPARK.find(ch)
+                    flick = SPARK[max(1, min(len(SPARK) - 1, k + (int(s * 40) + x * 7 + y * 3) % 3 - 1))] if k > 0 else ch
+                    cells.setdefault(at, (flick if t > 0.3 else ".", col if t > 0.3 else "star"))
+    else:
+        cells = _cells(frame(w, h, _turned(sun, s), [], zoom=0.72 * q, aspect=aspect, sun=sun, style=style, sky=False))
+    if q < 0.25:
+        wide = 2 if w >= 60 else 1                                   # as in the app, the letters stand apart
+        text = (" " * wide).join(opening_name(s))
+        y, x0 = min(h - 2, int(h / 2 + min(w * 0.15 / aspect, h * 0.33)) + 2), (w - len(text)) // 2
+        for i in range(-2, len(text) + 2):
+            cells[(y, x0 + i)] = (text[i] if 0 <= i < len(text) else " ", "name")
+    out, edge = [], 1.25 * q                                         # a hole that opens from the middle, with a ragged rim
+    for y in range(h):
+        run, x0, cur = "", 0, None
+        for x in range(w + 1):
+            held = x < w and (not q or math.hypot((x - w / 2) / (w / 2), (y - h / 2) / (h / 2)) / 1.42 + ((x * 73 + y * 151) % 17) / 17 * 0.2 >= edge)
+            ch, col = cells.get((y, x), (" ", None)) if held else ("", None)
+            if run and (not held or col != cur):
+                out.append((y, x0, run, cur))
+                run = ""
+            if held:
+                if not run:
+                    x0, cur = x, col
+                run += ch
+    return out

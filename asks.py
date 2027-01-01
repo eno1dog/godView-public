@@ -55,6 +55,9 @@ def begin(event, pane, home=None, now=None):
     """Write down one request. Returns its id, or None when it isn't one we follow."""
     if event.get("hook_event_name") != "PermissionRequest" or not PANE_RE.match(pane or "") or not isinstance(event.get("tool_name"), str):
         return None
+    sid = str(event.get("session_id") or "")
+    if not sid or os.path.basename(str(event.get("transcript_path") or "")) != sid + ".jsonl":
+        return None                                          # not Claude Code: Devin runs Claude's hooks too, and would only ask once this one is done
     now = now or time.time()
     aid = f"{int(now * 1000)}-{secrets.token_hex(6)}"
     given = event.get("tool_input") if isinstance(event.get("tool_input"), dict) else {}

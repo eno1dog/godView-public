@@ -1,5 +1,5 @@
-"""What herdr misses on the screens of the other coding tools: pages that wait for the person to sign in or to trust a folder, which it calls idle
-(Cline: working), and Kimi at work. Only words seen with the real programs (2026-12-31, herdr 0.9.3) count, at the bottom of the screen and at the
+"""What herdr misses on the screens of the other coding tools: pages that wait for the person to sign in, to trust a folder or (Devin) to allow a command, which it calls idle
+(Cline: working), and Kimi at work. Only words seen with the real programs (2026-12-31 and 2027-01-01, herdr 0.9.3) count, at the bottom of the screen and at the
 beginning of a line; anything else leaves herdr's word. Nothing here answers such a page. Standard library only."""
 import re
 
@@ -11,12 +11,13 @@ ASKS = {
     "cline": [("Do you trust the files in this folder?", "Yes, I trust this folder")],
     "droid": [("Please login with your Factory account to continue.", "Login")],
     "amp": [("Would you like to log in to Amp?", "Would you like to log in to Amp?")],
-    "cursor": [("Press any key to log in...", "Press any key to log in...")],
-    "qodercli": [("Sign in to get started, or exit the application.", "1. Sign in to continue")],
-    "kiro": [("You are not logged in. Login now?", "Yes")],
-    "devin": [("How would you like to log in?", "1 Log in with browser")],
+    "cursor": [("Press any key to log in...", "Press any key to log in..."), ("Do you trust the contents of this directory?", "[a] Trust this workspace")],
+    "qodercli": [("Sign in to get started, or exit the application.", "1. Sign in to continue"), ("Do you trust the files in this folder?", "1. Trust folder")],
+    "kiro": [("You are not logged in. Login now?", "Yes"), ("Trust this workspace?", "Trust, continue")],
+    "devin": [("How would you like to log in?", "1 Log in with browser"), ("Do you trust the authors of this directory?", "1 Yes, trust"),
+              ("Allow ", "↑↓ select · ←→ 1-4 scope")]                                   # its question before a command: herdr says done,
 }
-FRAME = re.compile(r"^[\s│┃◆❯▶●○>]+|[\s│┃]+$")
+FRAME = re.compile(r"^[\s│┃◆❯▶●○✱>]+|[\s│┃]+$")
 MOON = re.compile(r"^\s*[🌑🌒🌓🌔🌕🌖🌗🌘](?:\s+·.*|\s*)$")       # Kimi 2.12.0 writes a tip after it
 DEEP, NEAR, AGAIN_S = 18, 8, 3
 
