@@ -3920,7 +3920,8 @@ class App:
                 "/git commit msg commit everything with that message (asks first)",
                 "/git pull       fast-forward only (asks first)",
                 "/git push       push the current branch, never forced (asks first)",
-                "/git branches   agent branches: read, merge into main (no push) or set aside",
+                "/git branches   agent branches: read, merge into main (no push), open a pull request or set aside",
+                "/git issues     open issues on GitHub: read one, start an agent on it in its own copy",
                 "",
                 "diff, log, commit, pull, push and branches use the highlighted session's repo, or ask which repo."]
 
@@ -4050,7 +4051,7 @@ class App:
             return self.pager("/git", self.GIT_HELP)
         if sub == "status":
             return self.do_git()
-        if sub and sub not in ("diff", "log", "commit", "pull", "push", "branches", "branch"):
+        if sub and sub not in ("diff", "log", "commit", "pull", "push", "branches", "branch", "issues"):
             self.msg = f"/git {sub}? try /git help"
             return
         try:
@@ -4066,7 +4067,8 @@ class App:
                 return
         if not sub:
             acts = [("diff", "what isn't committed yet"), ("log", "history; Enter shows a commit"), ("commit", "commit everything (asks for a message)"),
-                    ("pull", "fast-forward only"), ("push", "push the current branch (never forced)"), ("branches", "agent branches: read, merge or set aside")]
+                    ("pull", "fast-forward only"), ("push", "push the current branch (never forced)"), ("branches", "agent branches: read, merge, pull request or set aside"),
+                    ("issues", "on GitHub: read one, start an agent on it")]
             a, _ = self.pick(f"/git · {repo['name']} ({short(self.cfg, repo['machine'])}) · {repo.get('branch', '')}", acts, lambda a: f"{a[0]:<10} {a[1]}")
             if not a:
                 return
@@ -4174,6 +4176,41 @@ class App:
             self.msg = "opened " + d["url"]
         except HubError as e:
             self.msg = f"pull request: {e}"
+
+    def git_issues(self, repo, _=""):
+        """Open issues of a repo: read one whole, then start an agent on it in its own worktree."""
+        args, machine = self._git_args(repo), repo["machine"]
+        try:
+            found = self.hub.post("/api/git/issue_list", args, timeout=70)
+            if not found["issues"]:
+                self.msg = f"{found['repo']}: no open issues"
+                return
+            x, _ = self.pick(f"/git issues · {found['repo']}", found["issues"], lambda x: f"#{x['number']:<6} {x['title'][:60]:<60} {x['author'][:16]}")
+            if not x:
+                return
+            d = self.hub.post("/api/git/issue_read", dict(args, number=x["number"]), timeout=70)
+        except HubError as e:
+            self.msg = f"issues: {e}"
+            return
+        self.pager(f"#{d['number']} · what the agent would get, word for word · anyone may have written it · esc goes on", d["prompt"].splitlines())
+        tools = (self.machine_rec(machine) or {}).get("tools") or {}
+        choices = [t for t in agents.startable() if t != "shell" and (tools.get(t) or {}).get("installed")]
+        if not choices:
+            self.msg = f"no agents are installed on {short(self.cfg, machine)}"
+            return
+        tool, _ = self.pick(f"Start which agent on #{d['number']}? · in its own worktree, nothing is pushed · esc stops", choices, lambda t: t, query=False, focus_of=lambda t: machine)
+        if not tool:
+            self.msg = "nothing was started"
+            return
+
+        def then(panes, warn):
+            if not panes:
+                self.msg = "started, but no agent pane came back" + (f": {warn[0]}" if warn else "")
+                return
+            pane = panes[0]["pane"]
+            self.arrive({"id": pane if machine == self.hub_name else f"{machine}/{pane}", "machine": machine, "pane": pane, "tool": tool, "project": repo["name"], "view_only": False}, warn, ask=True)
+        self._start({"machine": "" if machine == self.hub_name else machine, "mode": "existing", "path": repo["path"], "tool": tool, "count": 1, "trust": True, "isolated": True,
+                     "prompt": d["prompt"], "label": f"#{d['number']} {d['title']}"[:40]}, tool, machine, then, label=f"#{d['number']}")
 
     def git_branches(self, repo, _=""):
         rev = repo.get("review") or []

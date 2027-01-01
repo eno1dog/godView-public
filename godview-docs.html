@@ -315,6 +315,7 @@ section.hide{display:none}
 <h2>Token usage</h2>
 <p><code>/limit who 90m</code> stops an agent after that much work (Esc) and tells you; <code>/limit who off</code> takes it away. Only the time it really works counts, for the chat it has now. It never presses Esc while a question is open.</p>
 <p><code>/pulls</code> lists your open pull requests with how their checks stand, and <code>/search words</code> finds what was said in any chat on every computer. Both open in a panel.</p>
+<p><code>/issues project</code> (in gv: <code>/git issues</code>) lists a project's open issues on GitHub. Pick one to read exactly what an agent would get, change it if you like, and start the agent. It works in its own copy of the project on its own branch. An issue can be written by anyone, so its text is marked as a quote and hidden text is left out; still, read it first.</p>
 <p>The number in the header counts only the sessions running <em>right now</em>. The <b>Usage</b> tab (click that number, or <code>/usage</code>) counts every OpenCode session on every reporting machine, running or not, read from OpenCode's own records.</p>
 <ul>
 <li><b>All time:</b> input + output + reasoning tokens, and how many sessions. Cached re-reads are shown separately: they re-count the same context on every turn and would swamp the real figure.</li>
@@ -824,6 +825,7 @@ scp /tmp/gv-hub.tgz homeserver:/tmp/ &amp;&amp; ssh homeserver 'cd ~/godview &am
 <tr><td><code>/api/open-herdr</code></td><td>the page (token)</td><td>Open a herdr terminal window (Mac).</td></tr>
 <tr><td><code>/api/project/dirs</code>, <code>/api/project/create</code>, <code>/api/project/start</code>, <code>/api/project/job</code></td><td>the page (token to start)</td><td>Folder picker; create a project (waiting, or as a job you poll for progress), here or on a reporter that allows it.</td></tr>
 <tr><td><code>/api/git/pull_plan</code>, <code>/api/git/pull_open</code></td><td>the page (token)</td><td>What a pull request for an agent's branch would be, and opening it: <code>{machine, path, branch}</code>, then also <code>{head, title, text, draft}</code>.</td></tr>
+<tr><td><code>/api/git/issue_list</code>, <code>/api/git/issue_read</code></td><td>the page (token)</td><td>Open issues of a repository the git panel lists: <code>{machine, path}</code>, then also <code>{number}</code> for one and the first message for an agent.</td></tr>
 <tr><td><code>/api/roots</code></td><td>the page (token to change)</td><td>Extra project folders to search, per computer.</td></tr>
 <tr><td><code>/agent.md</code></td><td>anyone</td><td>The agent manual.</td></tr>
 <tr><td><code>/api/agent/digest</code>, <code>events</code>, <code>read</code>, <code>git</code>, <code>loops</code>, <code>lease</code>, <code>controller</code>, <code>infra</code> (whether hosts named in <code>infra.json</code>, such as the Proxmox box, answer at all), <code>schema</code></td><td>agent key</td><td>Reading.</td></tr>
@@ -847,7 +849,7 @@ scp /tmp/gv-hub.tgz homeserver:/tmp/ &amp;&amp; ssh homeserver 'cd ~/godview &am
 <tr><td><code>alerts.py</code></td><td>Optional phone alerts (a push to a URL you choose).</td></tr>
 <tr><td><code>toolusage.py</code></td><td>Claude Code and Codex token usage, read from their session records (read-only).</td></tr>
 <tr><td><code>toolinfo.py</code></td><td>Which coding tools a computer has and each tool's models (read-only).</td></tr>
-<tr><td><code>pulls.py</code>, <code>ghwork.py</code></td><td>Your open pull requests; opening one for an agent's branch.</td></tr>
+<tr><td><code>pulls.py</code>, <code>ghwork.py</code></td><td>Your open pull requests; opening one for an agent's branch; issues to start an agent on.</td></tr>
 <tr><td><code>projects.py</code></td><td>Create a project: folder, git, files, workspace, agents. Shared validation for the hub and every reporter.</td></tr>
 <tr><td><code>service.py</code>, <code>godview-tunnel</code></td><td>Install at login, the SSH tunnel.</td></tr>
 <tr><td><code>MANAGER.md</code>, <code>DEPLOY.md</code></td><td>Agent manual, deployment notes.</td></tr>

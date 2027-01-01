@@ -4309,9 +4309,9 @@ def branch_action(machine, shown, kind, branch):
     return (200, {"ok": True, "message": r["result"], "error": None}) if r["ok"] else (400, {"ok": False, "message": r["result"], "error": r["result"]})
 
 
-def branch_pull(op, b):
-    """pull_plan / pull_open for an agent branch of a repository the git panel lists, here or through a reporter. Returns (status, body)."""
-    machine, args = str(b.get("machine") or ""), {k: b.get(k) for k in ("branch", "head", "title", "text", "draft")}
+def github_op(op, b):
+    """pull_plan / pull_open / issue_list / issue_read for a repository the git panel lists, here or through a reporter. Returns (status, body)."""
+    machine, args = str(b.get("machine") or ""), {k: b.get(k) for k in ("branch", "head", "title", "text", "draft", "number")}
     local, path = repo_lookup(machine, str(b.get("path") or ""))
     if path is None:
         return 404, {"ok": False, "error": "that repository is not in the git panel"}
@@ -5460,13 +5460,13 @@ class Handler(BaseHTTPRequestHandler):
             st, body = branch_action(str(b.get("machine") or ""), str(b.get("path") or ""), kind, str(b.get("branch") or ""))
             audit("git_" + kind, {"name": Path(str(b.get("path") or "x")).name, "branch": str(b.get("branch") or "")[:80], "ok": int(bool(body.get("ok")))}, self)
             return self._send(st, body)
-        if self.path in ("/api/git/pull_plan", "/api/git/pull_open"):
+        if self.path in ("/api/git/pull_plan", "/api/git/pull_open", "/api/git/issue_list", "/api/git/issue_read"):
             if not self._token_ok():
                 return self._send(403, {"ok": False, "error": "forbidden"})
             b, op = self._read_json(), self.path.rsplit("/", 1)[1]
             if not isinstance(b, dict):
                 return self._send(400, {"ok": False, "error": "bad request"})
-            st, body = branch_pull(op, b)
+            st, body = github_op(op, b)
             if op == "pull_open":
                 audit("git_pull_open", {"name": Path(str(b.get("path") or "x")).name, "branch": str(b.get("branch") or "")[:80], "ok": int(st == 200)}, self)
             return self._send(st, body)

@@ -1412,7 +1412,7 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
         if not top or not os.path.realpath(top).startswith(home + os.sep):
             return False, "not a repository under the home folder"
         return {"git_commit": lambda: gitview.commit_all(top, args.get("message")), "git_pull": lambda: gitview.pull_ff(top), "git_push": lambda: gitview.push_current(top)}[op]()
-    if op in ("pull_plan", "pull_open"):                             # an agent branch as a pull request: what it would be, then opening it after a person agreed
+    if op in ("pull_plan", "pull_open", "issue_list", "issue_read"):  # an agent branch as a pull request (planned, then opened after a person agreed); open issues, read-only
         top = gitview.toplevel(args.get("path") or "")
         home = os.path.realpath(os.path.expanduser("~"))
         if not top or not os.path.realpath(top).startswith(home + os.sep):
