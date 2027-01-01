@@ -11,6 +11,7 @@ import pulls
 
 REMOTE_RE = re.compile(r"^(?:https://(?:[^/@\s]+@)?github\.com/|(?:ssh://)?git@github\.com[:/])([A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}?)(?:\.git)?/?$")
 FIXES_RE = re.compile(r"\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?) #\d{1,9}\b", re.I)
+CREDIT = re.compile(r"^(?:co-authored-by|signed-off-by):.*$\n?", re.I | re.M)      # belongs to the commit, which keeps it
 TITLE_MAX, TEXT_MAX = 200, 20_000
 
 
@@ -76,7 +77,7 @@ def plan(top, branch, run=pulls._run):
     if why:
         return False, why
     files = [f for f in (gitview._git(top, "diff", "--name-only", f"{b['base']}...{branch}") or "").splitlines() if f]
-    text = log[0][1] if len(log) == 1 else "\n".join("- " + s for s, _ in log[:50])
+    text = CREDIT.sub("", log[0][1]).strip() if len(log) == 1 else "\n".join("- " + s for s, _ in log[:50])
     done = [f for f in dict.fromkeys(m.group(0) for w in log for m in FIXES_RE.finditer("\n".join(w))) if f.lower() not in text.lower()][:10]
     text = "\n\n".join(x for x in (text, "\n".join(done)) if x)       # GitHub closes those issues when it is merged
     return True, {**b, "title": log[0][0][:TITLE_MAX], "text": text[:TEXT_MAX], "commits": [s[:200] for s, _ in log[:50]], "more": max(0, len(log) - 50), "files": len(files),

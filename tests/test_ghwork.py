@@ -159,3 +159,12 @@ def test_the_pull_request_names_the_issue(work):
     git(d, "checkout", "-q", BR)
     git(d, "commit", "-q", "--allow-empty", "-m", "Fill the cart\n\nFixes #12")
     assert ghwork.plan(str(d), BR, Gh())[1]["text"] == "- Add two\n- Fill the cart\n\nFixes #12"
+
+
+def test_credits_stay_in_the_commit(work):
+    d, _ = work
+    git(d, "checkout", "-q", "-b", "gv/credits", "main")
+    (d / "c.txt").write_text("c")
+    git(d, "add", "-A")
+    git(d, "commit", "-qm", "Add c\n\nBecause.\n\nFixes #4\n\nCo-Authored-By: Someone <someone@example.com>\nSigned-off-by: Sam <sam@example.com>")
+    assert ghwork.plan(str(d), "gv/credits", Gh())[1]["text"] == "Because.\n\nFixes #4"

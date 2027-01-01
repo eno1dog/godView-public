@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Failing checks reach the agent without colour codes, and a pull request's text leaves out the commit's "Co-Authored-By" lines.
 - Kimi's chats can be read, and a click on a Qwen Code or Grok terminal on the web page opens its chat.
 - Past chats of GitHub Copilot, Qwen Code, Grok and Kimi can be carried on, unless one is open already.
 - Ten more coding tools show that they need you while they wait for you to sign in or to trust a folder, instead of looking idle, and Kimi shows that it works (`othersigns.py`).

@@ -141,3 +141,9 @@ def test_through_the_hub(hub, monkeypatch, tmp_path):  # noqa: F811
     assert [x["text"] for x in server.LATER.view()["w1:p1"]] == ["my words", "again"] and told == []
     assert ask(op="stop", url=URL)[0] == 200 and not server.BACK.view()[URL]["on"]
     server.check_back_tick(ask=lambda m: 1 / 0)                    # nobody asked for it: GitHub isn't asked either
+
+
+def test_colour_codes_written_out_are_left_out():
+    """gh prints the escape sign of GitHub's log as ^[ (seen 2027-01-01)."""
+    log = "test\tRun\t2027-01-01T18:40:01.1Z ^[[36;1mpython3 check.py^[[0m\ntest\tRun\t2027-01-01T18:40:02.1Z ##[error]Process completed with exit code 1."
+    assert "> python3 check.py\n" in checkback.failing("sam/shop", 7, gh(log=(0, log)))[1]["prompt"]

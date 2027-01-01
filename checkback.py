@@ -17,7 +17,7 @@ from transcripts import redact
 MOST, KEEP = 3, 50
 LOG_MAX, LINES, JOBS = 2400, 24, 3
 STAMP = re.compile(r"^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?")
-COLOR = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+COLOR = re.compile(r"(?:\x1b|\^\[)\[[0-9;?]*[A-Za-z]")        # gh writes the escape sign out as ^[
 BAD = ("failure", "timed_out", "startup_failure")
 
 
