@@ -174,3 +174,38 @@ def test_the_hub_and_gv_never_open_an_open_chat(tmp_path, monkeypatch):
     if __import__("shutil").which("lsof"):
         r = go()
         assert r.stdout.strip() == "w7" and f"agy --conversation {A}" in (tmp_path / "ran").read_text()
+
+
+def test_qwen_and_grok_name_their_own_process(tmp_path):
+    def put(path, *rows):
+        f = tmp_path / path
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("\n".join(json.dumps(r) for r in rows))
+        return f
+    say = lambda who, *parts, **more: {"type": who, "uuid": "u1", "timestamp": "2026-12-31T10:00:00Z", "message": {"parts": list(parts)}, **more}     # noqa: E731
+    put(f".qwen/projects/-x/chats/{A}.jsonl", say("user", {"text": "make it"}, provenance="real_user"), say("user", {"text": "<system-reminder>"}, provenance="system"),
+        say("assistant", {"text": "hm", "thought": True}, {"functionCall": {"id": "c1", "name": "run_shell_command", "args": {"command": "make"}}}),
+        say("tool_result", toolCallResult={"callId": "c1", "status": "success", "resultDisplay": {"type": "shell_result", "exitCode": 2}}),
+        say("tool_result", toolCallResult={"callId": "c2", "status": "success", "resultDisplay": {"type": "shell_result", "exitCode": None}}), say("assistant", {"text": "done"}))
+    up = lambda kind, **u: {"timestamp": 1798700000, "params": {"update": {"sessionUpdate": kind, **u}, "_meta": {"eventId": "e1"}}}                     # noqa: E731
+    put(f".grok/sessions/%2Fx/{A}/updates.jsonl", up("user_message_chunk", content={"text": "make it"}), up("tool_call", toolCallId="c1", title="run_terminal_command", rawInput={"command": "make"}),
+        up("tool_call_update", toolCallId="c1", status="completed", rawOutput={"type": "Bash", "exit_code": 2}), up("tool_call_update", toolCallId="c2", status="completed", rawOutput={"type": "Bash"}),
+        up("agent_message_chunk", content={"text": "done"}), up("turn_completed"))
+    for tool in ("qwen", "grok"):
+        got = [x for line in otherchats.file(tool, A, tmp_path).read_text().splitlines() for x in otherchats.PARSERS[tool](json.loads(line))]
+        assert [(x[1], x[3].get("text") or x[3].get("summary") or x[3]["call"]) for x in got] == [("user", "make it"), ("assistant", "make"), ("ended", "c1"), ("assistant", "done")], tool
+        assert got[2][3]["bad"] is True and got[0][2]
+
+    def shown(tool, pid):
+        otherchats.SEEN.clear()
+        p = otherchats.on_screen([{"pane_id": "w1:p1", "agent": tool, "agent_session": {"value": "what-herdr-says"}}], lambda pane: [pid], tmp_path)[0]
+        return (p.get("agent_session") or {}).get("value")
+    was = put(f".qwen/projects/-x/chats/{A}.runtime.json", {"pid": 7, "session_id": A})
+    put(f".qwen/projects/-x/chats/{B}.runtime.json", {"pid": 8, "session_id": B})
+    assert shown("qwen", 7) == A and shown("qwen", 8) == B and shown("qwen", 9) is None
+    was.unlink()
+    assert shown("qwen", 7) is None
+    put(".grok/active_sessions.json", [{"pid": 7, "session_id": A}, {"pid": 8, "session_id": B}])
+    assert shown("grok", 7) == A and shown("grok", 8) == B
+    put(".grok/active_sessions.json", [{"pid": 7, "session_id": A}, {"pid": 7, "session_id": B}])
+    assert shown("grok", 7) is None                                  # two open chats in one Grok: it can't be told which is on screen

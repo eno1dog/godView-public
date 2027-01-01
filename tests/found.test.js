@@ -45,3 +45,8 @@ h = computersHtml({ok: true, hub: bad, version: '', computers: [C, {...C, name: 
 assert.ok(!h.includes('<img') && h.includes('data-cpup="box"') && !h.includes('data-cpup="nas"') && !h.includes('data-cpup="mini"') && h.includes('data-cprm="nas"') && h.includes('the hub only looks') && !h.includes('data-cpall'));
 assert.ok(computersHtml({ok: true, hub: 'a', computers: [C, {...C, name: 'b'}]}, 9).includes('update the 2 older ones') && computersHtml({ok: true, hub: 'a', computers: []}, 9).includes('/add'));
 console.log('found ok');
+// a tool this page doesn't know yet comes from the hub, before the plain terminal
+const src = /const NP_TOOLS=[^\n]*\n[\s\S]*?const npKnow=[^\n]*\n/.exec(html)[0];
+const list = new Function(src + "npKnow({claude:'Claude Code',amp:'Amp','x y':'bad',long:5});npKnow({amp:'Amp'});npKnow(undefined);return NP_TOOLS")();
+assert.deepStrictEqual(list.slice(-2), [['amp', 'Amp'], ['shell', 'just a terminal']]);
+assert.strictEqual(list.filter(x => x[0] === 'claude').length, 1);

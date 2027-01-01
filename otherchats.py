@@ -1,10 +1,13 @@
-"""The chats of Antigravity, Copilot and Pi, from the files they keep themselves. Standard library only, and only ever read.
+"""The chats of Antigravity, Copilot, Pi, Qwen Code and Grok Build, from the files they keep themselves. Standard library only, and only ever read.
 
 Each tool needs three things here: the file of a chat id, what a line in it means, and which chat a terminal shows. The last one is never
 guessed from the folder or the time, because two agents in one folder would then show each other's chats:
     agy      holds presence/<chat id>.lock open for exactly the chat on its screen, also after /clear (seen with agy 1.5.26 on macOS)
     pi       tells herdr, when herdr's own Pi extension is installed
-    copilot  names its process in the chat's folder, inuse.<pid>.lock. NOT yet seen with the real program: without that file there is no chat
+    copilot  names its process in the chat's folder, inuse.<pid>.lock, also after /clear (seen with 1.0.129)
+    qwen     names its process in <chat id>.runtime.json, also after /clear and /resume (seen with 0.35.1)
+    grok     lists its chats with its process in active_sessions.json, but keeps the earlier ones there after /new and /resume, and herdr's integration
+             doesn't follow /resume either (seen with 1.0.122): so only while there is exactly one
 """
 import json
 import os
@@ -17,10 +20,12 @@ from urllib.parse import unquote, urlparse
 
 from transcripts import SAFE_ID, TEXT_MAX, _label, _ms, _whole, redact
 
-TOOLS = ("agy", "copilot", "pi")
+TOOLS = ("agy", "copilot", "pi", "qwen", "grok")
 AGY = Path(".gemini") / "antigravity-cli"
 COPILOT = Path(".copilot") / "session-state"
 PI = Path(".pi") / "agent" / "sessions"
+QWEN = Path(".qwen") / "projects"
+GROK = Path(".grok")
 ASKED = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.S)
 
 
@@ -36,9 +41,10 @@ def file(tool, sid, home=None):
         f = _home(home) / AGY / "brain" / sid / ".system_generated" / "logs" / "transcript_full.jsonl"
     elif tool == "copilot":
         f = _home(home) / COPILOT / sid / "events.jsonl"
-    elif tool == "pi":
+    elif tool in ("pi", "qwen", "grok"):
+        where, name = {"pi": (PI, f"*/*_{sid}.jsonl"), "qwen": (QWEN, f"*/chats/{sid}.jsonl"), "grok": (GROK / "sessions", f"*/{sid}/updates.jsonl")}[tool]
         try:
-            f = next((_home(home) / PI).glob(f"*/*_{sid}.jsonl"), None)
+            f = next((_home(home) / where).glob(name), None)
         except OSError:
             f = None
     else:
@@ -103,7 +109,46 @@ def _pi(r):
     return out
 
 
-PARSERS = {"agy": _agy, "copilot": _copilot, "pi": _pi}
+def _qwen(r):
+    m, tm = r.get("message") if isinstance(r.get("message"), dict) else {}, _ms(r.get("timestamp"))
+    if r.get("type") == "tool_result":
+        d = r.get("toolCallResult") if isinstance(r.get("toolCallResult"), dict) else {}
+        show = d.get("resultDisplay") if isinstance(d.get("resultDisplay"), dict) else {}
+        code = show.get("exitCode")
+        if not d.get("callId") or d.get("status") not in ("success", "error") or d["status"] == "success" and show.get("type") == "shell_result" and not isinstance(code, int):
+            return []                                        # a command without an exit code hasn't ended, as far as this file says
+        return [(None, "ended", tm, {"t": "ended", "call": str(d["callId"]), "bad": d["status"] == "error" or bool(code)})]
+    user = r.get("type") == "user" and r.get("provenance", "real_user") == "real_user"
+    if not user and r.get("type") != "assistant":
+        return []                                            # what the tool itself adds
+    key, who, out = r.get("uuid") if user else "turn", "user" if user else "assistant", []
+    for x in m.get("parts") or []:
+        if isinstance(x, dict) and isinstance(x.get("text"), str) and x["text"].strip() and not x.get("thought"):
+            out.append((key, who, tm, _text(x["text"])))
+        elif isinstance(x, dict) and isinstance(x.get("functionCall"), dict) and not user:
+            c = x["functionCall"]
+            out.append((key, who, tm, _step(c.get("name"), c.get("args"), c.get("id"))))
+    return out
+
+
+def _grok(r):
+    p = r.get("params") if isinstance(r.get("params"), dict) else {}
+    u, about = p.get("update") if isinstance(p.get("update"), dict) else {}, p.get("_meta") if isinstance(p.get("_meta"), dict) else {}
+    kind, tm, call = u.get("sessionUpdate"), int(r["timestamp"] * 1000) if isinstance(r.get("timestamp"), (int, float)) else None, u.get("toolCallId")
+    if kind in ("user_message_chunk", "agent_message_chunk"):
+        said, user = (u.get("content") or {}).get("text") if isinstance(u.get("content"), dict) else None, kind == "user_message_chunk"
+        return [(about.get("eventId") if user else "turn", "user" if user else "assistant", tm, _text(said))] if isinstance(said, str) and said.strip() else []
+    if kind == "tool_call":
+        return [("turn", "assistant", tm, _step(u.get("title"), u.get("rawInput"), call))]
+    if kind == "tool_call_update" and call and u.get("status") in ("completed", "failed"):
+        d = u.get("rawOutput") if isinstance(u.get("rawOutput"), dict) else {}
+        if u["status"] == "completed" and d.get("type") == "Bash" and not isinstance(d.get("exit_code"), int):
+            return []                                        # still running in the background
+        return [(None, "ended", tm, {"t": "ended", "call": str(call), "bad": u["status"] == "failed" or bool(d.get("exit_code")) or bool(d.get("timed_out"))})]
+    return []
+
+
+PARSERS = {"agy": _agy, "copilot": _copilot, "pi": _pi, "qwen": _qwen, "grok": _grok}
 
 
 # ---------- which chat a terminal shows
@@ -123,6 +168,21 @@ def _open_files(pid):
     return None
 
 
+def _named(tool, pids, home):
+    """The chats whose own record names one of these processes."""
+    ids = set()
+    try:
+        for f in (home / QWEN).glob("*/chats/*.runtime.json") if tool == "qwen" else [home / GROK / "active_sessions.json"]:
+            try:
+                d = json.loads(f.read_text())
+            except (OSError, ValueError):
+                continue
+            ids |= {str(x.get("session_id")) for x in (d if isinstance(d, list) else [d]) if isinstance(x, dict) and x.get("pid") in pids}
+    except OSError:
+        pass
+    return ids
+
+
 def _shown(tool, pids, home, open_files):
     if tool == "agy":
         where = os.path.realpath(_home(home) / AGY / "presence") + os.sep
@@ -132,6 +192,8 @@ def _shown(tool, pids, home, open_files):
             ids = {f.parent.name for pid in pids for f in (_home(home) / COPILOT).glob(f"*/inuse.{int(pid)}.lock")}
         except OSError:
             ids = set()
+    elif tool in ("qwen", "grok"):
+        ids = _named(tool, {int(x) for x in pids}, _home(home))
     else:
         ids = set()
     ids = {i for i in ids if SAFE_ID.match(i)}
@@ -143,12 +205,12 @@ AGAIN_S = 3
 
 
 def on_screen(panes, pids_of, home=None, open_files=_open_files, now=None):
-    """Put the chat each Antigravity and Copilot terminal shows in its record. Only the program's own lock counts, not what herdr was told: after /clear
+    """Put the chat each of these terminals shows in its record (Pi: see pi_id). Only the program's own lock counts, not what herdr was told: after /clear
     in Copilot 1.0.129 herdr's integration still names the old chat. Can't tell: the record has none."""
     now = now or time.time()
     for p in panes:
         tool, pane = (p.get("agent"), p.get("pane_id")) if isinstance(p, dict) else (None, None)
-        if tool not in ("agy", "copilot") or not pane:
+        if tool not in ("agy", "copilot", "qwen", "grok") or not pane:
             continue
         hit = SEEN.get(pane)
         if not hit or hit[0] < now or hit[1] != tool:

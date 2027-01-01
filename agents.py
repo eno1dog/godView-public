@@ -27,6 +27,9 @@ from pathlib import Path
 #   came up because it ran in its default auto mode), copilot (working, then blocked on a command approval, then done, all seen in herdr). Gemini CLI 0.74.1 is NOT
 #   checked: herdr reads its folder-trust and sign-in questions as idle, so a waiting Gemini looks finished, and Google now refuses personal
 #   Google sign-in on it ("migrate to Antigravity"); only an API key or Vertex still works.
+#   Qwen Code, Kilo and Copilot showed working, needs-you (a real command approval) and finished with a stand-in model instead of an account. NOT checked:
+#   Gemini showed all three there too, but its folder-trust question still shows as idle. Kimi 2.12.0 never shows working (herdr wants its moon spinner alone
+#   on the line, and a tip follows it now), and its trust question shows as idle. Grok 1.0.122: working and finished; its trust question and sign-in page show as idle.
 #   Pi: idle, working and finished seen; it asks no permission questions of its own, so needs-you never came up.
 #   checked  ("herdr version", "date") once someone has run the tool in godView and seen working, needs-you and finished
 #            all show up correctly. None: not yet. Do not call a tool supported in the docs until this is filled in.
@@ -40,12 +43,12 @@ KINDS = [
     ("pi",         "Pi",              "π", "basic", True,  None,         ("herdr 0.9.5 + Pi 1.8.0", "2026-12-29")),
     ("amp",        "Amp",             "A",  "basic", True,  None,         None),
     ("droid",      "Droid",           "D",  "basic", True,  None,         None),
-    ("qwen",       "Qwen Code",       "Q",  "basic", True,  "qwen",       None),
+    ("qwen",       "Qwen Code",       "Q",  "basic", True,  "qwen",       ("herdr 0.9.3 + Qwen Code 0.35.1", "2026-12-31")),
     ("grok",       "Grok Build",      "R", "basic", False, "grok",       None),
     ("kimi",       "Kimi",            "K", "basic", False, "kimi",       None),
     ("kiro",       "Kiro",            "I", "basic", False, "kiro-cli",   None),
     ("cline",      "Cline",           "L", "basic", False, "cline",      None),
-    ("kilo",       "Kilo",            "B", "basic", False, None,         None),
+    ("kilo",       "Kilo",            "B", "basic", False, None,         ("herdr 0.9.3 + Kilo 7.11.3", "2026-12-31")),
     ("devin",      "Devin",           "V", "basic", False, "devin",      None),
     ("agy",        "Antigravity",     "Y", "basic", True,  "agy",        ("herdr 0.9.3 + agy 1.5.26", "2026-12-29")),
     ("omp",        "Oh My Pi",        "Z", "basic", False, None,         None),
@@ -59,7 +62,7 @@ MANAGERS = [("hermes", "Hermes", "H")]            # a manager's brain, not a cod
 
 CODERS = tuple(k[0] for k in KINDS)
 FULL = tuple(k[0] for k in KINDS if k[3] == "full")
-CHATS = (*FULL, "agy", "copilot", "pi")             # their chats can be read (otherchats.py); questions are only read and answered for FULL
+CHATS = (*FULL, "agy", "copilot", "pi", "qwen", "grok")             # their chats can be read (otherchats.py); questions are only read and answered for FULL
 TOP = tuple(k[0] for k in KINDS if k[4])
 ALL = CODERS + tuple(m[0] for m in MANAGERS)
 BADGE = {k[0]: k[2] for k in KINDS} | {m[0]: m[2] for m in MANAGERS}

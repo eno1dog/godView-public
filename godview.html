@@ -829,7 +829,7 @@ function mergeRemote(mc){
   else if(S._mc&&Date.now()-S._mcT<90000)mc=S._mc;
   checkBuild(mc);
   S._disc={};
-  S.machines=(mc&&mc.machines)||[];S.previews=[].concat(...S.machines.map(m=>(m.previews||[]).map(p=>Object.assign({machine:m.machine,control:!!m.control},p))));S.localName=(mc&&mc.local_name)||'this machine';S.localPast=(mc&&mc.local_past)||[];S.localHerdr=!!(mc&&mc.local_herdr);S.update=(mc&&mc.update)||'';S.noHerdr=!!mc&&mc.local_herdr===false&&!S.machines.length;S.localTools=(mc&&mc.local_tools)||null;S.localUsage=(mc&&mc.local_usage)||null;S.localUsageOther=(mc&&mc.local_usage_other)||null;
+  S.machines=(mc&&mc.machines)||[];S.previews=[].concat(...S.machines.map(m=>(m.previews||[]).map(p=>Object.assign({machine:m.machine,control:!!m.control},p))));S.localName=(mc&&mc.local_name)||'this machine';S.localPast=(mc&&mc.local_past)||[];npKnow(mc&&mc.tool_names);S.localHerdr=!!(mc&&mc.local_herdr);S.update=(mc&&mc.update)||'';S.noHerdr=!!mc&&mc.local_herdr===false&&!S.machines.length;S.localTools=(mc&&mc.local_tools)||null;S.localUsage=(mc&&mc.local_usage)||null;S.localUsageOther=(mc&&mc.local_usage_other)||null;
   discPanes((mc&&mc.local_discovered)||[],'',null);
   S.machines.forEach((m,mi)=>{
     const wl={};(m.workspaces||[]).forEach(w=>wl[w.workspace_id]=w);
@@ -2704,6 +2704,8 @@ $('#fnd-b').addEventListener('click',e=>{const ck=e.target.closest('[data-ck],[d
 /* ---------- new project / session popup ---------- */
 const NP={el:null,machine:'',browse:null,busy:false,models:null};
 const NP_TOOLS=[['opencode','OpenCode'],['claude','Claude Code'],['codex','Codex'],['hermes','Hermes'],['gemini','Gemini CLI'],['copilot','GitHub Copilot'],['pi','Pi'],['qwen','Qwen Code'],['grok','Grok Build'],['kimi','Kimi'],['kiro','Kiro'],['cline','Cline'],['devin','Devin'],['agy','Antigravity'],['mastracode','Mastra Code'],['qodercli','Qoder'],['letta','Letta Code'],['muse','Muse Code'],['shell','just a terminal']];
+/* The hub's names for the tools this page doesn't know yet, before "just a terminal". */
+const npKnow=names=>{for(const k in names||{})if(/^[a-z0-9]{2,20}$/.test(k)&&typeof names[k]==='string'&&!NP_TOOLS.some(x=>x[0]===k))NP_TOOLS.splice(NP_TOOLS.length-1,0,[k,names[k].slice(0,40)])};
 const NP_ALWAYS=['opencode','claude','codex','hermes','shell'];         // the others are only offered where they are installed
 function npMachines(){
   const out=[];
@@ -2734,7 +2736,7 @@ function npInit(){
     <div class="nr" id="r-clone"><label>git URL</label><input id="np-clone" placeholder="https://github.com/you/repo.git or git@github.com:you/repo.git" spellcheck="false" autocomplete="off"></div>
     <div class="nr" id="r-git"><label>git</label><div class="seg"><label><input type="radio" name="npgit" value="none"> none</label><label><input type="radio" name="npgit" value="init" checked> start a repository</label></div><span class="sm">branch</span><input id="np-branch" value="main" class="s"></div>
     <div class="nr" id="r-files"><label>files</label><div class="seg wrap"><label><input type="checkbox" id="np-first" checked> first commit</label><label><input type="checkbox" id="np-readme" checked> README</label><label><input type="checkbox" id="np-agents"> AGENTS.md</label><label><input type="checkbox" id="np-claudemd"> CLAUDE.md</label><label>.gitignore <select id="np-ignore"><option value="">none</option><option value="python">python</option><option value="node">node</option><option value="macos">macOS</option></select></label></div></div>
-    <div class="nr"><label>tool</label><div class="seg" id="np-tool">${NP_TOOLS.map(([v,l],i)=>`<label><input type="radio" name="nptool" value="${v}" ${i===0?'checked':''}> ${l}</label>`).join('')}</div></div>
+    <div class="nr"><label>tool</label><div class="seg" id="np-tool">${NP_TOOLS.map(([v,l],i)=>`<label><input type="radio" name="nptool" value="${v}" ${i===0?'checked':''}> ${esc(l)}</label>`).join('')}</div></div>
     <div class="nr" id="r-model"><label>model</label><select id="np-model"></select><input id="np-model-custom" placeholder="model name" spellcheck="false" autocomplete="off" style="display:none"></div>
     <div class="nr" id="r-trust"><label></label><div class="seg"><label title="Claude Code asks 'Is this a project you created or one you trust?' the first time it opens a folder. This answers yes for you, the same keys you would press."><input type="checkbox" id="np-trust" checked> answer Claude Code's folder-trust question for me (yes, I trust this folder)</label></div></div>
     <div class="nr" id="r-prompt"><label>first prompt</label><textarea id="np-prompt" rows="3" placeholder="optional: sent to the agent once it is ready"></textarea></div>

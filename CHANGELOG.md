@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The chats of Qwen Code and Grok can be read, also in the app. When a Grok has more than one chat open, God View can't tell which one is on screen and shows the terminal.
+- The web page takes its list of tools from the hub.
 - After `/clear` in GitHub Copilot its terminal shows the new chat, not the one before.
 - Failing checks go back to an agent: `/pulls` on the web page shows you the exact message, with the end of the failed log marked as a quote, and sends it to the agent you pick. Tick a box and it also hears of later failures, at most three times in all. Only for pull requests you opened yourself; nothing is pushed or merged (`checkback.py`).
 - The changes window on the web page names the files that are new since you last looked, and a click goes there. It is remembered in your browser only.
@@ -35,7 +37,7 @@
 - An agent that waits while God View can't read its question sends an alert that says so. Claude's first-start menu, and menus of newer versions, count as waiting instead of idle.
 - Starting a project while herdr isn't running says so at once and makes nothing. Before, the folder was made, the hub hit an error, and gv kept waiting.
 - A first install says what to do next, in order, starting with herdr when it is missing and with your PATH when the commands wouldn't be found. gv and the web pages say so too when herdr isn't there, instead of an empty list.
-- GitHub Copilot, Antigravity, Pi and the other tools in `agents.py` work on the hub, the reporters, the web pages and the app too, not only in gv: they are in the list, show their screen and take keys and messages, and can be started on computers that have them. The God View has no conversation view for them, and never reads or answers their questions: something that looks like Allow on an unknown screen could mean anything. Update the reporters to be able to start them on other computers.
+- GitHub Copilot, Antigravity, Pi and the other tools in `agents.py` work on the hub, the reporters, the web pages and the app too, not only in gv: they are in the list, show their screen and take keys and messages, and can be started on computers that have them. The God View never reads or answers their questions: something that looks like Allow on an unknown screen could mean anything. Update the reporters to be able to start them on other computers.
 - App: a calmer home and chat. The question card is smaller on a phone and sits under the globe on an iPad, "Tests passed" is one of the quick replies, pictures show whole, and what is chosen looks the same everywhere.
 - gv lists every coding tool herdr can see, not only Claude Code, Codex and OpenCode: a new `agents.py` holds the list (23 tools, one-character badges, which ones can be started from the picker, and which have been checked). Claude Code, Codex and OpenCode stay the fully supported three (conversation view, resume, hand-over, limits); the rest show their state, screen and keys, never Allow / Reject buttons.
 - Install and update in one command each: `install.sh` (code in `~/.godview`, commands in `~/.local/bin`, keys outside the code, `--dry-run` and `--uninstall`), `godctl update [--check]` and `/update` in gv (fast-forward only, never touches your changes, restarts nothing). The `check_updates` setting looks once a day and is off by default.
