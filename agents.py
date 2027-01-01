@@ -27,7 +27,7 @@ from pathlib import Path
 #   came up because it ran in its default auto mode), copilot (working, then blocked on a command approval, then done, all seen in herdr). Google refuses personal
 #   Google sign-in on Gemini CLI ("migrate to Antigravity"); only an API key or Vertex still works.
 #   Qwen Code, Kilo and Copilot showed working, needs-you (a real command approval) and finished with a stand-in model instead of an account.
-#   Gemini showed all three there too. Grok 1.0.122: working and finished, no command approval seen yet. Kimi and Cline showed all three.
+#   Gemini showed all three there too. So did Grok, Kimi and Cline.
 #   Trust and sign-in pages, and Kimi at work without herdr's add-on, are idle to herdr: othersigns.py corrects that. Amp, Cursor, Devin, Droid, Kiro and
 #   Qoder were only seen up to their sign-in page.
 #   Pi: idle, working and finished seen; it asks no permission questions of its own, so needs-you never came up.
@@ -44,7 +44,7 @@ KINDS = [
     ("amp",        "Amp",             "A",  "basic", True,  None,         None),
     ("droid",      "Droid",           "D",  "basic", True,  None,         None),
     ("qwen",       "Qwen Code",       "Q",  "basic", True,  "qwen",       ("herdr 0.9.3 + Qwen Code 0.35.1", "2026-12-31")),
-    ("grok",       "Grok Build",      "R", "basic", False, "grok",       None),
+    ("grok",       "Grok Build",      "R", "basic", False, "grok",       ("herdr 0.9.3 + Grok Build 1.0.122", "2027-01-01")),
     ("kimi",       "Kimi",            "K", "basic", False, "kimi",       ("herdr 0.9.3 + Kimi Code 2.12.0", "2027-01-01")),
     ("kiro",       "Kiro",            "I", "basic", False, "kiro-cli",   None),
     ("cline",      "Cline",           "L", "basic", False, "cline",      ("herdr 0.9.3 + Cline 3.0.77", "2027-01-01")),
