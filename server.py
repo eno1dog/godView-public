@@ -64,6 +64,7 @@ import files
 import groups
 import joining
 import pictures
+import proof
 import stuck
 import petmoves
 import homecheck  # noqa: E402
@@ -4772,7 +4773,11 @@ class Handler(BaseHTTPRequestHandler):
             html = (ROOT / "pocket.html").read_text().replace("__TOKEN__", TOKEN).replace("__BUILD__", build_id())
             return self._send(200, html.encode(), "text/html; charset=utf-8")
         if u.path == "/api/chat":
-            st, body = chat_view(parse_qs(u.query))
+            q = parse_qs(u.query)
+            st, body = chat_view(q)
+            if st == 200 and not q.get("since") and not q.get("before"):      # only the newest messages, whole, show how the last turn ended
+                shown = proof.look(body.get("messages"))
+                body = {**body, "proof": shown} if shown else body
             return self._send(st, mark_undone(body) if st == 200 else body)
         if u.path == "/api/projects":
             return self._send(200, {"projects": projects_now(), "homes": project_homes()})

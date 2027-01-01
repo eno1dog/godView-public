@@ -538,11 +538,18 @@ def _conv_item(d):
         return {"t": "reasoning", "text": transcripts.redact(d["text"].strip())[:1500]}
     if t == "tool":
         return {"t": "tool", "name": str(d.get("tool") or d.get("name") or "tool")[:40],
-                "summary": transcripts.redact(_tool_label(d.get("state")))[:160], **_ended(d.get("state"))}
+                "summary": transcripts.redact(_tool_label(d.get("state")))[:160], **_whole(d.get("state")), **_ended(d.get("state"))}
     if t == "patch":
         files = [os.path.basename(f) for f in (d.get("files") or []) if isinstance(f, str)]
         return {"t": "patch", "files": files[:8], "n": len(files)}
     return None
+
+
+def _whole(st):
+    """See transcripts._whole. OpenCode often labels a step with its title, and then the label isn't the command."""
+    inp = st.get("input") if isinstance(st, dict) and isinstance(st.get("input"), dict) else {}
+    c = inp.get("command")
+    return {"whole": True} if isinstance(c, str) and "\n" not in c.strip() and len(c) < 140 and _tool_label(st) == " ".join(c.split()) else {}
 
 
 def _ended(st):

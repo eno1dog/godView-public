@@ -67,6 +67,26 @@ def _label(inp):
     return ""
 
 
+AWAY = ("Command running in background", "Command was moved to the background", "Command did not complete within")      # started, not ended
+
+
+def _whole(inp):
+    """{"whole": True} when a step's label is its entire command, on one line: only then can the label tell what the result belongs to."""
+    if isinstance(inp, str):
+        try:
+            inp = json.loads(inp)
+        except ValueError:
+            return {}
+    c = (inp.get("command") or inp.get("cmd")) if isinstance(inp, dict) else None
+    c = c[-1] if isinstance(c, list) and c else c            # ["bash", "-lc", "…"]
+    return {"whole": True} if isinstance(c, str) and "\n" not in c.strip() and len(_label(inp)) < 160 else {}
+
+
+def _away(content):
+    text = content if isinstance(content, str) else next((x.get("text") for x in content or [] if isinstance(x, dict) and x.get("type") == "text"), "")
+    return str(text or "").startswith(AWAY)
+
+
 def _skip_user_text(t):
     s = t.lstrip()
     return not s or s.startswith(("<command-", "<local-command", "<system-reminder", "<environment_context", "<user_instructions",
@@ -394,7 +414,7 @@ def _claude_items(r):
             if isinstance(s, str) and not _skip_user_text(s):
                 out.append((r.get("uuid") or id(r), "user", tm, {"t": "text", "text": redact(s.strip())[:TEXT_MAX]}))
         for x in c if isinstance(c, list) else []:           # only how a step ended, where that is written down, never what it printed
-            if isinstance(x, dict) and x.get("type") == "tool_result" and isinstance(x.get("is_error"), bool) and x.get("tool_use_id"):
+            if isinstance(x, dict) and x.get("type") == "tool_result" and isinstance(x.get("is_error"), bool) and x.get("tool_use_id") and not _away(x.get("content")):
                 out.append((None, "ended", tm, {"t": "ended", "call": str(x["tool_use_id"]), "bad": x["is_error"]}))
         return out
     key = m.get("id") or r.get("uuid")
@@ -404,7 +424,7 @@ def _claude_items(r):
         if x.get("type") == "text" and (x.get("text") or "").strip():
             out.append((key, "assistant", tm, {"t": "text", "text": redact(x["text"].strip())[:TEXT_MAX]}))
         elif x.get("type") == "tool_use":
-            out.append((key, "assistant", tm, {"t": "tool", "name": str(x.get("name", "tool"))[:40], "summary": _label(x.get("input")), "_call": x.get("id")}))
+            out.append((key, "assistant", tm, {"t": "tool", "name": str(x.get("name", "tool"))[:40], "summary": _label(x.get("input")), **_whole(x.get("input")), "_call": x.get("id")}))
     return out
 
 
@@ -427,7 +447,7 @@ def _codex_items(r):
         return [("turn", "assistant", tm, {"t": "text", "text": redact(said)[:TEXT_MAX]})]
     if pt in ("function_call", "custom_tool_call", "local_shell_call"):
         inp = p.get("arguments") if pt == "function_call" else p.get("input") if pt == "custom_tool_call" else p.get("action")
-        item = {"t": "tool", "name": str(p.get("name") or "shell")[:40], "summary": _label(inp), **({"_call": p["call_id"]} if p.get("call_id") else {})}
+        item = {"t": "tool", "name": str(p.get("name") or "shell")[:40], "summary": _label(inp), **_whole(inp), **({"_call": p["call_id"]} if p.get("call_id") else {})}
         try:
             where = json.loads(inp) if isinstance(inp, str) else inp
             where = (where.get("workdir") or where.get("working_directory")) if isinstance(where, dict) else None

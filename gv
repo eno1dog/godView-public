@@ -351,7 +351,7 @@ def session_rows(agents, hub_name, cfg):
                      "project": project_of(a), "title": title_of(a), "since": a.get("since_s") or 0,
                      "model": a.get("model") or "", "ask": a.get("needs_approval"), "view_only": bool(a.get("readonly")) or ":" not in pane or pane.startswith("oc:"),
                      "cwd": a.get("cwd") or "", "last": a.get("last_lines") or [], "screen": a.get("screen") or [], "changes": a.get("changes"),
-                     "rule": a.get("rule_fired")})
+                     "rule": a.get("rule_fired"), "work_limit": a.get("work_limit")})
     rows.sort(key=lambda r: (ORDER.get(r["status"], 9), -r["since"] if r["status"] == "working" else r["since"]))
     return rows
 
@@ -1402,7 +1402,9 @@ class App:
 
     def chat_of(self, r):
         try:
-            return self.hub.get("/api/chat?" + urllib.parse.urlencode({"pane": r["id"]})).get("messages") or []
+            d = self.hub.get("/api/chat?" + urllib.parse.urlencode({"pane": r["id"]}))
+            self.__dict__.setdefault("proofs", {})[r["id"]] = d.get("proof")
+            return d.get("messages") or []
         except HubError:
             return []
 
@@ -4779,6 +4781,9 @@ class App:
                 ahead = int((repo or {}).get("ahead") or 0)
                 self.put(foot_y - 1, 2, ("changes  " + files + (f" · {ahead} commit{'s' if ahead != 1 else ''} to push" if ahead > 0 else ""))[: w - 4],
                          self.C["accent"] if ahead > 0 or (r.get("changes") or {}).get("files") else self.C["dim"])
+                shown = self.__dict__.get("proofs", {}).get(r["id"])
+                if shown and room > 1:                            # what its own steps show, whatever it says about them
+                    self.put(y, 2, f" {shown['text']} "[: w - 4], self.C[{"passed": "ok", "failed": "bad"}.get(shown["kind"], "warn")])
                 iso = iso_branch(repo)
                 keys = "d diff  " + ("p push  " if ahead > 0 and not iso else "") + ("W wrap up  " if (r.get("changes") or {}).get("files") else "") + \
                        ("M merge  X shelve branch  " if iso else "") + "m send back  x set aside  s skip  ⏎ open  j/k move  esc back"
@@ -4933,7 +4938,8 @@ class App:
         if r["view_only"]:
             self.msg = "view only"
             return
-        said = (self.ask_line("stop it after how much work? 90m, 2h, or off: ") or "").strip().lower()
+        has = r.get("work_limit")
+        said = (self.ask_line((f"worked {has['used']} of {has['minutes']} minutes · " if has else "") + "stop it after how much work? 90m, 2h, or off: ") or "").strip().lower()
         m = re.fullmatch(r"(?:(off|none|0)|(\d+(?:\.\d+)?)\s*(m|min|h)?)", said)
         if not m:
             self.msg = "not changed: 90m, 2h or off" if said else ""

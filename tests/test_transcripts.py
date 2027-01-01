@@ -108,7 +108,7 @@ def test_codex_rollout(tmp_path):
     (d / "rollout-2026-12-06T10-00-00-th-1.jsonl").write_text("\n".join(json.dumps(r) for r in recs) + "\n")
     r = transcripts.read("codex", "th-1", CWD, home=tmp_path)
     assert [m["role"] for m in r["messages"]] == ["user", "assistant"]
-    assert r["messages"][1]["items"][0] == {"t": "tool", "name": "shell", "summary": "pytest -q"}
+    assert r["messages"][1]["items"][0] == {"t": "tool", "name": "shell", "summary": "pytest -q", "whole": True}
     blob = json.dumps(r)
     assert "SYSTEM" not in blob and "OUTPUT" not in blob and "environment_context" not in blob
 

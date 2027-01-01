@@ -47,7 +47,7 @@ def test_codex_patches_and_its_working_folder():
     assert top(SITE, ("apply_patch", "*** Begin Patch *** Update File: src/a.py @@ -x +y")) == [SITE]
     assert top(HOME, ("exec_command", "make", {"dir": SHOP})) == [SHOP]
     call = {"type": "response_item", "payload": {"type": "function_call", "name": "exec_command", "arguments": '{"cmd": "make", "workdir": "/w"}'}}
-    assert transcripts._codex_items(call)[0][3] == {"t": "tool", "name": "exec_command", "summary": "make", "dir": "/w"}
+    assert transcripts._codex_items(call)[0][3] == {"t": "tool", "name": "exec_command", "summary": "make", "whole": True, "dir": "/w"}
 
 
 def test_only_the_commits_of_the_checked_out_branch():

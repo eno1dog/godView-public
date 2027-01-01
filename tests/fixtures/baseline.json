@@ -58,6 +58,7 @@
    "previews.py",
    "projects.py",
    "prompts.py",
+   "proof.py",
    "proxmox.example.json",
    "proxmox.py",
    "pulls.py",
