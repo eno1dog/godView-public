@@ -18,6 +18,7 @@ never answers for it.
 """
 import os
 import shutil
+from pathlib import Path
 
 # id, name, badge, tier, top, exe, checked
 #   exe      the command that starts it, only where the name is unambiguous. None: listed when herdr sees it running, but not
@@ -34,7 +35,7 @@ KINDS = [
     ("codex",      "Codex",           "X",  "full",  True,  "codex",      ("herdr 0.9.3", "2026-12-29")),
     ("opencode",   "OpenCode",        "O",  "full",  True,  "opencode",   ("herdr 0.9.3", "2026-12-29")),
     ("gemini",     "Gemini CLI",      "G",  "basic", False, "gemini",     None),
-    ("cursor",     "Cursor Agent",    "U", "basic", True,  None,         None),
+    ("cursor",     "Cursor Agent",    "U", "basic", True,  "cursor-agent", None),
     ("copilot",    "GitHub Copilot",  "P", "basic", True,  "copilot",    ("herdr 0.9.3 + Copilot CLI 1.0.129", "2026-12-29")),
     ("pi",         "Pi",              "π", "basic", True,  None,         ("herdr 0.9.5 + Pi 1.8.0", "2026-12-29")),
     ("amp",        "Amp",             "A",  "basic", True,  None,         None),
@@ -89,8 +90,16 @@ def checked(tool):
     return next((k[6] for k in KINDS if k[0] == tool), None)
 
 
-# Tools whose command name alone proves nothing: words in the real path of the program that do.
-PROOF = {"pi": "/pi-coding-agent/"}
+# Tools whose command name alone proves nothing: words in the real path of the program that do (one of them is enough).
+PROOF = {"pi": ("/pi-coding-agent/",), "amp": ("/@ampcode/cli/", "/@sourcegraph/amp/"), "droid": ("/node_modules/droid/", "/@factory/cli/", "/Caskroom/droid/"),
+         "kilo": ("/@kilocode/cli/",)}
+USUAL = (".local/bin", ".npm-global/bin", ".bun/bin", ".volta/bin", "bin")      # in the home folder
+
+
+def which(name):
+    """Where a program is. A service starts with a short PATH, so the usual places count too; a new terminal has the person's own PATH."""
+    more = [str(Path.home() / x) for x in USUAL] + ["/opt/homebrew/bin", "/usr/local/bin"]
+    return shutil.which(name) or shutil.which(name, path=os.pathsep.join(more))
 
 
 def startable():
@@ -98,10 +107,10 @@ def startable():
     return tuple(k[0] for k in KINDS if k[5] or k[0] in PROOF)
 
 
-def find(tool, which=shutil.which):
+def find(tool, which=which):
     """Where this tool's program is on this computer, or None: not installed, or another program that happens to have its name."""
     if tool in PROOF:
         path = which(tool)
-        return path if path and PROOF[tool] in os.path.realpath(path) else None
+        return path if path and any(x in os.path.realpath(path) for x in PROOF[tool]) else None
     command = exe(tool) or (tool if any(tool == m[0] for m in MANAGERS) else None)
     return which(command) if command else None

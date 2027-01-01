@@ -21,6 +21,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import agents
+
 FLAG = Path.home() / ".config" / "godview" / "always-on"
 EVERY_S = 300
 DAY = 86400
@@ -36,10 +38,7 @@ def _run(args, timeout=15):
         return None, ""
 
 
-def find(name):
-    """Where a tool is. Services often start with a short PATH, so the usual places count too."""
-    more = [str(Path.home() / x) for x in (".local/bin", ".npm-global/bin", ".bun/bin", "bin")] + ["/opt/homebrew/bin", "/usr/local/bin"]
-    return shutil.which(name) or shutil.which(name, path=os.pathsep.join(more))
+find = agents.which
 
 
 def _note(name, state, text):

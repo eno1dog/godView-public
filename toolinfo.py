@@ -11,7 +11,6 @@ Used by gv and the project popup so each tool shows its own models.
 import json
 import os
 import re
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -44,7 +43,7 @@ def _count(regex, files, n=300_000, head=False):
     return [k for k, _ in sorted(seen.items(), key=lambda kv: -kv[1])]
 
 
-def opencode_models(run=subprocess.run, which=shutil.which):
+def opencode_models(run=subprocess.run, which=agents.which):
     if not which("opencode"):
         return []
     try:
@@ -94,7 +93,7 @@ def claude_models(home):
     return out[:60], default
 
 
-def codex_catalog(home, run=subprocess.run, which=shutil.which):
+def codex_catalog(home, run=subprocess.run, which=agents.which):
     """Codex's own model list, best first: [(slug, shown?)]. From `codex debug models`, else its cached copy."""
     data = None
     if which("codex"):
@@ -117,7 +116,7 @@ def codex_catalog(home, run=subprocess.run, which=shutil.which):
     return out
 
 
-def codex_models(home, run=subprocess.run, which=shutil.which):
+def codex_models(home, run=subprocess.run, which=agents.which):
     out, seen_ids = [], set()
 
     def add(mid, group):
@@ -159,7 +158,7 @@ def opencode_default(home):
         return None
 
 
-def detect(home=None, which=shutil.which, run=subprocess.run):
+def detect(home=None, which=agents.which, run=subprocess.run):
     """{tool: {installed, models: [{id, group}], default}} for opencode, claude, codex and hermes, and for any
     other tool that is installed here (which lists no models). Never raises."""
     home = Path(home) if home else Path.home()

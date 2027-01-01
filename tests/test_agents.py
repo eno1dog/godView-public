@@ -28,8 +28,10 @@ def test_three_are_full_and_the_rest_basic():
 def test_only_tools_with_a_safe_command_name_are_offered_to_start():
     s = agents.startable()
     assert "gemini" in s and "claude" in s
-    for risky in ("amp", "droid", "kilo", "maki", "omp", "cursor"):
+    for risky in ("maki", "omp"):
         assert risky not in s and agents.exe(risky) is None
+    for risky in ("amp", "droid", "kilo"):                  # offered only where `find` can prove the program
+        assert risky in agents.PROOF and agents.exe(risky) is None and agents.find(risky, lambda n: "/bin/" + n) is None
 
 
 def test_pi_counts_only_when_the_program_really_is_pi(tmp_path):
@@ -73,3 +75,17 @@ def test_gv_shows_the_name_given_in_the_app_not_the_workspace_label():
     assert gv.project_of(a) == "Checkout rewrite"
     assert gv.project_of({**a, "given": ""}) == "shop"
     assert gv.project_of({**a, "given": None}) == "shop"
+
+
+def test_a_tool_outside_a_services_short_path_is_found(monkeypatch, tmp_path):
+    real = tmp_path / ".npm-global" / "lib" / "node_modules" / "droid" / "bin" / "droid"
+    real.parent.mkdir(parents=True)
+    real.write_text("")
+    real.chmod(0o755)
+    (tmp_path / ".npm-global" / "bin").mkdir()
+    for n in ("droid", "amp", "qwen"):
+        (tmp_path / ".npm-global" / "bin" / n).symlink_to(real)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    assert agents.find("qwen") and agents.find("droid")
+    assert agents.find("amp") is None                       # the name is there, but it is some other program
