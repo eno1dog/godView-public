@@ -168,3 +168,18 @@ def test_credits_stay_in_the_commit(work):
     git(d, "add", "-A")
     git(d, "commit", "-qm", "Add c\n\nBecause.\n\nFixes #4\n\nCo-Authored-By: Someone <someone@example.com>\nSigned-off-by: Sam <sam@example.com>")
     assert ghwork.plan(str(d), "gv/credits", Gh())[1]["text"] == "Because.\n\nFixes #4"
+
+
+def test_branches_the_tools_name_themselves(work, tmp_path):
+    d, _ = work
+    for name in ("claude/fix-it", "codex/fix-it"):
+        git(d, "checkout", "-q", "-b", name, "main")
+        (d / "d.txt").write_text(name)
+        git(d, "add", "-A")
+        git(d, "commit", "-qm", "Fix it")
+        git(d, "checkout", "-q", "main")
+    assert ghwork.plan(str(d), "claude/fix-it", Gh())[0] and {"claude/fix-it", "codex/fix-it"} <= {b["name"] for b in gitview.agent_branches(str(d))}
+    git(d, "worktree", "add", "-q", str(tmp_path / "theirs"), "claude/fix-it")
+    ok, why = gitview.set_aside(str(d), "claude/fix-it")
+    assert not ok and "God View didn't make" in why and (tmp_path / "theirs" / "d.txt").exists()
+    assert gitview.set_aside(str(d), "codex/fix-it")[0] and not gitview.AGENT_BRANCH.match("claudia/x") and not gitview.AGENT_BRANCH.match("main")

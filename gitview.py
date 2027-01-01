@@ -478,6 +478,7 @@ def push_current(top):
 # ---------- branches agents made (assistant/..., self-improve/..., self-review/..., gv/... for an isolated session): review, merge or set aside ----------
 PREFIX_FILE = os.path.expanduser("~/.config/godview/branch-prefixes")     # one more prefix per line, e.g. an assistant's own name
 PREFIXES, AGENT_BRANCH = [], None
+TOOLS_OWN = ("claude", "codex", "copilot", "cursor", "devin")           # what these tools call the branches they make themselves
 
 
 def know_prefixes(*more):
@@ -488,7 +489,7 @@ def know_prefixes(*more):
             saved = f.read().split()
     except (OSError, ValueError):
         saved = []
-    PREFIXES = list(dict.fromkeys(p for p in ["assistant", "self-improve", "self-review", "gv", *saved, *more] if re.match(r"^[a-z][a-z0-9-]{0,30}$", p)))
+    PREFIXES = list(dict.fromkeys(p for p in ["assistant", "self-improve", "self-review", "gv", *TOOLS_OWN, *saved, *more] if re.match(r"^[a-z][a-z0-9-]{0,30}$", p)))
     AGENT_BRANCH = re.compile("^(" + "|".join(PREFIXES) + r")/[A-Za-z0-9._-]{1,60}$")
 
 
@@ -617,6 +618,8 @@ def set_aside(top, branch):
     if wt:                                                          # an isolated session's own checkout: gone, the branch kept
         if _dirty(wt):
             return False, f"its worktree ({wt}) has uncommitted changes: commit them or wrap the session up (W) first"
+        if branch.split("/", 1)[0] in TOOLS_OWN:                    # the tool made that folder, and may still be at work in it
+            return False, f"it is checked out in a folder God View didn't make ({wt}): remove that worktree first"
         rc, _, err = _run(top, "worktree", "remove", wt)            # never --force
         if rc != 0:
             return False, "could not remove its worktree: " + err.strip()[:160]
