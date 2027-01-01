@@ -19,6 +19,8 @@ beacon.key
 godView-log/
 loops.json
 budgets.json
+removed.json
+tries.json
 rules.json
 roles.json
 models.json

@@ -6049,6 +6049,9 @@ def _resume(self, a):
         return self._send(400, {"ok": False, "error": "not a session id"})
     with HIST_LOCK:
         live = sid in set(PANE_SESSIONS.values())
+    PANE_META["t"] = 0.0
+    local_pane("")
+    live = live or sid in {(p.get("agent_session") or {}).get("value") for p in PANE_META["panes"].values()}
     if live or sid in {d.get("session") for d in discovered_local()}:
         return self._send(409, {"ok": False, "error": "that session is already running"})
     PAST_LOCAL["t"] = 0

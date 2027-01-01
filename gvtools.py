@@ -367,7 +367,10 @@ def limits_hot(*ds):
 
 # ------------------------------------------------------------------------------------------- resuming a past session
 
-RESUME = {"claude": "claude --resume {id}", "codex": "codex resume {id}", "opencode": "opencode -s {id}"}
+RESUME = {"claude": "claude --resume {id}", "codex": "codex resume {id}", "opencode": "opencode -s {id}", "agy": "agy --conversation {id}", "pi": "pi --session {id}"}
+# Antigravity holds this file open while a chat is open somewhere; herdr doesn't know which chat it shows. No lsof there: it can't be told, so no.
+AGY_FREE = ("f=\"$HOME/.gemini/antigravity-cli/presence/{id}.lock\"; PATH=\"$PATH:/usr/sbin\"; if [ -e \"$f\" ]; then command -v lsof >/dev/null || {{ echo 'can not tell whether that chat is open' >&2; exit 1; }}; "
+            "if [ -n \"$(lsof -t -- \"$f\" 2>/dev/null)\" ]; then echo 'that chat is open in a terminal already' >&2; exit 1; fi; fi; ")
 
 
 def resume_command(item):
@@ -389,6 +392,8 @@ def resume_argv(item, ssh_host=None, label=None):
               "'import json,sys;print(json.load(sys.stdin)[\"result\"][\"workspace\"][\"workspace_id\"])'); "
               "sleep 1; herdr pane run \"$ws:p1\" {cmd} >/dev/null; echo \"$ws\"").format(
         cwd=shlex.quote(cwd), label=shlex.quote(label), cmd=shlex.quote(cmd))
+    if item.get("tool") == "agy":
+        script = AGY_FREE.format(id=item["id"]) + script
     if ssh_host:
         return ["ssh", "-o", "ConnectTimeout=8"] + ssh_dest(ssh_host) + ["exec $SHELL -lc " + shlex.quote(script)]
     return [LOGIN_SHELL, "-lc", script]

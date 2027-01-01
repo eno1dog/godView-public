@@ -4382,6 +4382,13 @@ class App:
         if not argv:
             self.msg = f"can't resume a {it['tool']} session from here"
             return
+        try:                                                      # the list may be a while old: never open one chat twice
+            if it["id"] in {a.get("session") for a in self.hub.get("/api/wall").get("agents", [])}:
+                self.msg = "that chat is open in a terminal already"
+                return
+        except HubError as e:
+            self.msg = f"could not check whether it is open: {e}"
+            return
         self.msg = f"resuming on {short(self.cfg, it['machine'])}…"
         self.draw()
         try:

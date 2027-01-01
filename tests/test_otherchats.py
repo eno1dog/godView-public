@@ -126,3 +126,44 @@ def test_past_chats_and_never_one_that_is_open(tmp_path, monkeypatch):
         ran.clear()
         monkeypatch.setattr(otherchats, "open_now", lambda *a, state=state: state)
         assert beacon.resume_session(A, herdr, rec, lambda s: None)[0] is ok and (("pane", "run", "w1:p1", f"agy --conversation {A}") in ran) is ok
+
+
+def test_every_way_to_resume_knows_the_same_tools():
+    import gvtools
+    import spinup
+    assert set(beacon.RESUME) == set(spinup.RESUME_ARGS) == set(gvtools.RESUME)
+    for tool in ("agy", "pi"):
+        assert beacon.RESUME[tool].format(A) == gvtools.resume_command({"tool": tool, "id": A}) == " ".join([tool, *spinup.RESUME_ARGS[tool](A)])
+
+
+def test_the_hub_and_gv_never_open_an_open_chat(tmp_path, monkeypatch):
+    import subprocess
+
+    import gvtools
+    import spinup
+    ran = []
+    monkeypatch.setattr(spinup.time, "sleep", lambda s: None)
+    monkeypatch.setattr(spinup, "herdr", lambda *a: ran.append(a) or {"result": {"agents": [], "workspace": {"workspace_id": "w1"}, "root_pane": {"pane_id": "w1:p1"}}})
+    for state in (True, None):
+        monkeypatch.setattr(otherchats, "open_now", lambda *a, state=state: state)
+        with pytest.raises(spinup.SpinupError, match="open"):
+            spinup.resume(A, str(tmp_path), "t", "agy")
+    assert not ran
+    monkeypatch.setattr(otherchats, "open_now", lambda *a: False)
+    spinup.resume(A, str(tmp_path), "t", "agy")
+    assert ran[-1][-3:] == ("--", "--conversation", A)
+    monkeypatch.setattr(gvtools, "LOGIN_SHELL", "/bin/sh")
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "herdr").write_text('#!/bin/sh\necho "$@" >> "$HOME/ran"\necho \'{"result":{"workspace":{"workspace_id":"w7"}}}\'\n')
+    (bin_ / "herdr").chmod(0o755)
+    argv = gvtools.resume_argv({"tool": "agy", "id": A, "cwd": str(tmp_path), "title": "t"})
+    go = lambda: subprocess.run([argv[0], "-c", argv[2]], capture_output=True, text=True, timeout=30, env={"HOME": str(tmp_path), "PATH": f"{bin_}:{os.environ['PATH']}"})      # noqa: E731
+    lock = tmp_path / otherchats.AGY / "presence" / f"{A}.lock"
+    lock.parent.mkdir(parents=True)
+    with open(lock, "w"):
+        r = go()
+        assert r.returncode == 1 and "open" in r.stderr and not (tmp_path / "ran").exists()
+    if __import__("shutil").which("lsof"):
+        r = go()
+        assert r.stdout.strip() == "w7" and f"agy --conversation {A}" in (tmp_path / "ran").read_text()

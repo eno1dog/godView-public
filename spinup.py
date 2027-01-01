@@ -165,7 +165,8 @@ SESSION_RE = re.compile(r"^ses_[A-Za-z0-9]{6,40}$")
 
 
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-RESUME_ARGS = {"opencode": lambda sid: ["--session", sid], "claude": lambda sid: ["--resume", sid], "codex": lambda sid: ["resume", sid]}
+RESUME_ARGS = {"opencode": lambda sid: ["--session", sid], "claude": lambda sid: ["--resume", sid], "codex": lambda sid: ["resume", sid],
+               "agy": lambda sid: ["--conversation", sid], "pi": lambda sid: ["--session", sid]}
 
 
 def resume(session_id, cwd, title=None, tool="opencode"):
@@ -174,6 +175,10 @@ def resume(session_id, cwd, title=None, tool="opencode"):
         raise SpinupError("cannot resume sessions of that tool")
     if not (SESSION_RE if tool == "opencode" else UUID_RE).match(str(session_id)):
         raise SpinupError("not a session id")
+    if tool == "agy":
+        import otherchats
+        if otherchats.open_now(tool, session_id) is not False:      # herdr doesn't know which chat an Antigravity shows
+            raise SpinupError("that chat is open in a terminal already, or God View can't tell")
     cwd = os.path.abspath(os.path.expanduser(str(cwd)))
     if not os.path.isdir(cwd):
         raise SpinupError(f"the folder no longer exists: {cwd}")
