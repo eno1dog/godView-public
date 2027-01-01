@@ -59,6 +59,7 @@ import projects  # noqa: E402
 import chatsearch  # noqa: E402
 import pulls  # noqa: E402
 import ghwork  # noqa: E402
+import checkback  # noqa: E402
 import wtsetup  # noqa: E402
 import tries  # noqa: E402
 import computers  # noqa: E402
@@ -277,7 +278,7 @@ def release_action(rid):
 
 HEALTH_LOCK = threading.Lock()
 HEALTH = {"started": time.time(), "tasks": {}, "loop_errors": {}}
-HEALTH_MAX_AGE = {"sample": 45, "watch": 180, "loops": 90, "blocked": 180, "unread": 180, "stuck": 900, "limits": 180, "finished": 30, "ideas": 180, "ideas_daily": 90100}
+HEALTH_MAX_AGE = {"sample": 45, "watch": 180, "loops": 90, "blocked": 180, "unread": 180, "stuck": 900, "check_back": 1500, "limits": 180, "finished": 30, "ideas": 180, "ideas_daily": 90100}
 
 
 def health_record(name, ok, error=None, now=None):
@@ -1293,6 +1294,7 @@ def stuck_tick(now=None, rows=None, chat=None):
             PUSH.notify_event("stuck", key, name=NAMED.view().get(key) or "", workspace=os.path.basename(rows[key][1]), machine=machine or gitview.machine_name(), now=now)
 
 
+BACK = checkback.Back(DATA / "checkback.json", lambda d: atomic_write_json(DATA / "checkback.json", d))
 BUDGETS = budgets.Budgets(DATA / "budgets.json", lambda d: atomic_write_json(DATA / "budgets.json", d))
 
 
@@ -4073,7 +4075,90 @@ def all_pulls(ask=None):
     for j in jobs:
         j.join(32)
     with lock:
-        return 200, {"pulls": sorted(found.values(), key=lambda p: str(p.get("updated") or ""), reverse=True), "why": dict(why), "silent": sorted(old)}
+        return 200, {"pulls": sorted(found.values(), key=lambda p: str(p.get("updated") or ""), reverse=True), "why": dict(why), "silent": sorted(old), "back": BACK.view()}
+
+
+def failing_pull(machine, repo, number):
+    """checkback.failing on the computer that is signed in to GitHub. Returns (ok, dict or why)."""
+    if not machine or machine == gitview.machine_name():
+        return checkback.failing(repo, number)
+    ok, said = remote_op(machine, "pull_failing", {"repo": repo, "number": number}, wait=90)
+    if not ok:
+        return False, f"{machine}'s reporter is too old for this: update it" if "is not allowed" in str(said) else str(said)[:300]
+    try:
+        d = json.loads(said)
+        ok = all(isinstance(d.get(k), str) for k in ("repo", "url", "head", "prompt")) and isinstance(d.get("number"), int)
+    except (ValueError, AttributeError):
+        ok = False
+    return (True, d) if ok else (False, "the answer can't be read")
+
+
+CHECK_BACK_S = 300
+
+
+def check_back_tick(ask=None, rows=None, brief=None, tell=None):
+    """Later failures of the pull requests a person asked this for. Nothing is asked of GitHub when there are none."""
+    if not any(x["on"] for x in BACK.view().values()):
+        return
+
+    def listing(machine):
+        if not machine or machine == gitview.machine_name():
+            return pulls.listing()
+        r, err, _ = _remote_chat(machine, "list_pulls", {"pane": "w0:p0"}, 30)
+        return None if err else r
+
+    def send(pane, row, text, tid):
+        try:
+            LATER.add(pane, row[1], text, tid, time.time(), *row[2:])
+        except later.LaterError:
+            return False
+        audit_system("check_back", {"pane": pane, "again": 1})
+        return True
+
+    def notify(x, words):
+        machine = x["pane"].rpartition("/")[0]
+        PUSH.notify_event("stuck", x["pane"], name=NAMED.view().get(x["pane"]) or "", workspace=x["repo"].rpartition("/")[2], machine=machine or gitview.machine_name(), detail=words, now=time.time())
+    BACK.tick(ask or listing, rows if rows is not None else later_rows(), brief or failing_pull, send, tell or notify)
+
+
+def check_back_forever():
+    while True:
+        time.sleep(CHECK_BACK_S)
+        try:
+            check_back_tick()
+            health_record("check_back", True)
+        except Exception as e:                                # one bad look must not end it
+            health_record("check_back", False, e)
+
+
+def check_back_op(b, rows=None):
+    """read: what an agent would be told; send: give it to one (a person read it); stop: no later failures. Returns (status, body)."""
+    op, machine, pane = b.get("op"), str(b.get("machine") or ""), b.get("pane")
+    try:
+        if op == "stop":
+            BACK.stop(str(b.get("url") or ""))
+            return 200, {"ok": True}
+        if op not in ("read", "send"):
+            return 400, {"ok": False, "error": "bad request"}
+        if op == "send" and (not isinstance(pane, str) or not ID_RE.match(pane.rpartition("/")[2])):
+            return 400, {"ok": False, "error": "choose which agent gets it"}
+        ok, p = failing_pull(machine, b.get("repo"), b.get("number"))
+        if not ok:
+            return 400, {"ok": False, "error": p}
+        if op == "read":
+            return 200, {"ok": True, **p}
+        if p["head"] != b.get("head"):
+            return 409, {"ok": False, "error": "something was pushed to it since you looked: read it again"}
+        row = (rows if rows is not None else later_rows()).get(pane)
+        if not row:
+            return 400, {"ok": False, "error": "that agent can't get messages from here"}
+        if b.get("again") is True and not row[2]:
+            return 400, {"ok": False, "error": "God View can't tell which chat that terminal shows, so it can't send later failures to it. Take the tick off to send this one."}
+        LATER.add(pane, row[1], b.get("text"), "check-" + secrets.token_hex(8), time.time(), *row[2:])
+        BACK.put(p, machine, pane, row[2], b.get("again") is True)
+        return 200, {"ok": True, "state": "now" if row[0] in later.FREE else "queued"}
+    except (checkback.BackError, later.LaterError) as e:
+        return 400, {"ok": False, "error": str(e)}
 
 
 def merge_pull(b):
@@ -5463,6 +5548,16 @@ class Handler(BaseHTTPRequestHandler):
             st, body = computers_op(b)
             audit("computer_" + str(b.get("op"))[:8], {"name": str(b.get("name") or "")[:40], "ok": int(st == 200)}, self)
             return self._send(st, body)
+        if self.path == "/api/checks":
+            if not self._token_ok():
+                return self._send(403, {"ok": False, "error": "forbidden"})
+            b = self._read_json()
+            if not isinstance(b, dict):
+                return self._send(400, {"ok": False, "error": "bad request"})
+            st, body = check_back_op(b)
+            if b.get("op") != "read":
+                audit("checks_" + str(b.get("op"))[:8], {"pane": str(b.get("pane") or "")[:60], "repo": str(b.get("repo") or "")[:140], "ok": int(st == 200)}, self)
+            return self._send(st, body)
         if self.path == "/api/tries":
             if not self._token_ok():
                 return self._send(403, {"ok": False, "error": "forbidden"})
@@ -6740,6 +6835,7 @@ def main():
         threading.Thread(target=update_forever, daemon=True).start()
         threading.Thread(target=live_forever, daemon=True).start()
         threading.Thread(target=later_forever, daemon=True).start()
+        threading.Thread(target=check_back_forever, daemon=True).start()
         if not auth.is_loopback(args.bind) and not args.auth:
             # Same process, same state. This computer always keeps its no-password loopback door; the network address
             # needs the password and may come and go (Tailscale off, reboot): it is retried until the address exists.
