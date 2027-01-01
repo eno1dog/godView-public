@@ -186,7 +186,7 @@ aside{border-left:1px solid var(--line);background:var(--panel);display:flex;fle
 #hero.short .hud.br{display:none}#hero.short .hbars{display:none}
 .cf{display:flex;align-items:center;gap:5px;cursor:pointer}
 .cf input{width:auto;margin:0;accent-color:var(--working)}
-#modal{position:fixed;inset:0;background:color-mix(in srgb,var(--bg) 91%,transparent);display:none;align-items:center;justify-content:center;z-index:30}
+#modal{position:fixed;inset:0;background:color-mix(in srgb,var(--bg) 91%,transparent);display:none;align-items:center;justify-content:center;z-index:55}
 #modal.on{display:flex}
 #inbox{margin:0 0 8px;border:1px solid var(--line2)}#inbox:empty{display:none}
 #inbox .ih{display:flex;gap:10px;align-items:center;padding:5px 10px;font-size:10px;letter-spacing:.16em;color:var(--blocked);border-bottom:1px solid var(--line);cursor:pointer;user-select:none}#inbox .ih .sp{flex:1}#inbox .ih .dim{color:var(--muted);letter-spacing:.04em}
@@ -465,7 +465,7 @@ select{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(
 .ev.new{animation:evin .5s steps(16) 1}
 @keyframes evin{from{clip-path:inset(0 100% 0 0);background:#38e8ff26}to{clip-path:inset(0 0 0 0);background:var(--bg)}}
 @media(prefers-reduced-motion:reduce){.card.chg,.ev.new{animation:none}}
-#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--bg);border:1px solid var(--done);color:var(--done);padding:8px 16px;font-size:12px;opacity:0;pointer-events:none;transition:opacity .3s;z-index:9}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--bg);border:1px solid var(--done);color:var(--done);padding:8px 16px;font-size:12px;opacity:0;pointer-events:none;transition:opacity .3s;z-index:70}
 #boxout{display:none;position:fixed;top:10px;left:50%;transform:translateX(-50%);width:min(720px,94vw);max-height:46vh;overflow:auto;background:var(--bg);border:1px solid var(--line2);color:var(--text);padding:10px 14px;font:12px/1.5 var(--mono);white-space:pre-wrap;z-index:60;cursor:pointer;border-radius:8px}
 #boxout.on{display:block}
 #boxout.err{border-color:var(--bad);color:var(--bad)}
