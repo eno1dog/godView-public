@@ -139,7 +139,7 @@ def test_every_way_to_resume_knows_the_same_tools():
     import gvtools
     import spinup
     assert set(beacon.RESUME) == set(spinup.RESUME_ARGS) == set(gvtools.RESUME)
-    for tool in ("agy", "pi"):
+    for tool in ("agy", "pi", "copilot", "qwen", "grok"):
         assert beacon.RESUME[tool].format(A) == gvtools.resume_command({"tool": tool, "id": A}) == " ".join([tool, *spinup.RESUME_ARGS[tool](A)])
 
 
@@ -209,3 +209,45 @@ def test_qwen_and_grok_name_their_own_process(tmp_path):
     assert shown("grok", 7) == A and shown("grok", 8) == B
     put(".grok/active_sessions.json", [{"pid": 7, "session_id": A}, {"pid": 7, "session_id": B}])
     assert shown("grok", 7) is None                                  # two open chats in one Grok: it can't be told which is on screen
+
+
+def test_past_chats_of_copilot_qwen_and_grok_and_whether_one_is_open(tmp_path, monkeypatch):
+    import subprocess
+
+    import gvtools
+
+    def put(path, text):
+        f = tmp_path / path
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text if isinstance(text, str) else json.dumps(text))
+        return f
+    put(f".qwen/projects/-w/chats/{A}.jsonl", {"type": "user", "uuid": "u", "cwd": "/w", "message": {"parts": [{"text": "fix  it"}]}})
+    put(f".grok/sessions/%2Fw/{B}/updates.jsonl", "")
+    put(f".grok/sessions/%2Fw/{B}/summary.json", {"info": {"id": B, "cwd": "/w"}, "generated_title": "Fix it", "num_messages": 2})
+    C, D = "0a000003-0000-4000-8000-000000000000", "0a000004-0000-4000-8000-000000000000"
+    put(f".grok/sessions/%2Fw/{D}/updates.jsonl", "")
+    put(f".grok/sessions/%2Fw/{D}/summary.json", {"info": {"id": D, "cwd": "/w"}, "generated_title": "A helper", "num_messages": 2, "parent_session_id": B})
+    put(f".copilot/session-state/{C}/events.jsonl", "")
+    put(f".copilot/session-state/{C}/workspace.yaml", f"id: {C}\ncwd: /w\nname: fix it\n")
+    later = __import__("time").time() + 200
+    assert {x["id"]: (x["tool"], x["title"], x["cwd"]) for x in otherchats.past((), tmp_path, later)} == {A: ("qwen", "fix it", "/w"), B: ("grok", "Fix it", "/w"), C: ("copilot", "fix it", "/w")}
+
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    record = {"qwen": (A, lambda pid: put(f".qwen/projects/-w/chats/{A}.runtime.json", {"pid": pid, "session_id": A})),
+              "grok": (B, lambda pid: put(".grok/active_sessions.json", [{"pid": pid, "session_id": B}, {"pid": os.getpid(), "session_id": D}])),
+              "copilot": (C, lambda pid: put(f".copilot/session-state/{C}/inuse.{pid}.lock", ""))}
+
+    def gv(tool, sid):
+        r = subprocess.run([sys.executable, "-c", gvtools.OPEN_CHECK, tool, sid], capture_output=True, text=True, timeout=30, env={"HOME": str(tmp_path)})
+        return r.returncode != 0
+    for tool, (sid, write) in record.items():
+        assert otherchats.open_now(tool, sid, tmp_path) is False and not gv(tool, sid), tool
+        write(gone.pid)                                              # it ended without tidying up
+        assert otherchats.open_now(tool, sid, tmp_path) is False and not gv(tool, sid), tool
+        write(os.getpid())
+        assert otherchats.open_now(tool, sid, tmp_path) is True and gv(tool, sid), tool
+    put(".grok/active_sessions.json", "{half")
+    assert otherchats.open_now("grok", B, tmp_path) is None and gv("grok", B)
+    for tool, (sid, _) in record.items():
+        assert "OPEN" not in gvtools.resume_argv({"tool": tool, "id": sid, "cwd": "/w"})[-1] and "open in a terminal" in gvtools.resume_argv({"tool": tool, "id": sid, "cwd": "/w"})[-1]

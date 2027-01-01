@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Past chats of GitHub Copilot, Qwen Code and Grok can be carried on, unless one is open already.
+- Ten more coding tools show that they need you while they wait for you to sign in or to trust a folder, instead of looking idle, and Kimi shows that it works (`othersigns.py`).
 - The chats of Qwen Code and Grok can be read, also in the app. When a Grok has more than one chat open, God View can't tell which one is on screen and shows the terminal.
 - The web page takes its list of tools from the hub.
 - After `/clear` in GitHub Copilot its terminal shows the new chat, not the one before.

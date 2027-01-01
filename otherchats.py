@@ -231,7 +231,7 @@ def pi_id(panes):
     return panes
 
 
-# ---------- chats that ended and can be carried on (agy --conversation, pi --session; Copilot isn't checked yet)
+# ---------- chats that ended and can be carried on (each seen with the real program, but for Pi)
 ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
@@ -280,18 +280,96 @@ def _pi_past(home):
     return out
 
 
+def _recent(where, pattern):
+    try:
+        return sorted(where.glob(pattern), key=lambda f: -f.stat().st_mtime)[:60]
+    except OSError:
+        return []
+
+
+def _qwen_past(home):
+    out = []
+    for f in _recent(_home(home) / QWEN, "*/chats/*.jsonl"):
+        try:
+            with open(f, errors="replace") as fh:
+                for i, line in enumerate(fh):
+                    r = json.loads(line)
+                    said = [x for _, role, _, x in _qwen(r) if role == "user"]
+                    if said and r.get("cwd"):
+                        out.append({"id": f.stem, "title": " ".join(said[0]["text"].split())[:80], "cwd": str(r["cwd"]), "updated": int(f.stat().st_mtime * 1000), "tool": "qwen"})
+                    if said or i > 30:
+                        break
+        except (OSError, ValueError, AttributeError):
+            continue
+    return out
+
+
+def _grok_past(home):
+    out = []
+    for f in _recent(_home(home) / GROK / "sessions", "*/*/updates.jsonl"):
+        try:
+            d = json.loads((f.parent / "summary.json").read_text())
+            cwd, title = d["info"]["cwd"], d.get("generated_title") or d.get("session_summary")
+            if d.get("num_messages") and not any(v for k, v in d.items() if k.startswith("parent")):       # one that belongs to another chat isn't listed
+                out.append({"id": f.parent.name, "title": redact(str(title or "(untitled)"))[:80], "cwd": str(cwd), "updated": int(f.stat().st_mtime * 1000), "tool": "grok"})
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return out
+
+
+def _copilot_past(home):
+    out = []
+    for f in _recent(_home(home) / COPILOT, "*/events.jsonl"):
+        try:
+            d = dict(line.split(": ", 1) for line in (f.parent / "workspace.yaml").read_text().splitlines() if re.match(r"(cwd|name): \S", line))
+        except (OSError, ValueError):
+            continue
+        cwd, title = (d.get(k, "").strip().strip("'\"") for k in ("cwd", "name"))
+        if os.path.isabs(cwd) and title:                     # without a name nothing was said in it yet
+            out.append({"id": f.parent.name, "title": redact(title)[:80], "cwd": cwd, "updated": int(f.stat().st_mtime * 1000), "tool": "copilot"})
+    return out
+
+
 def past(exclude=(), home=None, now=None, days=14, quiet_s=90):
     """Chats that are not running, as toolusage.past_sessions gives them."""
     now = now or time.time()
-    return [{**x, "tokens": 0, "model": None} for x in _agy_past(home) + _pi_past(home)
+    return [{**x, "tokens": 0, "model": None} for x in _agy_past(home) + _pi_past(home) + _qwen_past(home) + _grok_past(home) + _copilot_past(home)
             if ID.match(x["id"]) and x["id"] not in exclude and quiet_s <= now - x["updated"] / 1000 <= days * 86400]
 
 
-def open_now(tool, sid, home=None, run=subprocess.run):
-    """Whether a program has this Antigravity chat open right now. None: that can't be told."""
-    f = _home(home) / AGY / "presence" / f"{sid}.lock"
-    if tool != "agy" or not ID.match(str(sid)):
+LOCKS = ("agy", "copilot", "qwen", "grok")                  # they write down which chats are open; herdr doesn't know it surely
+
+
+def _alive(pid):
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return False
+    except (OSError, ValueError, TypeError, OverflowError):
+        return True                                          # someone else's, or it can't be told: not free
+    return True
+
+
+def _holders(tool, sid, home):
+    """The processes a chat's own record names, or None when that can't be read."""
+    if tool == "copilot":
+        return [f.name.split(".")[1] for f in (home / COPILOT / sid).glob("inuse.*.lock")]
+    files = list((home / QWEN).glob(f"*/chats/{sid}.runtime.json")) if tool == "qwen" else [x for x in [home / GROK / "active_sessions.json"] if x.exists()]
+    try:
+        rows = [x for f in files for d in [json.loads(f.read_text())] for x in (d if isinstance(d, list) else [d])]
+        return [x["pid"] for x in rows if x["session_id"] == sid]
+    except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def open_now(tool, sid, home=None, run=subprocess.run):
+    """Whether a program has this chat open right now. None: that can't be told."""
+    if tool not in LOCKS or not ID.match(str(sid)):
+        return None
+    if tool != "agy":
+        pids = _holders(tool, sid, _home(home))
+        return None if pids is None else any(_alive(p) for p in pids)
+    f = _home(home) / AGY / "presence" / f"{sid}.lock"
     if not f.exists():
         return False
     for lsof in ("lsof", "/usr/sbin/lsof"):

@@ -367,10 +367,33 @@ def limits_hot(*ds):
 
 # ------------------------------------------------------------------------------------------- resuming a past session
 
-RESUME = {"claude": "claude --resume {id}", "codex": "codex resume {id}", "opencode": "opencode -s {id}", "agy": "agy --conversation {id}", "pi": "pi --session {id}"}
+RESUME = {"claude": "claude --resume {id}", "codex": "codex resume {id}", "opencode": "opencode -s {id}", "agy": "agy --conversation {id}", "pi": "pi --session {id}",
+          "copilot": "copilot --resume={id}", "qwen": "qwen --resume {id}", "grok": "grok --resume {id}"}
 # Antigravity holds this file open while a chat is open somewhere; herdr doesn't know which chat it shows. No lsof there: it can't be told, so no.
 AGY_FREE = ("f=\"$HOME/.gemini/antigravity-cli/presence/{id}.lock\"; PATH=\"$PATH:/usr/sbin\"; if [ -e \"$f\" ]; then command -v lsof >/dev/null || {{ echo 'can not tell whether that chat is open' >&2; exit 1; }}; "
             "if [ -n \"$(lsof -t -- \"$f\" 2>/dev/null)\" ]; then echo 'that chat is open in a terminal already' >&2; exit 1; fi; fi; ")
+# Copilot, Qwen Code and Grok write down the process a chat is open in. One that lives, or a record that can't be read: no.
+OPEN_CHECK = """import glob, json, os, sys
+tool, sid = sys.argv[1:]
+home = os.path.expanduser("~")
+try:
+    if tool == "copilot":
+        pids = [f.rsplit(".", 2)[1] for f in glob.glob(f"{home}/.copilot/session-state/{sid}/inuse.*.lock")]
+    else:
+        files = glob.glob(f"{home}/.qwen/projects/*/chats/{sid}.runtime.json") if tool == "qwen" else glob.glob(f"{home}/.grok/active_sessions.json")
+        rows = [x for f in files for d in [json.load(open(f))] for x in (d if isinstance(d, list) else [d])]
+        pids = [x["pid"] for x in rows if x["session_id"] == sid]
+    for p in pids:
+        try:
+            os.kill(int(p), 0)
+        except ProcessLookupError:
+            continue
+        except PermissionError:
+            pass
+        sys.exit("that chat is open in a terminal already")
+except (OSError, ValueError, KeyError, TypeError):
+    sys.exit("can not tell whether that chat is open")
+"""
 
 
 def resume_command(item):
@@ -394,6 +417,8 @@ def resume_argv(item, ssh_host=None, label=None):
         cwd=shlex.quote(cwd), label=shlex.quote(label), cmd=shlex.quote(cmd))
     if item.get("tool") == "agy":
         script = AGY_FREE.format(id=item["id"]) + script
+    elif item.get("tool") in ("copilot", "qwen", "grok"):
+        script = "python3 -c " + shlex.quote(OPEN_CHECK) + f" {item['tool']} {shlex.quote(str(item['id']))} || exit 1; " + script
     if ssh_host:
         return ["ssh", "-o", "ConnectTimeout=8"] + ssh_dest(ssh_host) + ["exec $SHELL -lc " + shlex.quote(script)]
     return [LOGIN_SHELL, "-lc", script]

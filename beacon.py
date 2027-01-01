@@ -28,6 +28,7 @@ import asks
 import herdr_cli
 import opencode_scan
 import otherchats
+import othersigns
 import transcripts
 import previews
 import pulls
@@ -176,6 +177,10 @@ def mark_waiting(snap, read=None, now=None):
     try:
         otherchats.on_screen(otherchats.pi_id(snap.get("panes") or []), lambda pane: _pane_procs(pane)["pids"])
     except Exception:                                           # no chat is shown then
+        pass
+    try:
+        othersigns.mark(snap, read, now)
+    except Exception:                                           # herdr's own word stands
         pass
     waiting = set()
     for p in snap.get("panes") or []:
@@ -936,7 +941,8 @@ def _project_op(op, args, home=None, herdr=None, progress=None):
         return False, str(e)[:300]
 
 
-RESUME = {"claude": "claude --resume {}", "codex": "codex resume {}", "opencode": "opencode --session {}", "agy": "agy --conversation {}", "pi": "pi --session {}"}
+RESUME = {"claude": "claude --resume {}", "codex": "codex resume {}", "opencode": "opencode --session {}", "agy": "agy --conversation {}", "pi": "pi --session {}",
+          "copilot": "copilot --resume={}", "qwen": "qwen --resume {}", "grok": "grok --resume {}"}
 
 
 def resume_session(sid, herdr=None, past=None, sleep=time.sleep):
@@ -948,7 +954,7 @@ def resume_session(sid, herdr=None, past=None, sleep=time.sleep):
         rec = next((x for x in _clean_past((past or _all_past)([s for s in running if s])) if x["id"] == sid), None)
         if not rec:
             return False, "that session is running already, or not on that computer's list any more"
-        if rec["tool"] == "agy" and otherchats.open_now("agy", sid) is not False:      # herdr doesn't know which chat an Antigravity shows
+        if rec["tool"] in otherchats.LOCKS and otherchats.open_now(rec["tool"], sid) is not False:
             return False, "that chat is open in a terminal already, or God View can't tell"
         if not os.path.isdir(rec["cwd"]):
             return False, "its folder no longer exists: " + rec["cwd"]
