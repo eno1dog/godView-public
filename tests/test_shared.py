@@ -19,6 +19,12 @@ gv = importlib.util.module_from_spec(importlib.util.spec_from_loader("gv_shared"
 _loader.exec_module(gv)
 
 
+@pytest.fixture(autouse=True)
+def no_herdr(monkeypatch):
+    """Never this computer's own herdr: when it is busy, its answer takes longer than these tests wait."""
+    monkeypatch.setattr(server, "herdr", lambda *a, **k: (False, "herdr not found on PATH"))
+
+
 def test_the_pages_and_the_app_share_the_list_and_its_drafts(hub, monkeypatch):  # noqa: F811
     monkeypatch.setattr(server, "SHARED", appsync.Shared())
     t, now = sign_in(hub)[0], time.time()
