@@ -240,5 +240,7 @@ def past_sessions(exclude_ids=(), home=None, now=None, limit=30, quiet_s=90):
             if not UUID_RE.match(sid) or sid in skip or not cwd:
                 continue
             out.append({"id": sid, "title": title or "(untitled)", "cwd": cwd, "updated": int(mt * 1000), "tokens": 0, "model": None, "tool": tool})
+    import otherchats
+    out += otherchats.past(skip, home, now, PAST_DAYS, quiet_s)
     out.sort(key=lambda x: -x["updated"])
     return out[:limit]

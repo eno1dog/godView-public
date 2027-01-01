@@ -6,11 +6,14 @@ guessed from the folder or the time, because two agents in one folder would then
     pi       tells herdr, when herdr's own Pi extension is installed
     copilot  names its process in the chat's folder, inuse.<pid>.lock. NOT yet seen with the real program: without that file there is no chat
 """
+import json
 import os
 import re
+import sqlite3
 import subprocess
 import time
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 from transcripts import SAFE_ID, TEXT_MAX, _label, _ms, _whole, redact
 
@@ -162,3 +165,74 @@ def pi_id(panes):
         if m:
             p["agent_session"] = {**s, "kind": "id", "value": m[1]}
     return panes
+
+
+# ---------- chats that ended and can be carried on (agy --conversation, pi --session; Copilot isn't checked yet)
+ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def _agy_past(home):
+    db = _home(home) / AGY / "conversation_summaries.db"
+    if not db.is_file():
+        return []
+    out = []
+    try:
+        con = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True, timeout=1)
+        try:
+            rows = con.execute("select conversation_id, title, workspace_uris from conversation_summaries where step_count > 0 and parent_conversation_id = '' "
+                               "order by last_modified_time desc limit 60").fetchall()
+        finally:
+            con.close()
+        for sid, title, where in rows:
+            uris, f = json.loads(where), file("agy", sid, home)
+            if f and len(uris) == 1 and uris[0].startswith("file:///"):      # several folders: it can't be said where to open it
+                out.append({"id": sid, "title": redact(title) or "(untitled)", "cwd": unquote(urlparse(uris[0]).path), "updated": int(f.stat().st_mtime * 1000), "tool": "agy"})
+    except (sqlite3.Error, OSError, ValueError, TypeError, AttributeError):
+        pass
+    return out
+
+
+def _pi_past(home):
+    out = []
+    try:
+        files = sorted((_home(home) / PI).glob("*/*.jsonl"), key=lambda f: -f.stat().st_mtime)[:60]
+    except OSError:
+        return out
+    for f in files:
+        try:
+            first, title = None, ""
+            with open(f, errors="replace") as fh:
+                for i, line in enumerate(fh):
+                    r = json.loads(line)
+                    first = first or r
+                    said = [x for _, role, _, x in _pi(r) if role == "user"]
+                    if said or i > 30:
+                        title = " ".join(said[0]["text"].split())[:80] if said else ""
+                        break
+            if title and first.get("type") == "session" and first.get("cwd"):
+                out.append({"id": str(first["id"]), "title": title, "cwd": str(first["cwd"]), "updated": int(f.stat().st_mtime * 1000), "tool": "pi"})
+        except (OSError, ValueError, KeyError, AttributeError):
+            continue
+    return out
+
+
+def past(exclude=(), home=None, now=None, days=14, quiet_s=90):
+    """Chats that are not running, as toolusage.past_sessions gives them."""
+    now = now or time.time()
+    return [{**x, "tokens": 0, "model": None} for x in _agy_past(home) + _pi_past(home)
+            if ID.match(x["id"]) and x["id"] not in exclude and quiet_s <= now - x["updated"] / 1000 <= days * 86400]
+
+
+def open_now(tool, sid, home=None, run=subprocess.run):
+    """Whether a program has this Antigravity chat open right now. None: that can't be told."""
+    f = _home(home) / AGY / "presence" / f"{sid}.lock"
+    if tool != "agy" or not ID.match(str(sid)):
+        return None
+    if not f.exists():
+        return False
+    for lsof in ("lsof", "/usr/sbin/lsof"):
+        try:
+            return bool(run([lsof, "-t", "--", str(f)], capture_output=True, text=True, timeout=10).stdout.strip())
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return None

@@ -93,3 +93,36 @@ def test_a_message_for_the_chat_before_is_refused(monkeypatch):
     p = {"pane_id": "w1:p1", "agent": "agy", "agent_session": {"value": B}}
     assert beacon.refuse_chat(p, [p], B) is None and beacon.refuse_chat(p, [p], A) == beacon.WRONG_CHAT
     assert beacon.refuse_chat({"pane_id": "w1:p1", "agent": "agy"}, [], A) == beacon.UNCLEAR_SEND
+
+
+def test_past_chats_and_never_one_that_is_open(tmp_path, monkeypatch):
+    import sqlite3
+    agy(tmp_path)
+    agy(tmp_path, B)
+    con = sqlite3.connect(tmp_path / otherchats.AGY / "conversation_summaries.db")
+    con.execute("create table conversation_summaries (conversation_id, title, workspace_uris, step_count, parent_conversation_id, last_modified_time)")
+    con.executemany("insert into conversation_summaries values (?,?,?,?,?,?)", [(A, "Fix the shop", '["file:///w/my%20shop"]', 4, "", "2"), (B, "Two", '["file:///a","file:///b"]', 4, "", "1"), ("x; rm", "", '["file:///a"]', 4, "", "0")])
+    con.commit()
+    con.close()
+    C = "0a000003-0000-4000-8000-000000000000"
+    put(tmp_path / otherchats.PI / "--w--" / f"2026-12-05T20-40-58-297Z_{C}.jsonl", [{"type": "session", "id": C, "cwd": "/w"}, {"type": "message", "id": "u", "timestamp": T, "message": {"role": "user", "content": "hello  there"}}])
+    later = __import__("time").time() + 200
+    got = {x["id"]: (x["tool"], x["title"], x["cwd"]) for x in otherchats.past((), tmp_path, later)}
+    assert got == {A: ("agy", "Fix the shop", "/w/my shop"), C: ("pi", "hello there", "/w")}
+    assert not otherchats.past((), tmp_path) and [x["id"] for x in otherchats.past({A}, tmp_path, later)] == [C]      # just written to; running
+    assert {x["tool"] for x in beacon._clean_past(otherchats.past((), tmp_path, later))} == {"agy", "pi"}
+    def gone(*a, **k):
+        raise OSError
+    assert otherchats.open_now("agy", A, tmp_path) is False
+    lock = tmp_path / otherchats.AGY / "presence" / f"{A}.lock"
+    lock.parent.mkdir()
+    with open(lock, "w"):
+        assert otherchats.open_now("agy", A, tmp_path) is True
+    assert otherchats.open_now("agy", A, tmp_path) is False and otherchats.open_now("agy", A, tmp_path, run=gone) is None
+    ran = []
+    herdr = lambda *a: ran.append(a) or {"result": {"panes": [], "root_pane": {"pane_id": "w1:p1"}}}      # noqa: E731
+    rec = lambda skip: [{"id": A, "title": "Fix", "cwd": str(tmp_path), "updated": 1, "tool": "agy"}]      # noqa: E731
+    for state, ok in ((True, False), (None, False), (False, True)):
+        ran.clear()
+        monkeypatch.setattr(otherchats, "open_now", lambda *a, state=state: state)
+        assert beacon.resume_session(A, herdr, rec, lambda s: None)[0] is ok and (("pane", "run", "w1:p1", f"agy --conversation {A}") in ran) is ok

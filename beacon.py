@@ -525,7 +525,7 @@ def _clean_past(items):
     out = []
     for x in (items or [])[:40]:
         try:
-            if (x.get("tool") or "opencode") not in agents.FULL:        # only their own records can be carried on
+            if (x.get("tool") or "opencode") not in RESUME:             # only their own records can be carried on
                 continue
             if not re.match(r"^(?:ses_[A-Za-z0-9]{6,40}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", str(x["id"])):
                 continue
@@ -930,7 +930,7 @@ def _project_op(op, args, home=None, herdr=None, progress=None):
         return False, str(e)[:300]
 
 
-RESUME = {"claude": "claude --resume {}", "codex": "codex resume {}", "opencode": "opencode --session {}"}
+RESUME = {"claude": "claude --resume {}", "codex": "codex resume {}", "opencode": "opencode --session {}", "agy": "agy --conversation {}", "pi": "pi --session {}"}
 
 
 def resume_session(sid, herdr=None, past=None, sleep=time.sleep):
@@ -938,10 +938,12 @@ def resume_session(sid, herdr=None, past=None, sleep=time.sleep):
     computer's own records, never from the request. Returns (ok, message): the message is JSON on success."""
     herdr = herdr or _herdr_json
     try:
-        running = {(p.get("agent_session") or {}).get("value") for p in herdr("pane", "list")["result"].get("panes", [])}
+        running = {(p.get("agent_session") or {}).get("value") for p in otherchats.pi_id(herdr("pane", "list")["result"].get("panes", []))}
         rec = next((x for x in _clean_past((past or _all_past)([s for s in running if s])) if x["id"] == sid), None)
         if not rec:
             return False, "that session is running already, or not on that computer's list any more"
+        if rec["tool"] == "agy" and otherchats.open_now("agy", sid) is not False:      # herdr doesn't know which chat an Antigravity shows
+            return False, "that chat is open in a terminal already, or God View can't tell"
         if not os.path.isdir(rec["cwd"]):
             return False, "its folder no longer exists: " + rec["cwd"]
         label = clean_label(rec["title"][:40]) or os.path.basename(rec["cwd"]) or "resumed"
