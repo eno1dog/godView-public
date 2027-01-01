@@ -88,3 +88,12 @@ def test_herdr_not_started_is_said_before_anything_is_made(tmp_path):
     def broken(*a):
         raise server.spinup.SpinupError("something else")
     assert beacon._project_op("create_project", ask, home=str(tmp_path), herdr=broken) == (False, "something else")
+
+
+def test_the_wall_says_which_chats_can_be_read(monkeypatch):
+    agents_ = [{"id": f"box/w1:p{i}", "tool": t, "status": "idle"} for i, t in enumerate(("claude", "agy", "agy", "amp", "hermes", "shell"))]
+    monkeypatch.setattr(server, "digest_now", lambda: {"agents": agents_, "counts": {}, "attention": []})
+    monkeypatch.setattr(server, "herdr", lambda *a, **k: (False, ""))
+    monkeypatch.setattr(server, "chats_now", lambda panes: {"box/w1:p1": "a1", "box/w1:p3": "m1"})
+    got = [(a.get("tool_name"), a.get("chat")) for a in server.wall_payload()["agents"]]
+    assert got == [("Claude Code", True), ("Antigravity", True), ("Antigravity", False), ("Amp", False), ("Hermes", False), (None, None)]      # an id alone is not a chat

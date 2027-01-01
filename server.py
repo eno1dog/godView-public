@@ -2850,6 +2850,9 @@ def wall_payload():
         a["screen"] = screens.get(a["id"], [])
         if chats.get(a["id"]):
             a["session"] = chats[a["id"]]                     # the chat on its screen, as /api/chat calls it; left out when that isn't sure
+        if a.get("tool") in kinds.ALL:                             # so an app from before a tool was added still knows it
+            a["tool_name"] = kinds.name(a["tool"])
+            a["chat"] = kinds.is_full(a["tool"]) or a["tool"] in kinds.CHATS and bool(a.get("session"))      # whether the hub can read it now
         a["loop"] = active.get(a["id"])
         limit = BUDGETS.view(a["id"], a.get("session"))
         if limit:
@@ -3648,7 +3651,7 @@ def update_forever():
 
 def machines_payload():
     now = time.time()
-    return {"local_name": gitview.machine_name(), "now": now, "update": UPDATE["note"], "local_discovered": discovered_local(), "local_past": past_local(), "local_usage": usage_local(), "local_usage_other": usage_other_local(), "local_herdr": bool(shutil.which("herdr")), "local_tools": tools_local(), "local_hw": LOCAL_HW[0], "local_services": local_services(), "local_hw_hist": HW_HIST.get(gitview.machine_name(), []), "build": build_id(),
+    return {"local_name": gitview.machine_name(), "tool_names": dict(kinds.NAME), "now": now, "update": UPDATE["note"], "local_discovered": discovered_local(), "local_past": past_local(), "local_usage": usage_local(), "local_usage_other": usage_other_local(), "local_herdr": bool(shutil.which("herdr")), "local_tools": tools_local(), "local_hw": LOCAL_HW[0], "local_services": local_services(), "local_hw_hist": HW_HIST.get(gitview.machine_name(), []), "build": build_id(),
             "machines": [{"machine": n, "age": int(now - r["t"]), "herdr_version": r["data"]["herdr_version"], "control": r["data"]["control"],
                           "workspaces": r["data"]["workspaces"], "panes": r["data"]["panes"], "discovered": r["data"]["discovered"], "windows": r["data"].get("windows"), "past": [x for x in r["data"].get("past", []) if x["id"] not in hidden_past()], "usage": r["data"].get("usage"), "usage_other": r["data"].get("usage_other"), "create": bool(r["data"].get("create")), "tools": r["data"].get("tools"), "previews": r["data"].get("previews") or [], "services": r["data"].get("services") or [], "addr": r["data"].get("addr") or "", "hw": r["data"].get("hw"), "hw_hist": HW_HIST.get(n, []), "disks": r["data"].get("disks"), "disk_hist": DISK_HIST.get(n, [])}
                          for n, r in sorted(MACHINES.items())]}
