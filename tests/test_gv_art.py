@@ -454,11 +454,11 @@ def test_globe_handles_an_empty_screen_without_dividing_by_zero():
 def test_the_opening_fits_every_screen_and_ends():
     sun = gvglobe.sun_position(1_798_800_000)
     for w, h in ((40, 14), (80, 24), (203, 61), (40, 90)):
-        for n in range(33):
+        for n in range(43):
             for y, x, text, col in gvglobe.opening(w, h, n / 20, 1.0, sun) or ():
                 assert 0 <= y < h and 0 <= x and x + len(text) <= w
         at = gvglobe.OPENS_S * gvglobe.SETTLED + 0.01
-        assert gvglobe.opening(w, h, at, 1.0, sun) and gvglobe.opening(w, h, 1.7, 1.0, sun) is None
+        assert gvglobe.opening(w, h, at, 1.0, sun) and gvglobe.opening(w, h, gvglobe.OPENS_S * gvglobe.GONE, 1.0, sun) is None
         said = "".join(t for _, _, t, col in gvglobe.opening(w, h, at, 1.0, sun) if col == "name")
         assert said.replace(" ", "") == "GODVIEW"
     assert gvglobe.opening(39, 24, 0.5) is None and gvglobe.opening(80, 13, 0.5) is None and gvglobe.opening(80, 24, -1) is None
@@ -467,8 +467,8 @@ def test_the_opening_fits_every_screen_and_ends():
 def test_the_opening_lands_on_the_real_planet_and_uncovers_the_screen():
     sun = gvglobe.sun_position(1_798_800_000)
     held = lambda age: sum(len(t) for _, _, t, _ in gvglobe.opening(90, 30, age, 1.0, sun))      # noqa: E731
-    assert held(0.5) == held(gvglobe.OPENS_S) == 90 * 30 > held(1.5) > held(1.6)
-    assert all(0 <= wait + flight < gvglobe.SETTLED for *_, wait, flight in gvglobe._flies(90, 30, 1.0, sun, "solid"))
+    assert held(0.5) == held(gvglobe.OPENS_S) == 90 * 30 > held(1.85) > held(2.0)
+    assert all(0 <= wait + flight < gvglobe.SETTLED for *_, wait, flight in gvglobe._flies(90, 30, 1.0, sun, "solid")[0])
     assert gvglobe.opening_name(0.1) != "GOD VIEW" == gvglobe.opening_name(0.52)
 
 
@@ -478,6 +478,7 @@ def test_a_key_ends_the_opening_and_still_counts(monkeypatch, tmp_path):
     loader = importlib.machinery.SourceFileLoader("gv_open", str(Path(gvglobe.__file__).with_name("gv")))
     gv = importlib.util.module_from_spec(importlib.util.spec_from_loader("gv_open", loader))
     loader.exec_module(gv)
+    sys.modules["gv_open"] = gv
     monkeypatch.setattr(gv.gvtools, "save_state", lambda s: None)
     monkeypatch.delenv("GV_NO_OPENING", raising=False)
 
@@ -490,15 +491,47 @@ def test_a_key_ends_the_opening_and_still_counts(monkeypatch, tmp_path):
 
     def start(state):
         app = object.__new__(gv.App)
-        app.scr, app.state, app.opening, app.welcome, app.seen_saved = Scr(), state, None, None, time.time()
+        app.scr, app.state, app.opening, app._under, app.welcome, app.seen_saved = Scr(), state, None, None, None, time.time()
         app.draw = lambda: seen.append(app.opening is not None)
         app.handle = lambda k: keys.append(k) or "quit"
         app.restore_autosnap = lambda: None
         app.loop()
         return app
     waits, seen, keys = [], [], []
-    assert start({}).opening is None and seen == [True] and keys == ["x"] and waits == [1000 // 30, 1000 // gv.FPS]
+    assert start({}).opening is None and seen == [True] and keys == ["x"] and waits[0] == waits[-1] == 1000 // gv.FPS and 1 <= waits[1] <= 1000 / 60
     start({"opening": False})
     monkeypatch.setenv("GV_NO_OPENING", "1")
     start({})
     assert seen == [True, False, False]
+
+
+def test_the_list_is_drawn_once_under_the_opening_and_a_hitch_does_not_jump(monkeypatch):
+    gv = sys.modules["gv_open"]
+    now, full, shown = [100.0], [], []
+
+    class Win:
+        def __init__(self, *a):
+            self._scr = self
+
+        def getmaxyx(self):
+            return 30, 90
+
+        def refresh(self):
+            shown.append(app.opening)
+
+        def __getattr__(self, name):
+            return lambda *a, **k: None
+    monkeypatch.setattr(gv.curses, "newwin", Win)
+    monkeypatch.setattr(gv.time, "time", lambda: now[0])
+    app = object.__new__(gv.App)
+    app.scr, app.state, app.C, app.G, app.aspect, app.opening = Win(), {}, {"warn": 0}, {}, 1.0, 0.0
+    app._under = app._opens_at = app._shown_t = None
+    app.alert, app.focus_mode, app._size, app._healed = False, True, (90, 30), 1e9
+    app.draw_focus = lambda t: (full.append(app.opening), app.show())
+    for n in range(400):
+        now[0] += 3.0 if n == 20 else 1 / 60
+        app.draw()
+        if app.opening is None:
+            break
+    steps = [b - a for a, b in zip(shown, shown[1:]) if b is not None]
+    assert max(steps) <= 0.04 + 1e-9 and len(full) == 1 and full[0] >= gvglobe.OPENS_S * gv.UNDER and app._under is None

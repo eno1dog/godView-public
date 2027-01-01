@@ -586,9 +586,9 @@ def satellite(cv, x, y, col, s=1.0):
 
 
 # ---------------------------------------------------------------------------------------------- the opening
-NAME, NOISE, SPARK = "GOD VIEW", "#%@*+=-:/\\<>|", " .:-=+*#%@"
-OPENS_S, SETTLED, LEAVES, GONE = 1.25, 0.86, 1.0, 1.3        # the app's own opening (Opening.swift), a little slower: a terminal draws fewer pictures
-_FLIES = {}
+NAME, NOISE = "GOD VIEW", "#%@*+=-:/\\<>|"
+OPENS_S, SETTLED, LEAVES, GONE = 1.5, 0.86, 1.0, 1.36        # the app's own opening (Opening.swift), a little slower
+_FLIES, BLANK = {}, (" ", None)
 
 
 def opening_name(s):
@@ -614,18 +614,18 @@ def _starts(runs):
 
 
 def _flies(w, h, aspect, sun, style):
-    """Where each character of the planet comes from and when: [(cell, character, colour, start, bend, delay, flight)]."""
+    """The planet at rest, drawn once: [(cell, character, colour, start, bend, delay, flight)], and when each place on the screen is uncovered."""
     key = (w, h, round(aspect, 2), sun and round(sun[1], 2), style)
     if key not in _FLIES:
         rnd, out, r = random.Random(7), [], min(w * 0.60, h * 1.32 * aspect)         # the planet's radius in dots
         for (y, x), (ch, col) in _cells(frame(w, h, _turned(sun, 0.7), [], aspect=aspect, sun=sun, style=style, sky=False)).items():
-            if col == "star":
-                continue
             a, far = rnd.uniform(0, 2 * math.pi), r * rnd.uniform(2.0, 4.6)
             spot = lambda ang, d: (w / 2 + math.cos(ang) * d / 2, h / 2 + math.sin(ang) * d / 4 / aspect)      # noqa: E731  dots to cells
-            out.append(((y, x), ch, col, spot(a, far), spot(a + 1.5, far * 0.45), rnd.uniform(0, 0.16), rnd.uniform(0.40, 0.56)))
+            start, bend = ((x, y), (x, y)) if col == "star" else (spot(a, far), spot(a + 1.5, far * 0.45))
+            out.append(((y, x), ch, col, start, bend, rnd.uniform(0, 0.16), rnd.uniform(0.40, 0.56)))
+        rim = [[math.hypot((x - w / 2) / (w / 2), (y - h / 2) / (h / 2)) / 1.42 + ((x * 73 + y * 151) % 17) / 17 * 0.2 for x in range(w)] for y in range(h)]
         _FLIES.clear()
-        _FLIES[key] = out
+        _FLIES[key] = out, rim
     return _FLIES[key]
 
 
@@ -636,39 +636,49 @@ def opening(w, h, age, aspect=1.0, sun=None, style="solid"):
     if w < 40 or h < 14 or not 0 <= s < GONE:
         return None
     q = max(0.0, (s - LEAVES) / (GONE - LEAVES)) ** 2
-    cells = {}
-    if s < SETTLED:
-        for (y, x), ch, col, (x0, y0), (x1, y1), wait, flight in _flies(w, h, aspect, sun, style):
-            t = (s - wait) / flight
-            if t >= 1:
-                cells[(y, x)] = (ch, col)
-            elif t > 0.06:
-                e = t * t * (3 - 2 * t)
-                px, py = ((1 - e) ** 2 * p0 + 2 * e * (1 - e) * p1 + e * e * p2 for p0, p1, p2 in ((x0, x1, x), (y0, y1, y)))
-                at = (int(round(py)), int(round(px)))
+    flies, rim = _flies(w, h, aspect, sun, style)
+    cells, dots = {}, {}
+    if q:                                                            # every character moves outward: near the middle slowly, outside fast
+        big, mx, my = 1 + 2.2 * q, w / 2, h / 2
+        for (y, x), ch, col, *_ in flies:
+            at = (int(my + (y - my) * big + 0.5), int(mx + (x - mx) * big + 0.5))
+            if 0 <= at[0] < h and 0 <= at[1] < w:
+                cells[at] = (ch, col)
+    for (y, x), ch, col, (x0, y0), (x1, y1), wait, flight in () if q else flies:
+        t = (s - wait) / flight
+        if t >= 1:
+            cells[(y, x)] = (ch, col)
+        elif t > 0.06:
+            e = t * t * (3 - 2 * t)
+            a, b, c = (1 - e) ** 2, 2 * e * (1 - e), e * e
+            dx, dy = int((a * x0 + b * x1 + c * x) * 2 + 1), int((a * y0 + b * y1 + c * y) * 4 + 2)      # as a dot: eight steps to a cell, so it glides
+            for dy in (dy, dy + 1) if t > 0.35 else (dy,):
+                at = (dy // 4, dx // 2)
                 if 0 <= at[0] < h and 0 <= at[1] < w:
-                    k = SPARK.find(ch)
-                    flick = SPARK[max(1, min(len(SPARK) - 1, k + (int(s * 40) + x * 7 + y * 3) % 3 - 1))] if k > 0 else ch
-                    cells.setdefault(at, (flick if t > 0.3 else ".", col if t > 0.3 else "star"))
-    else:
-        cells = _cells(frame(w, h, _turned(sun, s), [], zoom=0.72 * q, aspect=aspect, sun=sun, style=style, sky=False))
+                    dots[at] = dots.get(at, (0,))[0] | BRAILLE[dy % 4][dx % 2], col if t > 0.3 else "star"
+    for at, (bits, col) in dots.items():
+        cells.setdefault(at, (chr(0x2800 + bits), col))
     if q < 0.25:
         wide = 2 if w >= 60 else 1                                   # as in the app, the letters stand apart
         text = (" " * wide).join(opening_name(s))
         y, x0 = min(h - 2, int(h / 2 + min(w * 0.15 / aspect, h * 0.33)) + 2), (w - len(text)) // 2
         for i in range(-2, len(text) + 2):
             cells[(y, x0 + i)] = (text[i] if 0 <= i < len(text) else " ", "name")
-    out, edge = [], 1.25 * q                                         # a hole that opens from the middle, with a ragged rim
+    out, edge = [], 1.25 * q                         # a hole that opens from the middle, with a ragged rim
     for y in range(h):
-        run, x0, cur = "", 0, None
-        for x in range(w + 1):
-            held = x < w and (not q or math.hypot((x - w / 2) / (w / 2), (y - h / 2) / (h / 2)) / 1.42 + ((x * 73 + y * 151) % 17) / 17 * 0.2 >= edge)
-            ch, col = cells.get((y, x), (" ", None)) if held else ("", None)
-            if run and (not held or col != cur):
-                out.append((y, x0, run, cur))
-                run = ""
-            if held:
+        row, run, x0, cur, far = rim[y], [], 0, None, not q or min(rim[y]) >= edge
+        for x in range(w):
+            if far or row[x] >= edge:
+                ch, col = cells.get((y, x), BLANK)
+                if run and col != cur:
+                    out.append((y, x0, "".join(run), cur))
+                    run = []
                 if not run:
                     x0, cur = x, col
-                run += ch
+                run.append(ch)
+            elif run:
+                out.append((y, x0, "".join(run), cur))
+                run = []
+        if run:
+            out.append((y, x0, "".join(run), cur))
     return out

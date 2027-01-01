@@ -90,6 +90,7 @@ ICON = {"blocked": "!", "working": "●", "idle": "○", "done": "✓", "unknown
 BADGE = agents.BADGE
 QUIET_S = 24 * 3600                # no activity this long (idle or done): asleep, folded into "+N asleep" (tab shows them)
 FPS = 12
+UNDER = 0.9                                                     # the list is drawn under the opening here, just before it leaves
 IDLE_WAKE_GRACE_S = 60   # /idle, then a key this soon after (typing on the way out) does not wake the displays
 
 
@@ -1152,7 +1153,7 @@ class App:
         self.focus_mode, self.later_sent, self.pet_event, self.last_busy = False, {}, (None, 0.0), time.time()
         self.prev_heads, self.fail_sig = {}, {}
         self.nudged, self.welcome, self.welcome_done = {}, None, False
-        self.opening = None                                       # when the opening began; loop() starts it
+        self.opening = self._under = self._opens_at = self._shown_t = None      # seconds of the opening shown; loop() starts it
         self.last_seen0, self.seen_saved = self.state.get("last_seen"), 0.0
         threading.Thread(target=self._loader, daemon=True).start()
 
@@ -2047,15 +2048,42 @@ class App:
         if self.opening is not None:
             h, w = self.scr.getmaxyx()
             now = time.time()
-            over = gvglobe.opening(w, h, now - self.opening, self.aspect, gvglobe.sun_position(now), self.state.get("globe_style", "solid"))
-            if over is None:
-                self.opening = None
-                self.scr.timeout(1000 // FPS)
+            if self._under is None and self.opening >= gvglobe.OPENS_S * UNDER:       # the list, drawn once while the planet rests
+                self._under = curses.newwin(h, w, 0, 0)
+                getattr(self.scr, "_scr", self.scr).overwrite(self._under)
+            over = gvglobe.opening(w, h, self.opening, self.aspect, gvglobe.sun_position(now), self.state.get("globe_style", "solid"))
             for y, x, text, col in over or ():
-                self.put(y, x, text, self.C["warn"] | curses.A_BOLD if col == "name" else self.G.get(col, 0))
+                try:
+                    self.scr.addstr(y, x, text[:max(0, w - x - 1)], self.C["warn"] | curses.A_BOLD if col == "name" else self.G.get(col, 0))
+                except curses.error:
+                    pass
+            self.opening += min(0.04, now - (self._shown_t or now))                    # after a hitch it goes on from there instead of jumping
+            self._shown_t = now
+            if over is None:
+                self.end_opening()
+            sys.stdout.write("\x1b[?2026h")                          # one whole picture at a time, where the terminal knows how
+            sys.stdout.flush()
+            self.scr.refresh()
+            sys.stdout.write("\x1b[?2026l")
+            sys.stdout.flush()
+            return
         self.scr.refresh()
 
+    def end_opening(self):
+        self.opening = self._under = None
+        self.scr.timeout(1000 // FPS)
+
     def draw(self):
+        if self.opening is not None and (self._under is not None or self.opening < gvglobe.OPENS_S * UNDER):
+            if self.scr.getmaxyx() != (self._opens_at or self.scr.getmaxyx()):
+                self.end_opening()                                # resized meanwhile: straight to the list
+            else:
+                self._opens_at = self.scr.getmaxyx()
+                if self._under is not None:
+                    self._under.overwrite(getattr(self.scr, "_scr", self.scr))
+                else:
+                    self.scr.erase()
+                return self.show()
         self.scr.erase()
         h, w = self.scr.getmaxyx()
         now = time.time()
@@ -5598,12 +5626,15 @@ class App:
 
     def loop(self):
         if self.state.get("opening", True) and not os.environ.get("GV_NO_OPENING"):
-            self.opening = time.time()
-        self.scr.timeout(1000 // (30 if self.opening else FPS))
+            self.opening = 0.0
+        self.scr.timeout(1000 // FPS)
         while True:
             if self.__dict__.get("starting"):
                 self.finish_starts()
+            began = time.time()
             self.draw()
+            if self.opening is not None:                         # 60 pictures a second, less what this one took
+                self.scr.timeout(max(1, int(1000 / 60 - (time.time() - began) * 1000)))
             if time.time() - self.seen_saved > 60:               # remember when you were last here (for "since you left")
                 self.seen_saved = time.time()
                 self.state["last_seen"] = self.seen_saved
@@ -5614,8 +5645,7 @@ class App:
                 continue
             self.last_key_t = time.time()
             if self.opening is not None:                         # a key ends the opening and still does what it does
-                self.opening = None
-                self.scr.timeout(1000 // FPS)
+                self.end_opening()
             if self.welcome:                                     # the "since you left" card: any key closes it (w also jumps)
                 self.welcome = None
                 if k != "w":
