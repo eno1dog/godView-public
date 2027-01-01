@@ -1291,7 +1291,7 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
         if op == "git_worktree":                                                        # an idea build's own checkout under ~/idea-builds (creating folders: --allow-create)
             if not allow_create:
                 return False, "creating projects is not enabled on that computer (start its reporter with --allow-create)"
-            top = gitview.toplevel(args.get("path") or "")
+            top = gitview.toplevel(os.path.expanduser(str(args.get("path") or "")))
             home_ = os.path.realpath(os.path.expanduser("~"))
             if not top or not os.path.realpath(top).startswith(home_ + os.sep):
                 return False, "not a repository under the home folder"

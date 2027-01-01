@@ -60,6 +60,7 @@ import chatsearch  # noqa: E402
 import pulls  # noqa: E402
 import ghwork  # noqa: E402
 import wtsetup  # noqa: E402
+import tries  # noqa: E402
 import limits
 import running
 import files
@@ -4310,6 +4311,61 @@ def branch_action(machine, shown, kind, branch):
     return (200, {"ok": True, "message": r["result"], "error": None}) if r["ok"] else (400, {"ok": False, "message": r["result"], "error": r["result"]})
 
 
+TRIES = tries.Tries(DATA / "tries.json")          # one task given to several agents, and which try was kept
+
+
+def tries_op(b):
+    """start / keep / aside / forget for comparing several agents on one task. Returns (status, body)."""
+    op, rid = b.get("op"), str(b.get("id") or "")
+    try:
+        if op == "start":
+            machine, path = str(b.get("machine") or ""), str(b.get("path") or "")
+            if repo_lookup(machine, path)[1] is None:
+                return 404, {"ok": False, "error": "that repository is not in the git panel"}
+            machine = "" if machine == gitview.machine_name() else machine
+
+            def go(m, args, step):
+                code, out = start_isolated(m, args, step)
+                if m and isinstance(out.get("result"), dict):
+                    for a in out["result"].get("agents") or []:
+                        a["pane"] = f"{m}/{a.get('pane')}"
+                return code, out
+            return 200, {"ok": True, "id": TRIES.start(machine, path, b.get("task"), b.get("who"), go)}
+        if op == "forget":
+            TRIES.forget(rid)
+            return 200, {"ok": True}
+        x = TRIES.get(rid)
+        if op == "keep":
+            t = TRIES.get(rid, b.get("n"))
+            if not t["branch"]:
+                return 400, {"ok": False, "error": "it has no branch"}
+            if _pane_status(t["pane"]) in ("working", "blocked"):
+                return 409, {"ok": False, "error": "it is still working"}
+            st, body = branch_action(x["machine"], x["path"], "merge", t["branch"])
+            if body.get("ok"):
+                TRIES.put(rid, kept=b["n"])
+            return st, body
+        if op == "aside":                                      # the ones that weren't kept; one that is busy or has work that isn't committed stays
+            if x["kept"] is None:
+                return 400, {"ok": False, "error": "keep one first"}
+            said = []
+            for n, t in enumerate(x["tries"]):
+                if n == x["kept"] or not t["branch"] or t["state"] == "aside":
+                    continue
+                if _pane_status(t["pane"]) in ("working", "blocked"):
+                    said.append(f"{t['tool']}: still working")
+                    continue
+                body = branch_action(x["machine"], x["path"], "set_aside", t["branch"])[1]
+                if body.get("ok"):
+                    TRIES.put(rid, n, state="aside", said="set aside")
+                else:
+                    said.append(f"{t['tool']}: {body.get('error')}")
+            return 200, {"ok": True, "left": said}
+    except tries.TryError as e:
+        return 400, {"ok": False, "error": str(e)}
+    return 400, {"ok": False, "error": "bad request"}
+
+
 def github_op(op, b):
     """pull_plan / pull_open / issue_list / issue_read for a repository the git panel lists, here or through a reporter. Returns (status, body)."""
     machine, args = str(b.get("machine") or ""), {k: b.get(k) for k in ("branch", "head", "title", "text", "draft", "number")}
@@ -4698,6 +4754,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(*agent_repos(parse_qs(u.query).get("pane", [""])[0]))
         if u.path == "/api/app/pulls":                    # open pull requests and their checks
             return self._send(*all_pulls())
+        if u.path == "/api/tries":                        # one task given to several agents
+            return self._send(200, {"ok": True, "rounds": TRIES.view()})
         if u.path == "/api/groups":                       # projects: a name, its folders and its chats
             return self._send(200, groups_view())
         if u.path in ("/api/files", "/api/files/text", "/api/files/raw"):
@@ -5344,6 +5402,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"ok": False, "error": "only a device signed in with the app can do this"})
             st, body = merge_pull(b)
             audit("merge_pull", {"repo": str(b.get("repo") or "")[:140], "number": b.get("number"), "ok": int(st == 200)}, self)
+            return self._send(st, body)
+        if self.path == "/api/tries":
+            if not self._token_ok():
+                return self._send(403, {"ok": False, "error": "forbidden"})
+            b = self._read_json()
+            if not isinstance(b, dict):
+                return self._send(400, {"ok": False, "error": "bad request"})
+            st, body = tries_op(b)
+            audit("tries_" + str(b.get("op"))[:8], {"name": Path(str(b.get("path") or b.get("id") or "x")).name[:80], "ok": int(st == 200)}, self)
             return self._send(st, body)
         if self.path == "/api/groups":
             b = self._read_json()
@@ -6006,6 +6073,25 @@ def _project(self, what, body):
     return self._send(code, out)
 
 
+def start_isolated(machine, args, step):
+    """Start an agent in a worktree of its own: made now, set up with the commands the person approved there. Returns (status, body)."""
+    step("making its own worktree (a gv/ branch off main)")
+    ok, wt = session_worktree(machine, str(args.get("path") or ""), str(args.get("tool") or ""))
+    if not ok:
+        return 400, {"ok": False, "error": f"no worktree: {wt}"}
+    step(f"worktree {wt}")
+    ready = worktree_setup(machine, wt)
+    said = str(ready.get("say") or "")[:600]
+    if said:
+        step(said)
+    code, out = project_exec("create", machine, {**args, "path": wt, "git": "none"}, progress=step)
+    if isinstance(out.get("result"), dict):
+        out["result"]["worktree"] = wt
+        if said and ready.get("state") != "ok":
+            out["result"]["warnings"] = [said, *(out["result"].get("warnings") or [])]
+    return code, out
+
+
 def _project_start(self, body, what="create"):
     """Start creating a project in the background and return a job to poll, so the page can show what is happening."""
     machine = str(body.get("machine") or "")
@@ -6020,23 +6106,7 @@ def _project_start(self, body, what="create"):
 
     def run():
         step = lambda m: job["steps"].append({"t": round(time.time() - job["t0"], 1), "msg": m})
-        if isolated:
-            step("making its own worktree (a gv/ branch off main)")
-            ok, wt = session_worktree(machine, str(args.get("path") or ""), str(args.get("tool") or ""))
-            if not ok:
-                job.update(done=True, ok=False, error=f"no worktree: {wt}")
-                return
-            args.update(path=wt, git="none")
-            step(f"worktree {wt}")
-            ready = worktree_setup(machine, wt)
-            said = str(ready.get("say") or "")[:600]
-            if said:
-                step(said)
-        code, out = project_exec(what, machine, args, progress=step)
-        if isolated and isinstance(out.get("result"), dict):
-            out["result"]["worktree"] = args["path"]
-            if said and ready.get("state") != "ok":
-                out["result"]["warnings"] = [said, *(out["result"].get("warnings") or [])]
+        code, out = start_isolated(machine, args, step) if isolated else project_exec(what, machine, args, progress=step)
         job.update(done=True, ok=bool(out.get("ok")), result=out.get("result"), error=out.get("error"))
     threading.Thread(target=run, daemon=True).start()
     return self._send(200, {"ok": True, "job": jid})
@@ -6057,7 +6127,7 @@ def worktree_setup(machine, wt):
 def session_worktree(machine, path, tool):
     """An isolated session's checkout on MACHINE (this hub or a reporter with --allow-create). Returns (ok, path or reason)."""
     if not machine or machine == gitview.machine_name():
-        top = gitview.toplevel(path)
+        top = gitview.toplevel(os.path.expanduser(path))     # the git panel shortens the home folder
         return gitview.session_worktree(top, tool) if top else (False, "not a git repository")
     if machine in starts.RELAY_MACHINES:
         return False, starts.relay_why(machine)

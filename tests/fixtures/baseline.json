@@ -79,6 +79,7 @@
    "toolinfo.py",
    "toolusage.py",
    "transcripts.py",
+   "tries.py",
    "undo.py",
    "webpush.py",
    "wtsetup.py"

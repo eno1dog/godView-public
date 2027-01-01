@@ -3922,6 +3922,7 @@ class App:
                 "/git push       push the current branch, never forced (asks first)",
                 "/git branches   agent branches: read, merge into main (no push), open a pull request or set aside",
                 "/git issues     open issues on GitHub: read one, start an agent on it in its own copy",
+                "/git compare    one task to several agents, each in its own copy; compare them and keep one",
                 "",
                 "diff, log, commit, pull, push and branches use the highlighted session's repo, or ask which repo."]
 
@@ -4051,7 +4052,7 @@ class App:
             return self.pager("/git", self.GIT_HELP)
         if sub == "status":
             return self.do_git()
-        if sub and sub not in ("diff", "log", "commit", "pull", "push", "branches", "branch", "issues"):
+        if sub and sub not in ("diff", "log", "commit", "pull", "push", "branches", "branch", "issues", "compare"):
             self.msg = f"/git {sub}? try /git help"
             return
         try:
@@ -4068,7 +4069,8 @@ class App:
         if not sub:
             acts = [("diff", "what isn't committed yet"), ("log", "history; Enter shows a commit"), ("commit", "commit everything (asks for a message)"),
                     ("pull", "fast-forward only"), ("push", "push the current branch (never forced)"), ("branches", "agent branches: read, merge, pull request or set aside"),
-                    ("issues", "on GitHub: read one, start an agent on it")]
+                    ("issues", "on GitHub: read one, start an agent on it"),
+                    ("compare", "one task to several agents, then keep one")]
             a, _ = self.pick(f"/git · {repo['name']} ({short(self.cfg, repo['machine'])}) · {repo.get('branch', '')}", acts, lambda a: f"{a[0]:<10} {a[1]}")
             if not a:
                 return
@@ -4176,6 +4178,75 @@ class App:
             self.msg = "opened " + d["url"]
         except HubError as e:
             self.msg = f"pull request: {e}"
+
+    def git_compare(self, repo, task=""):
+        """One task to several agents, each in its own worktree; then look at what each did, merge one and set the others aside."""
+        machine, path = repo["machine"], repo["path"]
+        try:
+            rounds = [x for x in self.hub.get("/api/tries")["rounds"] if (x["machine"] or self.hub_name) == machine and x["path"] == path]
+            new = {"new": True}
+            x, _ = (new, None) if task or not rounds else self.pick(
+                f"/git compare · {repo['name']}", [new] + rounds,
+                lambda x: "+ a new task" if x is new else f"{x['task'].splitlines()[0][:52]:<52} {', '.join(t['tool'] for t in x['tries'])}{'' if x['kept'] is None else ' · kept ' + x['tries'][x['kept']]['tool']}")
+            if x is new:
+                return self.compare_start(repo, task)
+            if x:
+                self.compare_round(repo, x["id"])
+        except HubError as e:
+            self.msg = f"compare: {e}"
+
+    def compare_start(self, repo, task):
+        machine = repo["machine"]
+        tools = (self.machine_rec(machine) or {}).get("tools") or {}
+        have = [t for t in agents.startable() if t != "shell" and (tools.get(t) or {}).get("installed")]
+        if not have:
+            self.msg = f"no agents are installed on {short(self.cfg, machine)}"
+            return
+        task = task or self.ask_line(f"one task for several agents in {repo['name']}: ")
+        if not (task or "").strip():
+            return
+        who = (self.ask_line(f"which ones? 2 to 4, the same twice is fine ({', '.join(have)}): ") or "").replace(",", " ").split()
+        odd = [w for w in who if w not in have]
+        if odd or not 2 <= len(who) <= 4:
+            self.msg = f"not started: {odd[0]} is not installed there" if odd else "not started: 2 to 4 agents"
+            return
+        self.hub.post("/api/tries", {"op": "start", **self._git_args(repo), "task": task, "who": who})
+        self.msg = f"starting {' and '.join(who)}, each in its own copy · /git compare shows them"
+
+    def compare_round(self, repo, rid):
+        """One comparison: Enter on a try reads its changes, then offers to keep it."""
+        x = next((x for x in self.hub.get("/api/tries")["rounds"] if x["id"] == rid), None)
+        if not x:
+            return
+        others = {"aside": True}
+        rows = list(enumerate(x["tries"]))
+        left = x["kept"] is not None and any(n != x["kept"] and t["branch"] and t["state"] != "aside" for n, t in rows)
+
+        def label(row):
+            if row is others:
+                return "set the others aside (branches kept, their folders removed)"
+            n, t = row
+            state = "kept" if x["kept"] == n else {"aside": "set aside", "failed": "did not start", "starting": "starting"}.get(t["state"]) or \
+                next((r["status"] for r in self.rows if r["id"] == t["pane"]), "closed")
+            return f"{t['tool']:<10} {state:<13} {t['branch'] or t['said'][:60]}"
+        row, _ = self.pick(x["task"].splitlines()[0][:70], rows + ([others] if left else []), label)
+        if row is None:
+            return
+        if row is others:
+            if self.confirm_card("set the others aside", ["renamed set-aside/…, nothing lost · their worktree folders are removed", "one that still works, or didn't commit, stays"]):
+                d = self.hub.post("/api/tries", {"op": "aside", "id": rid}, timeout=180)
+                self.msg = "not set aside: " + " · ".join(d["left"]) if d.get("left") else "set the others aside"
+            return
+        n, t = row
+        if not t["branch"] or t["state"] == "aside":
+            self.msg = t["said"] or "nothing to read"
+            return
+        d = self.hub.get("/api/git/branch?" + urllib.parse.urlencode({**self._git_args(repo), "branch": t["branch"]}))
+        self.show_diff_text(f"{t['tool']} · {t['branch']} · esc goes on", d.get("text") or "")
+        if x["kept"] is None and self.confirm_card("keep this one?", [f"merge {t['branch']} into the main branch of {repo['name']} ({short(self.cfg, repo['machine'])})",
+                                                                     "a merge commit · not pushed · the others stay until you set them aside"]):
+            d = self.hub.post("/api/tries", {"op": "keep", "id": rid, "n": n}, timeout=120)
+            self.msg = d.get("message") or "merged"
 
     def git_issues(self, repo, _=""):
         """Open issues of a repo: read one whole, then start an agent on it in its own worktree."""

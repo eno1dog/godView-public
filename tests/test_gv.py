@@ -1064,3 +1064,64 @@ def test_health_shows_lagging_stale_and_view_only_and_the_machines_panel_matches
     assert "● studio" in by["studio"] and "view only" in by["studio"]
     assert "◐ slow" in by["slow"] and "lagging · last report 45s ago" in by["slow"]
     assert "✕ gone" in by["gone"] and "stale · not reporting for 3m" in by["gone"]
+
+
+class _WorkHub:
+    """A hub with one issue and one comparison."""
+    def __init__(self):
+        self.posts = []
+        t = {"tool": "claude", "state": "started", "said": "", "pane": "studio/w1:p1", "branch": "gv/claude-1"}
+        self.round = {"id": "t1", "t": 0, "machine": "studio", "path": "/w/shop", "task": "Fix it", "kept": None, "tries": [t, {**t, "tool": "codex", "branch": "gv/codex-1"}]}
+
+    def get(self, path, **k):
+        return {"rounds": [self.round]} if path == "/api/tries" else {"ok": True, "text": "+new"}
+
+    def post(self, path, body, timeout=0):
+        self.posts.append((path, body))
+        return {"/api/git/issue_list": {"ok": True, "repo": "sam/shop", "issues": [{"number": 12, "title": "Broken", "author": "kim"}]},
+                "/api/git/issue_read": {"ok": True, "number": 12, "title": "Broken", "prompt": "Work on it\n> Broken"}}.get(path, {"ok": True, "left": ["codex: still working"]})
+
+
+def _work_app(picks, **answers):
+    app, seen = _rules_app(hub=_WorkHub()), []
+    app._git_args = lambda r: {"machine": r["machine"], "path": r["path"]}
+    app.machine_rec = lambda m: {"tools": {"claude": {"installed": True}, "codex": {"installed": True}, "gemini": {"installed": False}}}
+    app.hub_name, app.rows, left = "hub", [], list(picks)
+    app.pick = lambda title, rows, label, **k: (seen.extend(label(r) for r in rows), (rows[left.pop(0)] if left[0] is not None else None, None))[1]
+    app.pager = lambda title, lines, **k: seen.extend(lines)
+    app.show_diff_text = lambda title, text: seen.append(text)
+    app.confirm_card = lambda *a, **k: answers.get("yes", False)
+    app.ask_line = lambda prompt, initial="": answers["said"].pop(0)
+    app._start = lambda body, tool, machine, then, label="": app.hub.posts.append(("start", body))
+    return app, seen
+
+
+def test_an_issue_is_read_before_an_agent_starts_on_it():
+    repo = {"machine": "studio", "path": "/w/shop", "name": "shop"}
+    app, seen = _work_app([0, None])
+    gv.App.git_issues(app, repo)
+    assert "> Broken" in seen and app.msg == "nothing was started" and all(p[0] != "start" for p in app.hub.posts) and "gemini" not in seen
+    app, seen = _work_app([0, 1])
+    gv.App.git_issues(app, repo)
+    body = app.hub.posts[-1][1]
+    assert body["isolated"] is True and body["tool"] == "codex" and body["prompt"] == "Work on it\n> Broken" and body["path"] == "/w/shop"
+
+
+def test_comparing_agents_starts_shows_and_keeps():
+    repo = {"machine": "studio", "path": "/w/shop", "name": "shop"}
+    app, _ = _work_app([0], said=["Fix it", "claude, codex"])
+    app.compare_start = lambda *a: gv.App.compare_start(app, *a)
+    gv.App.git_compare(app, repo)
+    assert app.hub.posts == [("/api/tries", {"op": "start", "machine": "studio", "path": "/w/shop", "task": "Fix it", "who": ["claude", "codex"]})]
+    for who in ("claude", "claude gemini", ""):
+        app, _ = _work_app([0], said=["Fix it", who])
+        gv.App.compare_start(app, repo, "")
+        assert app.hub.posts == [] and "not started" in app.msg
+    for yes in (False, True):
+        app, seen = _work_app([1], yes=yes)
+        gv.App.compare_round(app, repo, "t1")
+        assert "+new" in seen and app.hub.posts == ([("/api/tries", {"op": "keep", "id": "t1", "n": 1})] if yes else [])
+    app, seen = _work_app([2], yes=True)
+    app.hub.round["kept"] = 0
+    gv.App.compare_round(app, repo, "t1")
+    assert app.hub.posts == [("/api/tries", {"op": "aside", "id": "t1"})] and "still working" in app.msg
