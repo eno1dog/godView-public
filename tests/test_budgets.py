@@ -1,4 +1,5 @@
 """A time limit for one agent: counts only its work, only for its chat, and stops it once."""
+import inspect
 import sys
 from pathlib import Path
 
@@ -39,14 +40,15 @@ def test_only_work_in_its_own_chat_counts():
         b.set("p", 60, "")
 
 
-def test_it_is_stopped_told_once_and_never_on_a_question(monkeypatch):
+def test_it_is_stopped_told_once_and_never_on_a_question(monkeypatch, tmp_path):
     b, sent, told = budgets.Budgets(), [], []
     monkeypatch.setattr(server, "BUDGETS", b)
     monkeypatch.setattr(server, "MACHINES", {})
-    monkeypatch.setattr(server, "audit", lambda *a, **k: None)
+    monkeypatch.setattr(server, "AUDIT_FILE", tmp_path / "actions.log")                 # the real log, so a wrong call can't hide
+    takes = inspect.signature(server.PUSH.notify_event)
     monkeypatch.setattr(server, "local_pane", lambda p: {"agent": "claude"})
     monkeypatch.setattr(server, "herdr", lambda *a, **k: (sent.append(a) or True, ""))
-    monkeypatch.setattr(server.PUSH, "notify_event", lambda *a, **k: told.append((a, k["detail"])))
+    monkeypatch.setattr(server.PUSH, "notify_event", lambda *a, **k: takes.bind(*a, **k) and told.append((a, k["detail"])))
     status = ["blocked"]
     monkeypatch.setattr(server, "_pane_status", lambda k: status[0])
     b.set("w1:p1", 5, "s1", now=0.1)
@@ -57,6 +59,7 @@ def test_it_is_stopped_told_once_and_never_on_a_question(monkeypatch):
     server.budget_tick(360, {"w1:p1": W})
     server.budget_tick(390, {"w1:p1": W})
     assert sent == [("pane", "send-keys", "w1:p1", "esc")] and told == [(("stuck", "w1:p1"), "Stopped at your limit of 5 minutes")]
+    assert '"limit_reached"' in (tmp_path / "actions.log").read_text()
     p = webpush.event_payload("stuck", "w1:p1", name="shop", detail="Stopped at your limit of 5 minutes")
     assert (p["title"], p["body"]) == ("Stopped at its limit", "shop") and webpush.event_payload("stuck", "w1:p1", name="shop")["title"] == "May be stuck"
 
