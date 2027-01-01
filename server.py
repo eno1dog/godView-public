@@ -1330,7 +1330,7 @@ def budget_tick(now=None, rows=None, stop=None):
             continue
         minutes = BUDGETS.d[key]["minutes"]
         BUDGETS.stopped(key, now)
-        audit("limit_reached", {"pane": key, "minutes": minutes})
+        audit_system("limit_reached", {"pane": key, "minutes": minutes}, actor="limit")
         SHARED.touch()
         PUSH.notify_event("stuck", key, name=NAMED.view().get(key) or "", workspace=os.path.basename(rows[key][1]), machine=machine or gitview.machine_name(),
                           detail=f"Stopped at your limit of {minutes} minutes", now=now)
