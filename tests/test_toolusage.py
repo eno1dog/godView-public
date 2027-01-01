@@ -52,7 +52,7 @@ def test_missing_or_broken_records_never_raise_and_unchanged_files_are_not_rerea
     monkeypatch.setattr(toolusage, "_claude_file", lambda p: calls.append(p) or real(p))
     toolusage._CACHE.clear()
     toolusage.summarize(tmp_path); toolusage.summarize(tmp_path)
-    assert len(calls) == 1
+    assert len([p for p in calls if tmp_path in p.parents]) == 1      # another test's thread may still be counting this computer's own files
 
 
 def test_past_sessions_find_claude_and_plain_codex_sessions_with_titles_and_skip_running_ones(tmp_path):
