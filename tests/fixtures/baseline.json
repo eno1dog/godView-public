@@ -80,7 +80,8 @@
    "toolusage.py",
    "transcripts.py",
    "undo.py",
-   "webpush.py"
+   "webpush.py",
+   "wtsetup.py"
   ],
   "reporter": [
    "agent_scan.py",
@@ -118,7 +119,8 @@
    "toolinfo.py",
    "toolusage.py",
    "transcripts.py",
-   "undo.py"
+   "undo.py",
+   "wtsetup.py"
   ],
   "runner": [
    "agent_scan.py",
@@ -161,7 +163,8 @@
    "toolinfo.py",
    "toolusage.py",
    "transcripts.py",
-   "undo.py"
+   "undo.py",
+   "wtsetup.py"
   ]
  },
  "digest": {

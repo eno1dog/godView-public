@@ -59,6 +59,7 @@ import projects  # noqa: E402
 import chatsearch  # noqa: E402
 import pulls  # noqa: E402
 import ghwork  # noqa: E402
+import wtsetup  # noqa: E402
 import limits
 import running
 import files
@@ -6027,12 +6028,30 @@ def _project_start(self, body, what="create"):
                 return
             args.update(path=wt, git="none")
             step(f"worktree {wt}")
+            ready = worktree_setup(machine, wt)
+            said = str(ready.get("say") or "")[:600]
+            if said:
+                step(said)
         code, out = project_exec(what, machine, args, progress=step)
         if isolated and isinstance(out.get("result"), dict):
             out["result"]["worktree"] = args["path"]
+            if said and ready.get("state") != "ok":
+                out["result"]["warnings"] = [said, *(out["result"].get("warnings") or [])]
         job.update(done=True, ok=bool(out.get("ok")), result=out.get("result"), error=out.get("error"))
     threading.Thread(target=run, daemon=True).start()
     return self._send(200, {"ok": True, "job": jid})
+
+
+def worktree_setup(machine, wt):
+    """Run a new worktree's approved setup commands there. {"state", "say"}; an older reporter has none."""
+    if not machine or machine == gitview.machine_name():
+        return wtsetup.begin(wt)
+    ok, said = remote_op(machine, "worktree_setup", {"path": wt}, wait=wtsetup.WAIT_S + 30)
+    try:
+        d = json.loads(said) if ok else {}
+        return d if isinstance(d, dict) else {}
+    except ValueError:
+        return {}
 
 
 def session_worktree(machine, path, tool):

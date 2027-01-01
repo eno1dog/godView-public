@@ -35,6 +35,7 @@ import groups
 import servicestatus
 import sites
 import undo
+import wtsetup
 import prompts
 import running
 import toolinfo
@@ -1297,6 +1298,10 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
             if args.get("kind") == "session":                                           # an isolated session (gv N): gv/<tool>-<time> under ~/gv-worktrees
                 return gitview.session_worktree(top, str(args.get("tool") or ""))
             return gitview.add_worktree(top, str(args.get("branch") or ""), str(args.get("name") or ""))
+        if op == "worktree_setup":                                                      # the setup commands a person approved here, in a worktree that was just made
+            if not allow_create:
+                return False, "creating projects is not enabled on that computer (start its reporter with --allow-create)"
+            return True, json.dumps(wtsetup.begin(str(args.get("path") or "")))
         pane = str(args["pane"])
     except (KeyError, TypeError):
         return False, "bad command"
