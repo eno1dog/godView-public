@@ -25,6 +25,7 @@ import hwstats
 import asks
 import herdr_cli
 import opencode_scan
+import otherchats
 import transcripts
 import previews
 import pulls
@@ -167,6 +168,10 @@ def mark_waiting(snap, read=None, now=None):
         for a in snap.get("agents") or [] if now_is else ():
             a["agent_status"] = now_is.get(a.get("pane_id"), a.get("agent_status"))
     except Exception:                                           # herdr's own word stands
+        pass
+    try:
+        otherchats.on_screen(otherchats.pi_id(snap.get("panes") or []), lambda pane: _pane_procs(pane)["pids"])
+    except Exception:                                           # no chat is shown then
         pass
     waiting = set()
     for p in snap.get("panes") or []:
@@ -1258,7 +1263,7 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
             a = args if isinstance(args, dict) else {}
             tool, sid, cwd = str(a.get("tool") or ""), str(a.get("session") or ""), str(a.get("cwd") or "")
             home_ = os.path.realpath(os.path.expanduser("~"))
-            if tool not in agents.FULL or not transcripts.SAFE_ID.match(sid):
+            if tool not in agents.CHATS or not transcripts.SAFE_ID.match(sid):
                 return False, "bad session"
             if cwd and not (os.path.realpath(cwd) == home_ or os.path.realpath(cwd).startswith(home_ + os.sep)):
                 return False, "not a folder under the home folder"

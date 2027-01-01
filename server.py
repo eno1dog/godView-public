@@ -3705,7 +3705,7 @@ def chat_view(q):
     before = int(one("before")) if one("before").isdecimal() else None
     if one("session"):
         tool, sid = one("tool"), one("session")
-        if tool not in kinds.FULL or not transcripts.SAFE_ID.match(sid):
+        if tool not in kinds.CHATS or not transcripts.SAFE_ID.match(sid):
             return 400, {"error": "bad session"}
         far = one("machine")
         if far and far != gitview.machine_name():                       # a past session on a reporter (resume picker → another agent)

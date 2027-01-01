@@ -1,0 +1,164 @@
+"""The chats of Antigravity, Copilot and Pi, from the files they keep themselves. Standard library only, and only ever read.
+
+Each tool needs three things here: the file of a chat id, what a line in it means, and which chat a terminal shows. The last one is never
+guessed from the folder or the time, because two agents in one folder would then show each other's chats:
+    agy      holds presence/<chat id>.lock open for exactly the chat on its screen, also after /clear (seen with agy 1.5.26 on macOS)
+    pi       tells herdr, when herdr's own Pi extension is installed
+    copilot  names its process in the chat's folder, inuse.<pid>.lock. NOT yet seen with the real program: without that file there is no chat
+"""
+import os
+import re
+import subprocess
+import time
+from pathlib import Path
+
+from transcripts import SAFE_ID, TEXT_MAX, _label, _ms, _whole, redact
+
+TOOLS = ("agy", "copilot", "pi")
+AGY = Path(".gemini") / "antigravity-cli"
+COPILOT = Path(".copilot") / "session-state"
+PI = Path(".pi") / "agent" / "sessions"
+ASKED = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.S)
+
+
+def _home(home):
+    return Path(home) if home else Path.home()
+
+
+def file(tool, sid, home=None):
+    """The file of one chat, or None. Without an id there is no chat: never the newest one instead."""
+    if not isinstance(sid, str) or not SAFE_ID.match(sid) or ".." in sid:
+        return None
+    if tool == "agy":
+        f = _home(home) / AGY / "brain" / sid / ".system_generated" / "logs" / "transcript_full.jsonl"
+    elif tool == "copilot":
+        f = _home(home) / COPILOT / sid / "events.jsonl"
+    elif tool == "pi":
+        try:
+            f = next((_home(home) / PI).glob(f"*/*_{sid}.jsonl"), None)
+        except OSError:
+            f = None
+    else:
+        f = None
+    return f if f and f.is_file() else None
+
+
+# ---------- what a line means: [(key, role, time, item)], as in transcripts.py
+def _text(s):
+    return {"t": "text", "text": redact(s.strip())[:TEXT_MAX]}
+
+
+def _step(name, label, call=None):
+    """label: the step's input in the words _label knows (command, path, query), so it is cut and cleaned like every other tool's."""
+    return {"t": "tool", "name": str(name or "tool")[:40], "summary": _label(label), **_whole(label), **({"_call": str(call)} if call else {})}
+
+
+def _agy(r):
+    tm, said = _ms(r.get("created_at")), r.get("content")
+    if r.get("type") == "USER_INPUT" and isinstance(said, str):
+        hit = ASKED.search(said)                             # the rest of it is what the tool itself adds
+        return [(r.get("step_index"), "user", tm, _text(hit[1]))] if hit and hit[1] else []
+    if r.get("type") != "PLANNER_RESPONSE":
+        return []                                            # what a step printed: never shown
+    out = [("turn", "assistant", tm, _text(said))] if isinstance(said, str) and said.strip() else []
+    for c in r.get("tool_calls") or []:
+        if isinstance(c, dict):
+            a = c.get("args") if isinstance(c.get("args"), dict) else {}
+            label = {"command": a["CommandLine"]} if a.get("CommandLine") else {"path": a["Path"]} if a.get("Path") else {"query": a.get("query")}
+            out.append(("turn", "assistant", tm, _step(c.get("name"), label)))        # how it ended isn't tied to the step in this file, so it isn't claimed
+    return out
+
+
+def _copilot(r):
+    d, tm = r.get("data") if isinstance(r.get("data"), dict) else {}, _ms(r.get("timestamp"))
+    said = d.get("content")
+    if r.get("type") in ("user.message", "assistant.message") and isinstance(said, str) and said.strip():
+        user = r["type"] == "user.message"
+        return [(r.get("id") if user else "turn", "user" if user else "assistant", tm, _text(said))]
+    if r.get("type") == "tool.execution_start":
+        return [("turn", "assistant", tm, _step(d.get("toolName"), d.get("arguments"), d.get("toolCallId")))]
+    if r.get("type") == "tool.execution_complete" and d.get("toolCallId") and isinstance(d.get("success"), bool):
+        code = (d.get("shellExecution") or {}).get("exitCode") if isinstance(d.get("shellExecution"), dict) else None
+        return [(None, "ended", tm, {"t": "ended", "call": str(d["toolCallId"]), "bad": not d["success"] or bool(code)})]
+    return []
+
+
+def _pi(r):
+    m, tm = r.get("message") if isinstance(r.get("message"), dict) else {}, _ms(r.get("timestamp"))
+    if r.get("type") != "message":
+        return []
+    if m.get("role") == "toolResult":
+        return [(None, "ended", tm, {"t": "ended", "call": str(m["toolCallId"]), "bad": m["isError"]})] if m.get("toolCallId") and isinstance(m.get("isError"), bool) else []
+    if m.get("role") not in ("user", "assistant"):
+        return []
+    body, key, out = m.get("content"), r.get("id") if m["role"] == "user" else "turn", []
+    for x in [{"type": "text", "text": body}] if isinstance(body, str) else body or []:
+        if isinstance(x, dict) and x.get("type") == "text" and str(x.get("text") or "").strip():
+            out.append((key, m["role"], tm, _text(str(x["text"]))))
+        elif isinstance(x, dict) and x.get("type") == "toolCall":
+            out.append((key, "assistant", tm, _step(x.get("name"), x.get("arguments"), x.get("id"))))
+    return out
+
+
+PARSERS = {"agy": _agy, "copilot": _copilot, "pi": _pi}
+
+
+# ---------- which chat a terminal shows
+def _open_files(pid):
+    """The files a process holds open, or None when that can't be read."""
+    try:
+        return [os.readlink(f"/proc/{int(pid)}/fd/{n}") for n in os.listdir(f"/proc/{int(pid)}/fd")]
+    except OSError:
+        if os.path.isdir("/proc/self"):
+            return None
+    for lsof in ("lsof", "/usr/sbin/lsof"):                  # a service often has no /usr/sbin on its PATH
+        try:
+            out = subprocess.run([lsof, "-p", str(int(pid)), "-Fn"], capture_output=True, text=True, timeout=5).stdout
+            return [x[1:] for x in out.splitlines() if x.startswith("n/")]
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return None
+
+
+def _shown(tool, pids, home, open_files):
+    if tool == "agy":
+        where = os.path.realpath(_home(home) / AGY / "presence") + os.sep
+        ids = {os.path.basename(f)[:-5] for pid in pids for f in open_files(pid) or [] if f.startswith(where) and f.endswith(".lock")}
+    elif tool == "copilot":
+        try:
+            ids = {f.parent.name for pid in pids for f in (_home(home) / COPILOT).glob(f"*/inuse.{int(pid)}.lock")}
+        except OSError:
+            ids = set()
+    else:
+        ids = set()
+    ids = {i for i in ids if SAFE_ID.match(i)}
+    return ids.pop() if len(ids) == 1 else None
+
+
+SEEN = {}                                                    # pane -> (until, pids, chat): asked again after a moment
+AGAIN_S = 3
+
+
+def on_screen(panes, pids_of, home=None, open_files=_open_files, now=None):
+    """Put the chat each Antigravity and Copilot terminal shows in its record. Can't tell: the record stays without one."""
+    now = now or time.time()
+    for p in panes:
+        tool, pane = (p.get("agent"), p.get("pane_id")) if isinstance(p, dict) else (None, None)
+        if tool not in ("agy", "copilot") or not pane or (p.get("agent_session") or {}).get("value"):
+            continue
+        hit = SEEN.get(pane)
+        if not hit or hit[0] < now or hit[1] != tool:
+            hit = SEEN[pane] = (now + AGAIN_S, tool, _shown(tool, pids_of(pane) or [], home, open_files))
+        if hit[2]:
+            p["agent_session"] = {"agent": tool, "kind": "id", "value": hit[2]}
+    return panes
+
+
+def pi_id(panes):
+    """herdr's Pi extension may give the chat's file instead of its id."""
+    for p in panes:
+        s = p.get("agent_session") if isinstance(p, dict) and p.get("agent") == "pi" else None
+        m = re.search(r"_([A-Za-z0-9-]{8,80})\.jsonl$", str((s or {}).get("value") or ""))
+        if m:
+            p["agent_session"] = {**s, "kind": "id", "value": m[1]}
+    return panes

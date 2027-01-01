@@ -2775,9 +2775,11 @@ function chatUrl(p,since){
   if(d&&d.session)return '/api/chat?tool='+encodeURIComponent(d.tool||p.agent)+'&session='+encodeURIComponent(d.session)+'&cwd='+encodeURIComponent(d.cwd||p.cwd||'')+(since!=null?'&since='+since:'');
   return '/api/chat?pane='+encodeURIComponent(p.pane_id)+(since!=null?'&since='+since:'');
 }
-function chatOpen(paneId){
+const MORECHATS=['agy','copilot','pi'];
+function chatOpen(paneId,sure){
   const p=S.panes.find(x=>x.pane_id===paneId);if(!p){toast('no such agent');return}
-  if(isShell(p)||(!['claude','codex','opencode','hermes'].includes(p.agent)&&canTerm(p))){termOpen(paneId);return}      // no conversation to read: its terminal
+  if(isShell(p)||(!['claude','codex','opencode','hermes',...MORECHATS].includes(p.agent)&&canTerm(p))){termOpen(paneId);return}      // no conversation to read: its terminal
+  if(MORECHATS.includes(p.agent)&&canTerm(p)&&!sure){j('/api/chat?pane='+encodeURIComponent(paneId)).then(d=>d&&d.messages?chatOpen(paneId,true):termOpen(paneId));return}      // read only when it is sure which chat is there
   Object.assign(CHAT,{on:true,pane:paneId,session:null,next:null,msgs:[],pend:[],err:'',more:false});
   const ci=$('#chat-in'),dd=draftFor(paneId);ci.value=dd.text;ci.placeholder=(dd.by&&!dd.pending?'draft from '+draftByLabel(dd.by)+' · ':'')+'message  (Enter sends · Shift+Enter newline · Esc closes)';ci.style.height='';if(ci.value)chatGrow();
   $('#chat').classList.add('on');$('#chat-log').innerHTML='<div class="cwk">reading the conversation<i>▌</i></div>';$('#chat-e').textContent='';

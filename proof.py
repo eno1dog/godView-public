@@ -5,8 +5,8 @@ hidden by a pipe or a command after it, or wasn't written down), it says so inst
 """
 import re
 
-EDITS = {"edit", "write", "multiedit", "notebookedit", "apply_patch", "patch"}
-SHELLS = {"bash", "shell", "exec_command", "local_shell", "exec", "shell_command"}
+EDITS = {"edit", "write", "multiedit", "notebookedit", "apply_patch", "patch", "write_file", "edit_file", "create"}
+SHELLS = {"bash", "shell", "exec_command", "local_shell", "exec", "shell_command", "run_command"}
 _START = r"(?:^|&&|;|\|\||\(|\bthen\b)\s*(?:[A-Z_][A-Z0-9_]*=\S*\s+)*(?:(?:uv|poetry|pipenv|pdm) run\s+|npx\s+|bunx\s+|timeout \S+\s+|time\s+)*"
 TESTS = re.compile(_START + r"(?:\S*/)?(?:pytest\b|python[\d.]* -m (?:pytest|unittest)\b|tox\b|nox\b|(?:npm|pnpm|yarn|bun) (?:run )?(?:test|t)\b|node --test\b|(?:vitest|jest|mocha|playwright test)\b"
                    r"|go test\b|cargo (?:test|nextest)\b|swift test\b|xcodebuild\b[^|;&]*\btest\b|(?:make|just) (?:test|check)\b|(?:\./)?gradlew? [^|;&]*\btest\b|mvn [^|;&]*\b(?:test|verify)\b"

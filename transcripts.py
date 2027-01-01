@@ -511,10 +511,11 @@ def read(tool, session_id, cwd, since=None, home=None, before=None):
     since=None: the last KEEP messages. since=<offset>: only messages appended after that byte offset.
     before=<the `at` of a message>: the KEEP messages before that one.
     """
-    parse = PARSERS.get(tool)
+    import otherchats                                     # it uses this module
+    parse = PARSERS.get(tool) or otherchats.PARSERS.get(tool)
     if not parse:
         return {"error": f"no transcript reader for {tool or 'this terminal'}", "tool": tool}
-    f = claude_file(session_id, cwd, home) if tool == "claude" else codex_file(session_id, cwd, home)
+    f = claude_file(session_id, cwd, home) if tool == "claude" else codex_file(session_id, cwd, home) if tool == "codex" else otherchats.file(tool, session_id, home)
     if not f:
         return {"error": "transcript not found yet", "tool": tool}
     try:

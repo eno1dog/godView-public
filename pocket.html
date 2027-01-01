@@ -537,7 +537,7 @@ const GLY={blocked:'▲',working:'●',idle:'○',done:'◇',unknown:'·'};
 // tools whose chat God View can't read (agents.py has the list): their screen, keys and messages, but no conversation and no Allow
 const OTHERTOOLS={gemini:'Gemini CLI',cursor:'Cursor Agent',copilot:'GitHub Copilot',pi:'Pi',amp:'Amp',droid:'Droid',qwen:'Qwen Code',grok:'Grok Build',kimi:'Kimi',kiro:'Kiro',cline:'Cline',kilo:'Kilo',devin:'Devin',agy:'Antigravity',omp:'Oh My Pi',mastracode:'Mastra Code',qodercli:'Qoder',letta:'Letta Code',maki:'Maki',muse:'Muse Code'};
 const AGENT_TOOLS=['claude','codex','opencode','hermes',...Object.keys(OTHERTOOLS)];
-const noChat=a=>!!a&&!!OTHERTOOLS[a.tool];
+const noChat=a=>!!a&&!!OTHERTOOLS[a.tool]&&!(['agy','copilot','pi'].includes(a.tool)&&a.session);      // those three keep files the hub can read, when it is sure which chat is on the screen
 const toolName=t=>TOOLNAME[t]||OTHERTOOLS[t]||t;
 const READY_MAX=12*3600;
 const WRAP_UP="Let's wrap up for now. Please: 1) add a dated entry at the top of PROGRESS.md (make it if it's missing): what you did, what's left, anything I should know; 2) update BACKLOG.md: finished items to Done, the next step at the top of Now; 3) commit your work with a clear message (do not push); 4) then stop, and tell me in two lines where things stand.";
