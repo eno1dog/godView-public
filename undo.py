@@ -136,14 +136,14 @@ class Undo:
         return {"message": d["message"], "effect": d["effect"], "warning": d["warning"], "code": any(o == "Restore code and conversation" for o, _ in d["options"]), "sign": _sign(d)}
 
     def empty(self):
-        """The old message is back in the input line: take it out. Raises Trouble if it is still there afterwards."""
+        """It went back, and the old message is in the input line: take it out. Raises Trouble if that can't be seen to have worked."""
         self.until(lambda s: bool(self.input(s)), 3)
         for _ in range(3 if self.tool == "claude" else 40):
-            now = self.input(self.screen() or "")
+            now = self.until(lambda s: self.input(s), 2)           # a screen being redrawn has no input line for a moment
             if now == "":
                 return True
             if now is None:
-                raise Trouble("its input line can't be seen, so nothing was done: look at its terminal")
+                raise Trouble("it went back, but its input line can't be seen: look at its terminal")
             if self.tool == "claude":
                 self.keys("esc", "esc")
                 self.sleep(0.6)
@@ -155,7 +155,7 @@ class Undo:
                 self.sleep(0.1)
         if self.input(self.screen() or "") == "":
             return True
-        raise Trouble("the old message is still in its input line: look at its terminal")
+        raise Trouble("it went back, but the old message is still in its input line: look at its terminal")
 
     def do(self, sign, code=True):
         if self.tool == "opencode":

@@ -55,3 +55,23 @@ def test_budget_stop_rechecks_working_before_every_escape(monkeypatch):
     sent.clear()
     monkeypatch.setattr(server, "_pane_status", lambda key: "blocked")
     assert server.budget_stop("w1:p1", "opencode") is False and sent == []
+
+
+def test_undo_never_says_nothing_was_done_after_it_went_back():
+    class Redrawn(OpenCode):
+        """Its input line can't be read for a few looks after going back."""
+        blind = 0
+
+        def screen(self):
+            if self.undone and self.blind:
+                self.blind -= 1
+                return "redrawing"
+            return super().screen()
+
+    short = Redrawn()
+    short.blind = 3
+    assert go(short, "opencode", tool="opencode")[0] and short.undone == 1
+    gone = Redrawn()
+    gone.blind = 10_000
+    ok, why = go(gone, "opencode", tool="opencode")
+    assert not ok and "nothing was done" not in why and gone.undone == 1

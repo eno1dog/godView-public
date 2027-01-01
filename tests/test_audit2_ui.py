@@ -13,10 +13,13 @@ def test_past_session_commands_are_shell_quoted_and_previews_guard_view_only_pan
     assert "if(owner&&viewOnly(owner)){toast(viewMsg(owner));return false}" in h
 
 
-def test_polling_pauses_in_a_hidden_tab_and_only_redraws_changed_rows():
+def test_a_hidden_tab_pauses_what_is_only_looked_at_and_still_notifies():
     h = (ROOT / "index.html").read_text()
-    for fn in ("poll", "pollLast", "pollPrompts", "pollSessions", "pollActivity"):
+    for fn in ("pollLast", "pollPrompts", "pollSessions"):
         assert f"async function {fn}() {{\n  if (document.hidden) return;" in h, fn
+    for fn in ("poll", "pollActivity"):                  # the tab's title, and the notification sent only while it is in the background
+        assert "document.hidden" not in h.split(f"async function {fn}() {{", 1)[1].split("fetch(", 1)[0], fn
+    assert "SESS.now = +t[1]" in h                       # a helper that finished stops being shown as working
     assert "document.addEventListener('visibilitychange'" in h
     assert "poll(); pollActivity(); pollSessions(); pollLast(); pollPrompts();" in h
     assert "if (e.dataset.h !== h)" in h and "if (l.textContent !== t)" in h

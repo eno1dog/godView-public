@@ -594,8 +594,7 @@ function updateStatus() {
 }
 
 // ---------- polling ----------
-async function poll() {
-  if (document.hidden) return;
+async function poll() {                                // also in a background tab: its title and icon say who waits
   try {
     const r = await fetch('/api/state');
     if (r.status === 401) { location.reload(); return; }   // the login session ended: show the sign-in page
@@ -643,7 +642,7 @@ async function pollSessions() {
   try {
     const r = await fetch('/api/sessions'); if (!r.ok) return;
     const txt = await r.text(), sig = txt.replace(/"now":\s*\d+/, '');   // now ticks every poll; compare the rest without re-stringifying
-    if (sig === sessSig) return;
+    if (sig === sessSig) { const t = txt.match(/"now":\s*(\d+)/); if (t) SESS.now = +t[1]; return; }      // ages go on counting
     sessSig = sig;
     SESS = JSON.parse(txt);
     if (S && route() === 'home') queueRender();
@@ -1619,8 +1618,7 @@ function notifyEvent(e) {
   if (NOTE.sound && kind === 'blocked') beep();
 }
 
-async function pollActivity() {
-  if (document.hidden) return;
+async function pollActivity() {                        // also in a background tab: that is when it notifies
   try {
     const r = await fetch('/api/activity?since=' + (ACT_READY ? ACT_LAST : 0)); if (!r.ok) return;
     const j = await r.json(); ACT_SKEW = j.now - Date.now() / 1000;
