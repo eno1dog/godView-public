@@ -29,7 +29,7 @@ def pc(tmp_path, monkeypatch):
             has[a[2]] = "current (v10)" if a[1] == "install" else "not installed"
         return True, "herdr 0.9.5" if a[0] == "--version" else ""
     which = lambda n: "/bin/" + n if n in ("claude", "codex", "agy", "herdr") else None      # noqa: E731
-    return type("PC", (), {"home": str(tmp_path), "has": has, "did": did, "kw": {"home": str(tmp_path), "which": staticmethod(which), "herdr": staticmethod(herdr)}})
+    return type("PC", (), {"home": str(tmp_path), "has": has, "did": did, "kw": {"home": str(tmp_path), "which": which, "herdr": herdr}})
 
 
 def test_it_looks_without_touching_anything(pc):
