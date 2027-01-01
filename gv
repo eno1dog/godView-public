@@ -3947,6 +3947,33 @@ class App:
                 self.msg = f"{a['name']} wants to join, number {a['number']}: /add to allow it or not"
             said.add(a["id"])
 
+    def do_joined(self):
+        """/joined: every computer that reports to the hub; pick one to update or remove. Each is asked for by itself."""
+        try:
+            d = self.hub.get("/api/computers")
+            said = {"same": "same version as the hub", "older": "older than the hub", "newer": "newer than the hub"}
+            label = lambda c: (f"{c['name'][:24]:<24} {'reporting' if c['on'] else 'silent ' + ago(d['now'] - c['last']) if c['last'] else 'silent':<14} "            # noqa: E731
+                               f"{said.get(c['compared'], '')}{'' if c['control'] or not c['on'] else ' · the hub only looks'}")
+            c, _ = self.pick(f"Computers that report to {d['hub']} · /add adds one", d["computers"], label)
+            if not c:
+                return
+            name, acts = c["name"], [("remove", "its key stops working for good")]
+            if c["on"] and c["can_update"] and c["compared"] not in ("same", "newer"):
+                acts.insert(0, ("update", "fetch the newer God View there; its agents keep running"))
+            a, _ = self.pick(name, acts, lambda a: f"{a[0]:<8} {a[1]}", query=False)
+            if not a:
+                return
+            lines = (["fetches the newer God View from where its copy was cloned", "never over changes made there; then its reporter restarts, agents keep running"] if a[0] == "update" else
+                     ["its key stops working now and for good, and it leaves every list", "nothing changes there: its agents keep running",
+                      "it can join again with /add, and then gets a new key"])
+            if not self.confirm_card(f"{a[0]} {name}?", lines):
+                self.msg = "nothing was changed"
+                return
+            r = self.hub.post("/api/computers", {"op": a[0], "name": name}, timeout=200)
+            self.msg = f"{name}: {r.get('message')}" if a[0] == "update" else f"{name} was removed · there: godctl setup --undo"
+        except HubError as e:
+            self.msg = f"computers: {e}"
+
     def do_add(self):
         """/add: open the hub's door for a quarter of an hour, show what to run on the other computer, and answer who asks."""
         if "joins" not in (self.features(time.time()) or ()):
@@ -5391,6 +5418,7 @@ class App:
             ("stop", "s", "press Esc in it: stop what it is doing", lambda: r and self.do_stop(r)),
             ("limit", "", "stop it after so much work and tell you: 90m, 2h, or off", lambda: r and self.do_limit(r)),
             ("redirect", "", "stop it, then give it new instructions", lambda: r and self.do_stop(r, then_message=True)),
+            ("joined", "", "the computers that report to this hub: bring one up to date, or remove it for good", self.do_joined),
             ("add", "", "add a computer: the command to run there, and who asks to join (the same number on both sides, then y allows it)", self.do_add),
             ("allow all once", "Y", "allow once every waiting approval together (never always) · asks first, lists each one", self.do_allow_all),
             ("approve", "y", "yes to its waiting request", lambda: r and ask_kind(r) == "approval" and self.do_quick(r, "once")),

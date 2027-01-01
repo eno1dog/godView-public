@@ -50,8 +50,8 @@ def status(root=None, fetch=True):
     return out
 
 
-def apply(root=None):
-    """Bring this copy up to date with a fast-forward only. {"ok", "why", "updated", "from", "to", "restart"}."""
+def apply(root=None, restart=True):
+    """Bring this copy up to date with a fast-forward only. restart=False leaves the running hub and reporter to the caller. {"ok", "why", "updated", "from", "to", "restart"}."""
     root = Path(root or ROOT)
     s = status(root)
     r = {"ok": False, "why": s["why"], "updated": False, "from": s["current"], "to": s["current"], "restart": []}
@@ -71,7 +71,7 @@ def apply(root=None):
         r["why"] = "the update did not apply: " + (err.splitlines()[-1] if err else "git pull failed")
         return r
     hub = beacon = None
-    if root.resolve() == ROOT:
+    if restart and root.resolve() == ROOT:
         import service
         hub = service.restart_hub()
         beacon = service.restart_beacon()

@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const html = fs.readFileSync(path.join(__dirname, '..', 'godview.html'), 'utf8');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-const {pullsHtml, foundHtml, pullFormHtml, branchSize, triesHtml, roundHtml, issueRepos, issueReposHtml, issuesHtml, issueFormHtml} = new Function('esc', 'ago', html.split('// <found>')[1].split('// </found>')[0] + '; return {pullsHtml,foundHtml,pullFormHtml,branchSize,triesHtml,roundHtml,issueRepos,issueReposHtml,issuesHtml,issueFormHtml};')(esc, s => s + 's');
+const {computersHtml, pullsHtml, foundHtml, pullFormHtml, branchSize, triesHtml, roundHtml, issueRepos, issueReposHtml, issuesHtml, issueFormHtml} = new Function('esc', 'ago', html.split('// <found>')[1].split('// </found>')[0] + '; return {computersHtml,pullsHtml,foundHtml,pullFormHtml,branchSize,triesHtml,roundHtml,issueRepos,issueReposHtml,issuesHtml,issueFormHtml};')(esc, s => s + 's');
 const bad = '<img src=x onerror=alert(1)>';
 const p = {title: bad, repo: 'me/app', number: 7, url: 'https://github.com/me/app/pull/7', checks: 'bad', failing: [bad], conflict: true, review: 'approved', added: 3, removed: 1, files: 1, branch: 'fix'};
 let h = pullsHtml({pulls: [p, {...p, url: 'javascript:alert(1)', checks: 'wait', waiting: 2}], why: {box: 'not signed in'}, silent: ['nas']});
@@ -32,4 +32,8 @@ assert.ok(!h.includes('<img') && h.includes('data-trkeep="0"') && !h.includes('d
 assert.ok(!roundHtml(round, [{st: 'working', size: {files: 1, add: 2, del: 3}}]).includes('data-trkeep') && roundHtml(round, []).includes('nothing committed yet'));
 h = roundHtml({...round, kept: 0, tries: [T, T, {...T, state: 'aside'}]}, [{}, {size: {files: 1, add: 0, del: 0}}]);
 assert.ok(h.includes('data-traside') && !h.includes('data-trkeep') && h.includes('kept: merged'));
+const C = {name: 'box', last: 5, on: true, control: true, create: true, agents: 1, version: 'abc', compared: 'older', can_update: true};
+h = computersHtml({ok: true, hub: bad, version: '', computers: [C, {...C, name: bad, compared: bad}, {...C, name: 'nas', on: false}, {...C, name: 'mini', compared: 'same', control: false}]}, 95);
+assert.ok(!h.includes('<img') && h.includes('data-cpup="box"') && !h.includes('data-cpup="nas"') && !h.includes('data-cpup="mini"') && h.includes('data-cprm="nas"') && h.includes('the hub only looks') && !h.includes('data-cpall'));
+assert.ok(computersHtml({ok: true, hub: 'a', computers: [C, {...C, name: 'b'}]}, 9).includes('update the 2 older ones') && computersHtml({ok: true, hub: 'a', computers: []}, 9).includes('/add'));
 console.log('found ok');

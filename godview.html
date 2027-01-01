@@ -1926,6 +1926,7 @@ const PCMDS=[
   {c:'push',al:['pushall','gp'],who:true,use:'/push <repos>',d:'push the current branch of repos that have unpushed commits (never forced; a new branch is published)'},
   {c:'pull',al:['pullall'],who:true,use:'/pull <repos>',d:'fast-forward repos that are behind their upstream (never merges or overwrites)'},
   {c:'gitstatus',al:['gs','repos'],who:true,use:'/gitstatus [repos]',d:'what is uncommitted, unpushed or behind, on every computer'},
+  {c:'joined',al:['fleet','remove'],use:'/joined',d:'the computers that report to this hub: bring them up to date, or remove one for good'},
   {c:'add',al:['join','computer'],use:'/add',d:'add a computer: the command to run there, and allow it when it asks'},
   {c:'planet',use:'/planet',d:'show or hide the planet'},
   {c:'pet',text:true,use:'/pet [move]',d:"show or hide gv's pet on the planet, or have it do a move: /pet dance (click it for any move)"},
@@ -2299,6 +2300,7 @@ async function palRun(v){
   }
   if(c==='filter'){$('#q').value=P.text;S.q=P.text;renderCards();return'done'}
   if(c==='pulls'){await showPulls();return'done'}
+  if(c==='joined'){showComputers();return'done'}
   if(c==='compare'){if(!S.git)await pollGit();showTries(P.who||'');return'done'}
   if(c==='issues'){if(!S.git)await pollGit();showIssues(P.who||'');return'done'}
   if(c==='search'){if(!P.text){toast('type the words to look for');return'stay'}await showFound(P.text);return'done'}
@@ -2516,6 +2518,16 @@ function pullFormHtml(p){
 <details><summary class="muted">commits</summary>${p.commits.map(c=>`<div>${esc(c)}</div>`).join('')}${p.more?`<div class="muted">${+p.more} more</div>`:''}</details>
 <label><input type="checkbox" id="pr-d"> as a draft</label><div class="bad" id="pr-e"></div><div><button class="btn-ok" id="pr-go">push and open it</button></div></form>`;
 }
+function computersHtml(d,now){
+  if(!d||!d.ok)return`<div class="bad">${esc((d&&d.error)||'the hub did not answer')}</div>`;
+  const old=d.computers.filter(c=>c.on&&c.can_update&&c.compared==='older');
+  return`<div class="fr"><b>${esc(d.hub)}</b> <span class="muted">this hub${d.version?' · '+esc(d.version):''}</span></div>`+d.computers.map(c=>{
+    const v={same:'same version as the hub',older:'older than the hub',newer:'newer than the hub'}[c.compared]||(c.version?'another version':'');
+    return`<div class="fr"><div class="ft"><b>${esc(c.name)}</b><span class="${c.on?'ok':'muted'}">${c.on?'reporting':c.last?'silent for '+esc(ago(now-c.last)):'silent'}</span></div>
+<div class="fh muted">${esc([c.on?c.agents+(c.agents===1?' agent':' agents'):'',c.on?(c.control?'':'the hub only looks'):'',v].filter(Boolean).join(' · '))}</div>
+<div>${c.on&&c.can_update&&c.compared!=='same'&&c.compared!=='newer'?`<button data-cpup="${esc(c.name)}">update it</button> `:''}<button data-cprm="${esc(c.name)}">remove…</button></div></div>`;
+  }).join('')+(d.computers.length?'':'<div class="muted">only this one so far: /add adds another</div>')+(old.length>1?`<div><button class="btn-ok" data-cpall>update the ${old.length} older ones, asking for each</button></div>`:'');
+}
 /* What a branch brings, from the summary git prints above its patch. */
 function branchSize(text){
   const m=/(\d+) files? changed(?:, (\d+) insertions?\(\+\))?(?:, (\d+) deletions?\(-\))?/.exec(text||'');
@@ -2570,6 +2582,21 @@ async function showPullForm(m,path,branch){
   FND.pr={machine:m,path,branch,head:r.d&&r.d.head};$('#fnd-b').innerHTML=pullFormHtml(r.d);const t=$('#pr-t');if(t)t.focus();
 }
 const trTools=m=>{const t=(m===S.localName?S.localTools:(S.machines.find(x=>x.machine===m)||{}).tools)||{};return NP_TOOLS.filter(k=>k[0]!=='shell'&&(t[k[0]]||{}).installed)};
+async function showComputers(){
+  const n=fndOpen('COMPUTERS'),d=await j('/api/computers');if(n!==FND.n)return;FND.comp=d;$('#fnd-b').innerHTML=computersHtml(d,d?d.now:0);
+}
+async function computerUpdate(name){                             // one at a time, and each is asked for
+  if(!await ask({title:'Update this computer?',who:name,text:'It fetches the newer God View from where its copy was cloned, never over changes made there, and restarts its reporter. Its agents keep running.',label:'Update',tone:'done'}))return false;
+  toast('updating '+name+'…');const r=await postTo('/api/computers',{op:'update',name});toast(name+': '+(r.ok?r.d.message:(r.d.error||'failed')));return true;
+}
+async function computerClick(b){
+  if(SPEC)return;
+  if(b.dataset.cpup){if(await computerUpdate(b.dataset.cpup))setTimeout(()=>$('#fnd').classList.contains('on')&&showComputers(),2000);return}
+  if(b.dataset.cpall!==undefined){for(const c of FND.comp.computers.filter(c=>c.on&&c.can_update&&c.compared==='older'))if(!await computerUpdate(c.name))break;return showComputers()}
+  const name=b.dataset.cprm;
+  if(!await ask({title:'Remove this computer?',who:name,text:'Its key stops working now and for good, and it leaves every list. Nothing on that computer changes: its agents keep running, and its reporter keeps trying in vain until you type  godctl setup --undo  there.\n\nIt can join again with /add, and then gets a new key.',label:'Remove',tone:'bad'}))return;
+  const r=await postTo('/api/computers',{op:'remove',name});toast(r.ok?name+' was removed':(r.d.error||'failed'));showComputers();setTimeout(poll,300);
+}
 async function showTries(who){
   const n=fndOpen('COMPARE AGENTS'),d=await j('/api/tries');if(n!==FND.n)return;
   const all=gitRepos(S.git),pick=gitTargets(S.git,who||'all');FND.repos=issueRepos((pick.length?pick:all).map(x=>({...x,r:{...x.r,remote:x.r.remote||x.r.path}})));FND.rounds=(d&&d.rounds)||[];
@@ -2648,7 +2675,7 @@ $('#fnd-b').addEventListener('submit',async e=>{
   else{go.disabled=false;go.textContent='push and open it';$('#pr-e').textContent=r.d.error||'the pull request was not opened'}
 });
 $('#fnd-b').addEventListener('change',e=>{if(e.target.id==='tr-r')$('#tr-w').innerHTML=triesWhoHtml(trTools(FND.repos[+e.target.value].m))});
-$('#fnd-b').addEventListener('click',e=>{const tr=e.target.closest('[data-round],[data-trchat],[data-trdiff],[data-trkeep],[data-traside],[data-trlook],[data-trforget]');if(tr)return triesClick(tr);const ir=e.target.closest('[data-irepo]'),is=e.target.closest('[data-issue]');if(ir)return issuesOf(+ir.dataset.irepo);if(is)return issueOpen(+is.dataset.issue);const b=e.target.closest('[data-fpane]');if(b){fndClose();chatOpen(b.dataset.fpane)}});
+$('#fnd-b').addEventListener('click',e=>{const cp=e.target.closest('[data-cpup],[data-cpall],[data-cprm]');if(cp)return computerClick(cp);const tr=e.target.closest('[data-round],[data-trchat],[data-trdiff],[data-trkeep],[data-traside],[data-trlook],[data-trforget]');if(tr)return triesClick(tr);const ir=e.target.closest('[data-irepo]'),is=e.target.closest('[data-issue]');if(ir)return issuesOf(+ir.dataset.irepo);if(is)return issueOpen(+is.dataset.issue);const b=e.target.closest('[data-fpane]');if(b){fndClose();chatOpen(b.dataset.fpane)}});
 
 /* ---------- new project / session popup ---------- */
 const NP={el:null,machine:'',browse:null,busy:false,models:null};

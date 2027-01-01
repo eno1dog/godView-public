@@ -1125,3 +1125,26 @@ def test_comparing_agents_starts_shows_and_keeps():
     app.hub.round["kept"] = 0
     gv.App.compare_round(app, repo, "t1")
     assert app.hub.posts == [("/api/tries", {"op": "aside", "id": "t1"})] and "still working" in app.msg
+
+
+def test_joined_computers_are_updated_or_removed_only_after_a_yes():
+    box = {"name": "box", "on": True, "last": 5, "can_update": True, "compared": "older", "control": True}
+    nas = {"name": "nas", "on": False, "last": 0, "can_update": True, "compared": "", "control": False}
+
+    class Hub:
+        def __init__(self):
+            self.posts = []
+
+        def get(self, path):
+            return {"hub": "mini", "now": 65, "computers": [box, nas]}
+
+        def post(self, path, body, timeout=0):
+            self.posts.append(body)
+            return {"message": "updated to abc"}
+    for picks, yes, want in (([0, 0], True, [{"op": "update", "name": "box"}]), ([0, 1], True, [{"op": "remove", "name": "box"}]), ([1, 0], True, [{"op": "remove", "name": "nas"}]),
+                             ([0, 1], False, []), ([0, None], True, []), ([None], True, [])):
+        app, seen = _work_app(picks, yes=yes)
+        app.hub = Hub()
+        gv.App.do_joined(app)
+        assert app.hub.posts == want
+    assert any("older than the hub" in s and "reporting" in s for s in seen) and any("nas" in s and "silent" in s for s in seen)

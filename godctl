@@ -74,11 +74,11 @@ def _errlog(msg):
 
 
 BUNDLES = {
-    "reporter": ["godctl", "godclient.py", "gitview.py", "beacon.py", "opencode_scan.py", "running.py", "agent_scan.py", "prompts.py", "projects.py", "service.py", "godview-tunnel", "toolinfo.py", "toolusage.py", "previews.py", "servicestatus.py", "homecheck.py", "sites.py", "chatsearch.py", "pulls.py", "ghwork.py", "wtsetup.py", "undo.py", "groups.py", "files.py", "hwstats.py", "diskstats.py", "transcripts.py", "agentcmds.py", "agents.py", "ending.py", "limits.py", "pictures.py", "doctor.py", "claude_status.py", "asks.py", "ask_hook.py", "herdr_cli.py"],
-    "runner": ["godctl", "godclient.py", "gitview.py", "beacon.py", "opencode_scan.py", "running.py", "agent_scan.py", "prompts.py", "projects.py", "service.py", "godview-tunnel", "toolinfo.py", "toolusage.py", "previews.py", "servicestatus.py", "homecheck.py", "sites.py", "chatsearch.py", "pulls.py", "ghwork.py", "wtsetup.py", "undo.py", "groups.py", "files.py", "hwstats.py", "diskstats.py", "transcripts.py", "agentcmds.py", "agents.py", "ending.py", "limits.py", "pictures.py", "doctor.py", "claude_status.py", "asks.py", "ask_hook.py", "herdr_cli.py",
+    "reporter": ["godctl", "godclient.py", "gitview.py", "beacon.py", "opencode_scan.py", "running.py", "agent_scan.py", "prompts.py", "projects.py", "service.py", "godview-tunnel", "toolinfo.py", "toolusage.py", "previews.py", "servicestatus.py", "homecheck.py", "sites.py", "chatsearch.py", "pulls.py", "ghwork.py", "wtsetup.py", "computers.py", "undo.py", "groups.py", "files.py", "hwstats.py", "diskstats.py", "transcripts.py", "agentcmds.py", "agents.py", "ending.py", "limits.py", "pictures.py", "doctor.py", "claude_status.py", "asks.py", "ask_hook.py", "herdr_cli.py"],
+    "runner": ["godctl", "godclient.py", "gitview.py", "beacon.py", "opencode_scan.py", "running.py", "agent_scan.py", "prompts.py", "projects.py", "service.py", "godview-tunnel", "toolinfo.py", "toolusage.py", "previews.py", "servicestatus.py", "homecheck.py", "sites.py", "chatsearch.py", "pulls.py", "ghwork.py", "wtsetup.py", "computers.py", "undo.py", "groups.py", "files.py", "hwstats.py", "diskstats.py", "transcripts.py", "agentcmds.py", "agents.py", "ending.py", "limits.py", "pictures.py", "doctor.py", "claude_status.py", "asks.py", "ask_hook.py", "herdr_cli.py",
                "controller.py", "controllers.py", "godview_mcp.py", "godsimple.py", "controllers.example.json"],
     "hub": ["server.py", "auth.py", "spinup.py", "manager.py", "controllers.py", "controller.py", "godclient.py", "gitview.py",
-            "beacon.py", "opencode_scan.py", "running.py", "agent_scan.py", "prompts.py", "projects.py", "service.py", "godview-tunnel", "toolinfo.py", "toolusage.py", "previews.py", "servicestatus.py", "homecheck.py", "sites.py", "chatsearch.py", "pulls.py", "ghwork.py", "wtsetup.py", "tries.py", "undo.py", "groups.py", "files.py", "stuck.py", "petmoves.py", "hwstats.py", "diskstats.py", "transcripts.py", "agentcmds.py", "agents.py", "ending.py", "limits.py", "pictures.py", "doctor.py", "claude_status.py", "asks.py", "ask_hook.py", "herdr_cli.py", "starts.py", "budgets.py", "loops.py", "rules.py", "alerts.py", "webpush.py", "apns.py", "appsync.py", "later.py", "sw.js", "godsimple.py", "godctl", "godview_mcp.py", "index.html", "godview.html", "desk.html", "pocket.html", "godview-docs.html", "godview-themes.js", "manifest.webmanifest", "manifest-pocket.webmanifest", "icons", "docs.html", "login.html",
+            "beacon.py", "opencode_scan.py", "running.py", "agent_scan.py", "prompts.py", "projects.py", "service.py", "godview-tunnel", "toolinfo.py", "toolusage.py", "previews.py", "servicestatus.py", "homecheck.py", "sites.py", "chatsearch.py", "pulls.py", "ghwork.py", "wtsetup.py", "computers.py", "tries.py", "undo.py", "groups.py", "files.py", "stuck.py", "petmoves.py", "hwstats.py", "diskstats.py", "transcripts.py", "agentcmds.py", "agents.py", "ending.py", "limits.py", "pictures.py", "doctor.py", "claude_status.py", "asks.py", "ask_hook.py", "herdr_cli.py", "starts.py", "budgets.py", "loops.py", "rules.py", "alerts.py", "webpush.py", "apns.py", "appsync.py", "later.py", "sw.js", "godsimple.py", "godctl", "godview_mcp.py", "index.html", "godview.html", "desk.html", "pocket.html", "godview-docs.html", "godview-themes.js", "manifest.webmanifest", "manifest-pocket.webmanifest", "icons", "docs.html", "login.html",
             "MANAGER.md", "controllers.example.json", "proxmox.py", "setup_here.py", "joining.py", "proxmox.example.json", "router.py", "router.example.json", "assistants.example.json", "roles.example.json", "models.example.json", "ideas.py", "box.py"],
 }
 
@@ -226,7 +226,9 @@ def build_parser():
         (["--yes"], {"action": "store_true", "help": "don't ask"}), (["--undo"], {"action": "store_true", "help": "take it back; keys, history and running agents stay"}),
         (["--machine"], {"help": "when it joins a hub: the name this computer shows under"}), (["--watch"], {"action": "store_true", "help": "when it joins a hub: the hub may only look at agents here"}))
     add("add", "on the hub's computer: print the one command that adds another computer (opens the hub to your private network the first time)",
-        (["--address"], {"help": "this computer's private address, if it isn't Tailscale's"}))
+        (["--address"], {"help": "this computer's private address, if it isn't Tailscale's"}),
+        (["--ssh"], {"metavar": "USER@HOST", "help": "run that command on the other computer for you, through ssh (shows it and asks first)"}),
+        (["--machine"], {"help": "with --ssh: the name that computer shows under"}), (["--watch"], {"action": "store_true", "help": "with --ssh: the hub may only look at agents there"}))
     add("phone", "on the hub's computer: get the https address the iPhone and iPad app needs, from Tailscale, and check that it works (only your own network can open it)")
     add("join", "on another computer: find the hub on your Tailscale network and ask to join it; you allow it there. Or with the code `godctl add` printed. `godctl setup --undo` takes it back",
         (["code"], {"nargs": "?", "help": "ADDRESS:PORT/CODE from `godctl add`, or only the hub's ADDRESS"}), (["--machine"], {"help": "the name this computer shows under"}),
@@ -304,7 +306,7 @@ def main(argv=None):
         import joining
         if a.cmd == "phone":
             return joining.phone()
-        return joining.add(a.address) if a.cmd == "add" else 1 if joining.join(a.code, machine=a.machine, watch=a.watch, yes=a.yes) != 0 else 0
+        return joining.add(a.address, ssh=a.ssh, name=a.machine or "", watch=a.watch) if a.cmd == "add" else 1 if joining.join(a.code, machine=a.machine, watch=a.watch, yes=a.yes) != 0 else 0
     if a.cmd == "init":
         import setup_here
         return setup_here.run(port=a.port)
