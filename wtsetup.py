@@ -98,8 +98,14 @@ def begin(wt, wait=WAIT_S, limit=LIMIT_S, root=None):
         return {"state": "unread", "say": f"its setup commands were not run: nobody has read them yet, or they changed. On that computer: godctl worktree-setup '{_key(real)}'"}
     log = _log(real)
     try:
-        with open(log, "wb") as out:
-            os.chmod(log, 0o600)
+        fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            out = os.fdopen(fd, "wb")
+        except BaseException:
+            os.close(fd)
+            raise
+        with out:
             p = subprocess.Popen([_shell(), "-l", "-c", "set -e\n" + text], cwd=real, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
     except OSError as e:
         return {"state": "failed", "say": f"its setup commands could not start: {e.strerror or e}"}

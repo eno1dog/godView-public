@@ -3,6 +3,7 @@
 Reads the agents' own records each time, newest first: nothing is indexed, copied or changed. Only what you and the agent said counts,
 never tool output, and secrets are masked as in the chat view. Standard library only."""
 import json
+import mmap
 import re
 import sqlite3
 import time
@@ -17,6 +18,8 @@ MOST_CHATS = 25
 HITS = 3                                                 # shown per chat
 AROUND = 90                                              # characters on each side of the first word
 READ_MAX = 400_000_000
+CHUNK = 4_000_000                                        # transcript memory is read a window at a time, never all at once
+MAX_LINE = 4_000_000                                     # one absurd record is skipped instead of read into memory
 FILES = (("claude", (".claude", "projects"), "*/*.jsonl"), ("codex", (".codex", "sessions"), "*/*/*/rollout-*.jsonl"))
 
 
@@ -44,40 +47,82 @@ def _has(text, words):
     return all(w in low for w in words)
 
 
-def _in_file(path, tool, words):
-    """The newest messages in one record that have all the words: [{role, time, text, to}]. `to` is where to stop reading to see it with what came next."""
+def _after_lines(mm, size, pos, n=12):
+    """Byte offset just after the nth line following `pos`, or the end of the file."""
+    to = pos
+    for _ in range(n):
+        if to >= size:
+            return size
+        nxt = mm.find(b"\n", to + 1)
+        if nxt < 0:
+            return size
+        to = nxt
+    return min(to + 1, size)
+
+
+def _in_file(path, tool, words, until=None):
+    """The newest messages in one record that have all the words: ([{role, time, text, to}], cut).
+    `to` is where to stop reading to see it with what came next. `cut` is True when the time budget ran out.
+    Reads the file in windows from the end, so a big transcript never takes gigabytes of memory."""
     size = path.stat().st_size
-    with open(path, "rb") as f:
-        f.seek(max(0, size - READ_MAX))
-        base, data = f.tell(), f.read(READ_MAX)
+    base = max(0, size - READ_MAX)
+    if size == 0:
+        return [], False
+    if until is not None and time.monotonic() > until:
+        return [], True
     key = max((w for phrase in words for w in phrase.split()), key=len)
     key = json.dumps(key, ensure_ascii=False)[1:-1].encode()
-    found, parse, low = [], transcripts.PARSERS[tool], data.lower()      # same length, and much faster than a search that ignores case
-    at, tries = len(low), 0
-    while len(found) < HITS and tries < 3000:
-        at, tries = low.rfind(key, 0, at), tries + 1
-        if at < 0:
-            break
-        start = data.rfind(b"\n", 0, at) + 1
-        end = data.find(b"\n", at)
-        end = len(data) if end < 0 else end
-        at = start                                       # next time, before this record
+    parse, found, tries = transcripts.PARSERS[tool], [], 0
+    chunk = max(CHUNK, len(key) + 1)
+    with open(path, "rb") as f:
+        mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
         try:
-            rec = json.loads(data[start:end].decode("utf-8", "ignore"))
-        except ValueError:
-            continue
-        for _, role, tm, item in parse(rec) if isinstance(rec, dict) else []:
-            if item.get("t") == "text" and _has(item["text"], words):
-                to = end
-                for _ in range(12):
-                    nxt = data.find(b"\n", to + 1)
-                    if nxt < 0:
-                        to = len(data)
+            pos = size
+            while len(found) < HITS and tries < 3000:
+                if until is not None and time.monotonic() > until:
+                    return found, True
+                wstart = max(base, pos - chunk)
+                if wstart >= pos:
+                    break
+                low = mm[wstart:pos].lower()                 # a window only: same length, much faster than a case-insensitive search
+                idx_end, moved = len(low), False
+                while len(found) < HITS and tries < 3000:
+                    if until is not None and time.monotonic() > until:
+                        return found, True
+                    idx = low.rfind(key, 0, idx_end)
+                    if idx < 0:
                         break
-                    to = nxt
-                found.append({"role": role, "time": tm, "text": snippet(item["text"], words), "to": base + min(to + 1, len(data))})
-                break
-    return found
+                    at = wstart + idx
+                    start = max(base, mm.rfind(b"\n", 0, at) + 1)
+                    end = mm.find(b"\n", at)
+                    end = size if end < 0 else end
+                    tries += 1
+                    rec = None
+                    if end - start <= MAX_LINE:
+                        try:
+                            rec = json.loads(mm[start:end].decode("utf-8", "ignore"))
+                        except ValueError:
+                            rec = None
+                    for _, role, tm, item in parse(rec) if isinstance(rec, dict) else []:
+                        if item.get("t") == "text" and _has(item["text"], words):
+                            found.append({"role": role, "time": tm, "text": snippet(item["text"], words), "to": _after_lines(mm, size, end)})
+                            break
+                    if start <= wstart:
+                        pos, moved = start, True
+                        break
+                    idx_end = start - wstart
+                if len(found) >= HITS or tries >= 3000:
+                    break
+                if moved:
+                    if pos <= base:
+                        break
+                    continue
+                if wstart <= base:
+                    break
+                pos = max(base, min(wstart + len(key) - 1, pos - 1))
+        finally:
+            mm.close()
+    return found, False
 
 
 def _files(home):
@@ -148,17 +193,25 @@ def search(q, home=None, db=None, budget=BUDGET_S):
             partial = True
             break
         try:
-            hits = _in_file(f, tool, words)
-        except (OSError, MemoryError):
+            hits, cut = _in_file(f, tool, words, until)
+        except (OSError, MemoryError, ValueError):
             continue
+        if cut:
+            partial = True
         if not hits:
+            if cut:
+                break
             continue
         sid, cwd, title = toolusage._head(f, want_codex=(tool == "codex"))
         if tool == "claude":
             sid = f.stem
         if not transcripts.SAFE_ID.match(sid or ""):
+            if cut:
+                break
             continue
         n += 1
         chats.append({"tool": tool, "session": sid, "title": title or "(untitled)", "cwd": cwd, "updated": int(mt * 1000), "hits": hits})
+        if cut:
+            break
     chats.sort(key=lambda c: -max(h["time"] or 0 for h in c["hits"]))
     return {"chats": chats[:MOST_CHATS], "partial": partial}

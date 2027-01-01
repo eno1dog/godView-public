@@ -9,7 +9,9 @@ import re
 import secrets
 import stat
 import sys
+import threading
 import time
+from urllib.parse import quote
 
 import pictures
 import transcripts
@@ -164,51 +166,95 @@ def trash(path, home=None, platform=sys.platform):
         base, ext = os.path.splitext(name)
         name = f"{base} {time.strftime('%H.%M.%S')} {secrets.token_hex(2)}{ext}"
         new = os.path.join(folder, name)
+    info = None
     if not mac:                                                 # what lets a Linux desktop put it back
         info = os.path.join(home_, ".local", "share", "Trash", "info")
         os.makedirs(info, mode=0o700, exist_ok=True)
-        with open(os.path.join(info, name + ".trashinfo"), "x") as f:
-            f.write(f"[Trash Info]\nPath={p}\nDeletionDate={time.strftime('%Y-%m-%dT%H:%M:%S')}\n")
-    os.rename(p, new)
+        info = os.path.join(info, name + ".trashinfo")
+        with open(info, "x") as f:
+            f.write(f"[Trash Info]\nPath={quote(p)}\nDeletionDate={time.strftime('%Y-%m-%dT%H:%M:%S')}\n")
+    try:
+        os.rename(p, new)
+    except OSError:
+        if info:
+            try:
+                os.unlink(info)
+            except OSError:
+                pass
+        raise
     return {"was": p, "name": name}
 
 
 _coming = {}                                                    # id -> (half-written file, where it goes, when)
+_coming_lock = threading.Lock()
+
+
+def _unlink_quiet(path):
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
 
 
 def receive(fid, at, data, folder, name, last, home=None):
     """One piece of a file from another computer. It only gets its name once it is whole."""
     if not isinstance(fid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,40}", fid) or not isinstance(at, int) or isinstance(at, bool) or at < 0:
         raise FileError("bad request")
-    for k, (tmp, _, t) in list(_coming.items()):
-        if time.time() - t > 600:
-            _coming.pop(k, None)
-            if os.path.exists(tmp):
-                os.unlink(tmp)
-    if at == 0:
-        to = place(os.path.join(place(folder, home), _name(name)), home, new=True)
-        _coming[fid] = (os.path.join(os.path.dirname(to), f".gv-{secrets.token_hex(6)}.part"), to, time.time())
-        os.close(os.open(_coming[fid][0], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-    if fid not in _coming:
-        raise FileError("the file didn't arrive in order, try again")
-    tmp, to, _ = _coming[fid]
     raw = base64.b64decode(data or "", validate=True)
-    if os.path.getsize(tmp) != at or at + len(raw) > SEND_MAX:
+    if at + len(raw) > SEND_MAX:
         raise FileError("the file didn't arrive in order, try again")
-    with open(tmp, "ab") as f:
-        f.write(raw)
-    _coming[fid] = (tmp, to, time.time())
-    if last:
-        _coming.pop(fid, None)
+    with _coming_lock:
+        now = time.time()
+        for k, (tmp, _, t) in list(_coming.items()):
+            if k != fid and now - t > 600:
+                _coming.pop(k, None)
+                _unlink_quiet(tmp)
+        if at == 0:
+            to = place(os.path.join(place(folder, home), _name(name)), home, new=True)
+            old = _coming.pop(fid, None)
+            if old:
+                _unlink_quiet(old[0])
+            tmp = os.path.join(os.path.dirname(to), f".gv-{secrets.token_hex(6)}.part")
+            os.close(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+            _coming[fid] = (tmp, to, now)
+        if fid not in _coming:
+            raise FileError("the file didn't arrive in order, try again")
+        tmp, to, _ = _coming[fid]
         try:
-            os.link(tmp, to)                                    # fails if something took the name meanwhile
-        except FileExistsError:
-            raise FileError(f"there is already something called {os.path.basename(to)} there") from None
-        finally:
-            os.unlink(tmp)
-        os.chmod(to, 0o644)
-        return {"path": to}
-    return {"at": at + len(raw)}
+            size = os.path.getsize(tmp)
+        except OSError:
+            _coming.pop(fid, None)
+            _unlink_quiet(tmp)
+            raise FileError("the file didn't arrive in order, try again") from None
+        if size != at:
+            _coming.pop(fid, None)
+            _unlink_quiet(tmp)
+            raise FileError("the file didn't arrive in order, try again")
+        try:
+            with open(tmp, "ab") as f:
+                f.write(raw)
+        except OSError:
+            _coming.pop(fid, None)
+            _unlink_quiet(tmp)
+            raise
+        _coming[fid] = (tmp, to, time.time())
+        if last:
+            _coming.pop(fid, None)
+            try:
+                os.link(tmp, to)                                # fails if something took the name meanwhile
+            except FileExistsError:
+                _unlink_quiet(tmp)
+                raise FileError(f"there is already something called {os.path.basename(to)} there") from None
+            except OSError:
+                _unlink_quiet(tmp)
+                raise
+            _unlink_quiet(tmp)
+            try:
+                os.chmod(to, 0o644)
+            except OSError:
+                pass
+            return {"path": to}
+        return {"at": at + len(raw)}
 
 
 LOOK, CHANGE = {"file_list", "file_text", "file_part"}, {"file_mkdir", "file_move", "file_trash", "file_put"}

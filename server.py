@@ -21,6 +21,7 @@ import textwrap
 import threading
 import time
 import json
+import math
 import os
 import re
 import secrets
@@ -129,6 +130,13 @@ def beacon_machine_of(tok, master=None):
         same = False
     return machine if same else None
 MACHINES = {}                      # machine -> {"t": epoch, "data": cleaned beacon payload}
+MACH_LOCK = threading.RLock()      # guards MACHINES itself; never held across network or herdr calls
+
+
+def machines_items():
+    """A snapshot of MACHINES as (name, record) pairs, safe to iterate while reporters update."""
+    with MACH_LOCK:
+        return list(MACHINES.items())
 STALE_S = 120                      # a machine silent this long is shown as stale
 DISC_LOCAL = {"t": 0.0, "data": []}   # OpenCode terminals on this computer that herdr does not track (cached)
 COMMANDS = {}                      # machine -> [command dicts waiting to be picked up by that machine's beacon]
@@ -137,6 +145,7 @@ CMD_LOCK = threading.Lock()
 CMD_READY = {}                     # machine -> Event set when a command is queued (wakes the reporter's long-poll)
 CMD_LONGPOLL_MAX = 30
 APP_WAIT_MAX = 25                  # how long the app's request for changes is held
+APP_SYNC_SLOTS = threading.BoundedSemaphore(32)   # long-polls held at once; more get the current state at once
 CMD_WAIT_S = 10                    # how long a human click waits for the remote machine to report back
 CMD_QUEUE_MAX = 32                 # queued commands kept per machine; the oldest are dropped (and their waiters told) beyond this
 CMD_ARGS_MAX = 200_000             # serialized args size cap for one remote command
@@ -945,7 +954,7 @@ def remote_panes(now):
     with HIST_LOCK:
         local_have = set(PANE_SESSIONS.values())
     add_disc(discovered_local(), "", None, local_have)
-    for name, rec in sorted(MACHINES.items()):
+    for name, rec in sorted(machines_items()):
         d, stale = rec["data"], now - rec["t"] > STALE_S
         wl = {w["workspace_id"]: w["label"] for w in d["workspaces"]}
         for p in d["panes"]:
@@ -967,7 +976,7 @@ def remote_panes(now):
 def remote_prompts():
     """Permission prompts waiting on agents of control-enabled machines that are reporting right now, keyed 'machine/pane'."""
     now, out = time.time(), {}
-    for name, rec in MACHINES.items():
+    for name, rec in machines_items():
         if not rec["data"]["control"] or now - rec["t"] > STALE_S:
             continue
         for p in rec["data"]["panes"]:
@@ -984,7 +993,7 @@ def live_signature():
     now = time.time()
     snap = d["result"]["snapshot"] if ok else {}
     here = appsync.signature(snap.get("panes"), names=snap.get("workspaces")) if ok else ()
-    return here, tuple((name, now - rec["t"] <= STALE_S, appsync.signature(rec["data"].get("panes"), names=rec["data"].get("workspaces"))) for name, rec in sorted(MACHINES.items())), \
+    return here, tuple((name, now - rec["t"] <= STALE_S, appsync.signature(rec["data"].get("panes"), names=rec["data"].get("workspaces"))) for name, rec in sorted(machines_items())), \
         appsync.signature([], remote_prompts())
 
 
@@ -1304,7 +1313,7 @@ def budget_stop(key, tool):
     for i in range(2 if tool == "opencode" else 1):
         if i:
             time.sleep(0.5)
-        elif _pane_status(key) != "working":
+        if _pane_status(key) != "working":                    # re-checked before every Esc: it may be waiting on a question now
             return False
         if machine:
             rec = MACHINES.get(machine)
@@ -1462,10 +1471,10 @@ def later_look():
     rows = {p["pane_id"]: ("unknown" if p.get("session_unclear") else p.get("agent_status") or "unknown", p.get("cwd") or "", str((p.get("agent_session") or {}).get("value") or "")[:80])
             for p in panes if p.get("agent") and not p.get("restore_error")}
     reporting = {""} if ok and isinstance(d, dict) else set()
-    for m, rec in list(MACHINES.items()):
+    for m, rec in machines_items():
         if time.time() - rec["t"] <= STALE_S and rec["data"]["control"]:
             reporting.add(m)
-            rows.update({f"{m}/{p['pane_id']}": (p.get("agent_status") or "unknown", p.get("cwd") or "", str(p.get("session_id") or "")) for p in rec["data"]["panes"] if p.get("agent") not in (None, "", "shell")})
+            rows.update({f"{m}/{p['pane_id']}": ("unknown" if p.get("session_unclear") else p.get("agent_status") or "unknown", p.get("cwd") or "", str(p.get("session_id") or "")[:80]) for p in rec["data"]["panes"] if p.get("agent") not in (None, "", "shell")})
     return rows, reporting
 
 
@@ -1481,7 +1490,7 @@ GO_ON = "The plan limit has been reset. Continue where you stopped."
 
 def limits_now(read=None):
     """The plan limits agents are stopped at, on every computer that reports."""
-    out = {m + "/" + p["pane_id"]: p["limit"] for m, rec in list(MACHINES.items()) if time.time() - rec["t"] <= STALE_S for p in rec["data"]["panes"] if p.get("limit")}
+    out = {m + "/" + p["pane_id"]: p["limit"] for m, rec in machines_items() if time.time() - rec["t"] <= STALE_S for p in rec["data"]["panes"] if p.get("limit")}
     ok, d = herdr("api", "snapshot")
     panes = [p for p in d["result"]["snapshot"]["panes"] if p.get("agent") in ("claude", "codex") and p.get("agent_status") != "working"] if ok and isinstance(d, dict) else []
     with HIST_LOCK:
@@ -1538,7 +1547,7 @@ def running_tick(snap=None):
         mapped = dict(PANE_SESSIONS)
     here = {p["pane_id"]: (p.get("agent"), (p.get("agent_session") or {}).get("value") or mapped.get(p["pane_id"]), p.get("cwd") or "")
             for p in d["result"]["snapshot"]["panes"] if p.get("pane_id")} if isinstance(d, dict) else {}
-    found = {m + "/" + p["pane_id"]: p["running"] for m, rec in list(MACHINES.items()) if time.time() - rec["t"] <= STALE_S for p in rec["data"]["panes"] if p.get("running")}
+    found = {m + "/" + p["pane_id"]: p["running"] for m, rec in machines_items() if time.time() - rec["t"] <= STALE_S for p in rec["data"]["panes"] if p.get("running")}
     found.update(RUNNING_HERE.look(here, helpers=lambda sid: opencode_scan.subagents(sid, db=OC_DB)))
     if found != RUNNING:
         RUNNING.clear()
@@ -1552,15 +1561,20 @@ def flag_running(agents):
             a["running"] = [dict(j) for j in RUNNING[a["id"]]]
 
 
-def later_send(pane, text):
+def later_send(pane, text, sid=""):
     """Type one queued task. Returns True, False (certainly not typed: it may be tried again) or None (nobody knows)."""
     machine, sep, there = pane.partition("/")
     if not sep:
         if _pane_status(pane) not in later.FREE:              # looked at again right before typing: Enter must never answer a request
             return False
+        if sid and wrong_chat(pane, sid):                     # the chat on that screen changed since the task was queued
+            return False
         ok, d = type_line(pane, need_text(text))
         return True if ok else None
-    cid = enqueue_command(machine, "send_prompt", {"pane": there, "text": need_text(text)})
+    args = {"pane": there, "text": need_text(text)}
+    if sid:
+        args["session"] = sid                                 # the reporter checks which chat is on screen before typing
+    cid = enqueue_command(machine, "send_prompt", args)
     rec, still = await_command(cid, machine, 20)
     if rec is None:
         return False if still else None
@@ -1577,7 +1591,7 @@ def later_tick(now=None, rows=None, send=None):
     if not got:
         return None
     pane, task, cwd = got
-    out = (send or later_send)(pane, task["text"])
+    out = send(pane, task["text"]) if send is not None else later_send(pane, task["text"], task.get("sid") or "")
     if out is False:
         LATER.put_back(pane, cwd, task)
     elif out is None:                                         # it may or may not be in there: the person decides, it is never typed twice
@@ -1778,7 +1792,7 @@ def rule_tick(now=None):
             rule = rules_mod.match(rules, p.get("cwd") or "", pr)
             if rule:
                 fired += _rule_fire(aid, pr, p.get("cwd") or "", rule, now)
-    for name, rec in list(MACHINES.items()):
+    for name, rec in machines_items():
         if not rec["data"].get("control") or now - rec["t"] > STALE_S:
             continue
         for p in rec["data"].get("panes") or []:
@@ -1832,7 +1846,7 @@ def group_panes():
     me, ok_d = gitview.machine_name(), herdr("api", "snapshot")
     here = ok_d[1]["result"]["snapshot"]["panes"] if ok_d[0] and isinstance(ok_d[1], dict) else []
     out = [{"id": p["pane_id"], "machine": me, "cwd": p.get("cwd") or "", "main": groups.main_folder(p.get("cwd"))} for p in here if p.get("agent") and not p.get("restore_error")]
-    for m, rec in list(MACHINES.items()):
+    for m, rec in machines_items():
         out += [{"id": f"{m}/{p['pane_id']}", "machine": m, "cwd": p.get("cwd") or "", "main": p.get("main") or ""} for p in rec["data"]["panes"] if p.get("agent") not in (None, "", "shell")]
     return out
 
@@ -2633,12 +2647,13 @@ def watch_tick(now=None, probe=None):
     probe = probe or probe_addr
     limit = ALERTS.silent_minutes() * 60
     known = _known_load()
-    view = dict(MACHINES)
+    live = dict(machines_items())
+    view = dict(live)
     for n, k in known.items():                                                         # a computer seen before a hub restart that has not reported since still counts
         if n not in view:
             view[n] = {"t": float(k.get("last") or 0), "data": {"addr": k.get("addr") or "", "services": []}}
     changed = False
-    for n, rec in MACHINES.items():
+    for n, rec in live.items():
         if known.get(n, {}).get("addr") != (rec["data"].get("addr") or "") or now - float(known.get(n, {}).get("last") or 0) > 300:
             known[n] = {"last": rec["t"], "addr": rec["data"].get("addr") or ""}
             changed = True
@@ -2650,7 +2665,9 @@ def watch_tick(now=None, probe=None):
     for name, rec in list(view.items()):
         age = now - rec["t"]
         first = WATCH["silent"].get(name)
-        if name not in MACHINES and now - WATCH["boot"] < 120 and first is None:
+        with MACH_LOCK:
+            is_live = name in MACHINES
+        if not is_live and now - WATCH["boot"] < 120 and first is None:
             continue                                                                    # the hub has only just started: give the reporters a moment to check in before calling one silent
         if age > limit and first is None and known.get(name, {}).get("alerted"):
             WATCH["silent"][name] = float(known[name]["alerted"])                     # reported before a hub restart: the same outage, no second alert
@@ -2676,7 +2693,9 @@ def watch_tick(now=None, probe=None):
             notify_alert("computer", f"back:{name}", name=name, machine=name,
                          detail=f"{name} is reporting again.", generic="A computer is reporting again.")
         watch_services(name, (rec["data"].get("services") or []) if age <= limit else [])
-    if gitview.machine_name() not in MACHINES:
+    with MACH_LOCK:
+        local_live = gitview.machine_name() in MACHINES
+    if not local_live:
         watch_services(gitview.machine_name(), local_services())
     for gone in [k for k in WATCH["silent"] if k not in view]:
         WATCH["silent"].pop(gone, None)
@@ -2797,7 +2816,7 @@ def chats_now(panes):
     out = {pid: str((p.get("agent_session") or {}).get("value") or "") for pid, p in panes.items()}
     with HIST_LOCK:
         out.update({pid: sid for pid, sid in PANE_SESSIONS.items() if pid in panes and not out.get(pid)})
-    for name, rec in list(MACHINES.items()):
+    for name, rec in machines_items():
         if time.time() - rec["t"] <= STALE_S:
             out.update({f"{name}/{p['pane_id']}": str(p.get("session_id") or "") for p in rec["data"]["panes"]})
     return {k: v for k, v in out.items() if v}
@@ -2808,7 +2827,8 @@ def chat_of(pane):
     try:
         machine, _, there = str(pane or "").rpartition("/")
         if machine:
-            return next((p.get("session_id") for p in MACHINES[machine]["data"]["panes"] if p["pane_id"] == there), None)
+            rec = MACHINES.get(machine)
+            return next((p.get("session_id") for p in (rec or {}).get("data", {}).get("panes", []) if p["pane_id"] == there), None)
         return chats_now({there: local_pane(there) or {}}).get(there) if there else None
     except Exception:
         return None
@@ -2840,7 +2860,7 @@ def wall_payload():
     chats = chats_now(panes)
     now = time.time()
     changes = {}
-    for name, rec in MACHINES.items():
+    for name, rec in machines_items():
         if now - rec["t"] <= STALE_S:
             for p in rec["data"]["panes"]:
                 screens[f"{name}/{p['pane_id']}"] = p.get("screen") or p.get("last_lines") or []
@@ -2865,7 +2885,7 @@ def wall_payload():
             a["changes"] = changes.get(a["id"])
         elif a.get("cwd") and kinds.is_coder(a.get("tool")):
             a["changes"] = gitview.changes_cached(a["cwd"], now)      # what the session's folder has changed (cached, computed in the background)
-    return {"agents": agents, "counts": d["counts"], "now": now, "available": available, "no_herdr": not shutil.which("herdr") and not MACHINES, "pet_show": pet_show(now)}
+    return {"agents": agents, "counts": d["counts"], "now": now, "available": available, "no_herdr": not shutil.which("herdr") and not machines_items(), "pet_show": pet_show(now)}
 
 
 def build_id():
@@ -3111,7 +3131,7 @@ def record_disks(machine, disks):
 def hardware_digest():
     """Per machine: the latest hardware numbers in plain words, for managers and the assistant. Only machines that report hardware."""
     out = {}
-    for n, r in sorted(MACHINES.items()):
+    for n, r in sorted(machines_items()):
         h = r["data"].get("hw")
         if not h:
             continue
@@ -3148,7 +3168,7 @@ LEDGER = starts.Ledger(_starts_load, _starts_save)
 def projects_now():
     ok, d = herdr("api", "snapshot", timeout=10)
     snap = d["result"]["snapshot"] if ok else {"panes": [], "workspaces": []}
-    return starts.projects(gitview.machine_name(), snap.get("panes"), snap.get("workspaces"), MACHINES,
+    return starts.projects(gitview.machine_name(), snap.get("panes"), snap.get("workspaces"), dict(machines_items()),
                            {k: v for k, v in GIT_REMOTE.items()}, GIT_LOCAL["data"] or [], stale_s=STALE_S)
 
 
@@ -3358,7 +3378,7 @@ def agent_titles():
     ok, d = herdr("api", "snapshot", timeout=10)
     for p in (d["result"]["snapshot"].get("panes", []) if ok else []):
         out[p["pane_id"]] = p.get("terminal_title_stripped") or ""
-    for name, rec in MACHINES.items():
+    for name, rec in machines_items():
         for p in (rec.get("data") or {}).get("panes") or []:
             out[f"{name}/{p['pane_id']}"] = ((p.get("session") or {}).get("title")) or p.get("terminal_title_stripped") or ""
     return out
@@ -3512,7 +3532,7 @@ def _folders_of(machine, ws=None, pane=None):
             if not isinstance(p, dict) or p.get("restore_error"):
                 continue
             consider(p.get("pane_id"), p.get("workspace_id"), p.get("cwd"), p.get("foreground_cwd"), "")
-    for mname, rec in list(MACHINES.items()):
+    for mname, rec in machines_items():
         data = (rec or {}).get("data") or {}
         for p in data.get("panes") or []:
             if not isinstance(p, dict):
@@ -3656,7 +3676,7 @@ def machines_payload():
     return {"local_name": gitview.machine_name(), "tool_names": dict(kinds.NAME), "now": now, "update": UPDATE["note"], "local_discovered": discovered_local(), "local_past": past_local(), "local_usage": usage_local(), "local_usage_other": usage_other_local(), "local_herdr": bool(shutil.which("herdr")), "local_tools": tools_local(), "local_hw": LOCAL_HW[0], "local_services": local_services(), "local_hw_hist": HW_HIST.get(gitview.machine_name(), []), "build": build_id(),
             "machines": [{"machine": n, "age": int(now - r["t"]), "herdr_version": r["data"]["herdr_version"], "control": r["data"]["control"],
                           "workspaces": r["data"]["workspaces"], "panes": r["data"]["panes"], "discovered": r["data"]["discovered"], "windows": r["data"].get("windows"), "past": [x for x in r["data"].get("past", []) if x["id"] not in hidden_past()], "usage": r["data"].get("usage"), "usage_other": r["data"].get("usage_other"), "create": bool(r["data"].get("create")), "tools": r["data"].get("tools"), "previews": r["data"].get("previews") or [], "services": r["data"].get("services") or [], "addr": r["data"].get("addr") or "", "hw": r["data"].get("hw"), "hw_hist": HW_HIST.get(n, []), "disks": r["data"].get("disks"), "disk_hist": DISK_HIST.get(n, [])}
-                         for n, r in sorted(MACHINES.items())]}
+                         for n, r in sorted(machines_items())]}
 
 
 PANE_META = {"t": 0.0, "panes": {}}       # pane_id -> herdr pane record, cached briefly for chat polls
@@ -3820,7 +3840,7 @@ def talk_view(now=None):
     """Seconds since each computer last reported to the hub, and since the hub last sent it something: the lines on the globe."""
     now = now if now is not None else time.time()
     return {m: {"heard": round(max(0.0, now - rec["t"]), 1), "sent": round(max(0.0, now - SENT_AT[m]), 1) if m in SENT_AT else None}
-            for m, rec in list(MACHINES.items())}
+            for m, rec in machines_items()}
 
 
 APP_API = 1                           # goes up only when an older app could no longer work with this hub
@@ -4072,7 +4092,7 @@ def all_pulls(ask=None):
         else:
             take(machine, r)
     jobs = [threading.Thread(target=lambda: take(me, pulls.listing() or {}), daemon=True)]
-    jobs += [threading.Thread(target=far, args=(m,), daemon=True) for m, rec in list(MACHINES.items()) if rec["data"].get("control") and now - rec["t"] <= STALE_S]
+    jobs += [threading.Thread(target=far, args=(m,), daemon=True) for m, rec in machines_items() if rec["data"].get("control") and now - rec["t"] <= STALE_S]
     for j in jobs:
         j.start()
     for j in jobs:
@@ -4213,7 +4233,7 @@ def search_chats(q, ask=None):
         else:
             take(machine, r, {p["session_id"]: f"{machine}/{p['pane_id']}" for p in panes if p.get("session_id")})
     jobs = [threading.Thread(target=here, daemon=True)]
-    jobs += [threading.Thread(target=far, args=(m, rec["data"].get("panes") or []), daemon=True) for m, rec in list(MACHINES.items()) if rec["data"].get("control") and now - rec["t"] <= STALE_S]
+    jobs += [threading.Thread(target=far, args=(m, rec["data"].get("panes") or []), daemon=True) for m, rec in machines_items() if rec["data"].get("control") and now - rec["t"] <= STALE_S]
     for j in jobs:
         j.start()
     for j in jobs:
@@ -4240,7 +4260,7 @@ def all_sites(ask=None):
         else:
             add(machine, r["sites"])
     jobs = [threading.Thread(target=lambda: add(gitview.machine_name(), sites.running()), daemon=True)]
-    jobs += [threading.Thread(target=far, args=(m,), daemon=True) for m, rec in list(MACHINES.items()) if rec["data"].get("control") and now - rec["t"] <= STALE_S]
+    jobs += [threading.Thread(target=far, args=(m,), daemon=True) for m, rec in machines_items() if rec["data"].get("control") and now - rec["t"] <= STALE_S]
     for j in jobs:
         j.start()
     for j in jobs:
@@ -4610,7 +4630,10 @@ def joins_view():
 def computers_view():
     """Every computer that reports to this hub or did, with what it allows and how its version compares."""
     now, out = time.time(), []
-    for name in sorted({*MACHINES, *_known_load()}):
+    known = _known_load()
+    with MACH_LOCK:
+        names = sorted({*MACHINES, *known})
+    for name in names:
         rec = MACHINES.get(name)
         d, last = (rec or {}).get("data") or {}, (rec or {}).get("t") or float((_known_load().get(name) or {}).get("last") or 0)
         b = d.get("build") or {}
@@ -4622,7 +4645,9 @@ def computers_view():
 def computers_op(b):
     """remove / update one computer. Returns (status, body)."""
     op, name = b.get("op"), b.get("name")
-    if not isinstance(name, str) or not beacon.NAME_RE.match(name) or name not in {*MACHINES, *_known_load()}:
+    with MACH_LOCK:
+        here = name in MACHINES if isinstance(name, str) else False
+    if not isinstance(name, str) or not beacon.NAME_RE.match(name) or not (here or name in _known_load()):
         return 404, {"ok": False, "error": "no computer by that name reports to this hub"}
     if op == "remove":
         try:
@@ -4636,8 +4661,9 @@ def computers_op(b):
         known = _known_load()
         known.pop(name, None)
         _known_save(known)
-        for d in (MACHINES, GIT_REMOTE, COMMANDS, KEY_SEEN, WATCH["silent"]):
-            d.pop(name, None)
+        with MACH_LOCK:
+            for d in (MACHINES, GIT_REMOTE, COMMANDS, KEY_SEEN, WATCH["silent"]):
+                d.pop(name, None)
         return 200, {"ok": True, **computers_view()}
     if op == "update":
         ok, said = remote_op(name, "update_here", {}, wait=180)
@@ -4825,7 +4851,16 @@ class Handler(BaseHTTPRequestHandler):
                 idle = None
             if me and idle is not None and idle >= 0:         # the app is in front there
                 FRONT.seen(me, idle, time.time())
-            agents, rev = LIVE.wait(q.get("agents", [""])[0], q.get("rev", [""])[0], wait)
+            held = False
+            if wait > 0:
+                held = APP_SYNC_SLOTS.acquire(blocking=False)
+                if not held:
+                    wait = 0.0                            # too many waits already: answer now, the app asks again
+            try:
+                agents, rev = LIVE.wait(q.get("agents", [""])[0], q.get("rev", [""])[0], wait)
+            finally:
+                if held:
+                    APP_SYNC_SLOTS.release()
             if not self._authed():                        # signed out while it waited
                 return self._send(401, {"error": "sign in required"})
             out = {"agents": agents, "rev": rev, "device": me, "talk": talk_view(), "pet_show": pet_show(), "joins": DOOR.view()["waiting"]}
@@ -4948,8 +4983,9 @@ class Handler(BaseHTTPRequestHandler):
             names += sorted({p["name"] for p in projects_now() if p.get("name") and p["name"] not in names})
             return self._send(200, {"ok": True, "rules": rules_list(), "projects": names[:100], "now": time.time()})
         if u.path == "/api/roots":
+            mach = dict(machines_items())
             return self._send(200, {"local": gitview.machine_name(), "roots": load_roots(),
-                                    "machines": sorted({gitview.machine_name(), *MACHINES}), "control": {n: bool(r["data"]["control"]) for n, r in MACHINES.items()}})
+                                    "machines": sorted({gitview.machine_name(), *mach}), "control": {n: bool(r["data"]["control"]) for n, r in mach.items()}})
         if u.path == "/api/proxmox":
             out = PVE.public()
             if out.get("ready"):
@@ -5041,7 +5077,7 @@ class Handler(BaseHTTPRequestHandler):
             elif not herdr_missing(d):
                 return self._send(502, {"error": "herdr snapshot failed"})
             now = time.time()
-            for name, rec in MACHINES.items():
+            for name, rec in machines_items():
                 if not rec["data"].get("control") or now - rec["t"] > STALE_S:
                     continue
                 for p in rec["data"].get("panes") or []:
@@ -5072,10 +5108,16 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             q = parse_qs(u.query)
             src = q.get("source", ["recent"])[0]
-            lines = min(max(int(q.get("lines", ["80"])[0]), 1), 500)
+            try:
+                pane = need_id(m.group(1))
+                lines = min(max(int(q.get("lines", ["80"])[0]), 1), 500)
+            except (ValueError, TypeError):
+                return self._send(400, {"error": "bad request"})
+            if pane.startswith("-") or ".." in pane:
+                return self._send(400, {"error": "bad pane id"})
             if src not in SOURCES:
                 return self._send(400, {"error": "bad source"})
-            ok, d = herdr("pane", "read", m.group(1), "--source", src, "--lines", str(lines))
+            ok, d = herdr("pane", "read", pane, "--source", src, "--lines", str(lines))
             # `pane read` prints the terminal text itself, not a JSON envelope.
             text = d if isinstance(d, str) else json.dumps(d)
             return self._send(200 if ok else 502, {"ok": ok, "text": text})
@@ -5105,7 +5147,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _check_password(self, read):
         """Check the password `read()` returns, one at a time and rate limited: None if it is right, else (code, message)."""
-        key = self.client_address[0]
+        key = self._device_ip()
         now = time.time()
         if not LOGIN_SLOTS.acquire(blocking=False):           # one password check at a time (each takes ~16 MB of scrypt): no parallel guessing
             return 429, "Another sign-in is being checked. Try again in a moment."
@@ -5146,7 +5188,7 @@ class Handler(BaseHTTPRequestHandler):
     def _join(self):
         """Another computer trades the code from `godctl add` for a reporter key that only works for its own name. For two minutes after a
         code was used, the same code from the same address for the same name gets the same answer again: the reply may have been lost."""
-        who, b = self.client_address[0], self._read_json()
+        who, b = self._device_ip(), self._read_json()
         ok, wait = JOIN_LIMIT.check(who, time.time())
         if not ok:
             return self._send(429, {"ok": False, "error": f"Too many wrong codes. Try again in {wait} seconds."})
@@ -5294,15 +5336,23 @@ class Handler(BaseHTTPRequestHandler):
     def _app_live(self):
         """This device shows the live status on its Lock Screen (with the address Apple gave it), or doesn't any more (none)."""
         b, me = self._read_json(), self._device()
-        if b is None or me is None:
+        if not isinstance(b, dict) or me is None:
             return self._send(400, {"ok": False, "error": "only a device signed in with the app can do this"})
+        began = b.get("began")
+        if began is not None:
+            try:
+                good = not isinstance(began, bool) and isinstance(began, (int, float)) and math.isfinite(float(began))
+            except (OverflowError, ValueError):
+                good = False
+            if not good:
+                return self._send(400, {"ok": False, "error": "bad request"})
         try:
             target = {**apns.clean_target(b["token"], b.get("env")), "t": time.time()} if b.get("token") else None
             if target and APNS.key_problem():
                 return self._send(409, {"ok": False, "error": APNS.key_problem()})
             old = next((t for i, t in DEVICES.live_targets(time.time()) if i == me["id"]), None)
-            if old and target and isinstance(b.get("began"), (int, float)):      # a new address for the one it already shows
-                target["t"] = min(target["t"], max(old["t"], float(b["began"])))
+            if old and target and began is not None:      # a new address for the one it already shows
+                target["t"] = min(target["t"], max(old["t"], float(began)))
             if not DEVICES.set_live(me["id"], target):
                 return self._send(404, {"ok": False, "error": "no such device"})
         except apns.ApnsError as e:
@@ -5345,9 +5395,11 @@ class Handler(BaseHTTPRequestHandler):
     def _shared(self):
         """Take in what was read, hidden or half-written on a page or in gv; the app, gv and every page share drafts."""
         b = self._read_json()
-        by = b.get("by") if isinstance(b, dict) and b.get("by") in ("phone", "web", "gv") else None
+        if not isinstance(b, dict):
+            return self._send(400, {"ok": False, "error": "bad changes"})
+        by = b.get("by") if b.get("by") in ("phone", "web", "gv") else None
         try:
-            SHARED.merge({k: b.get(k) for k in ("cleared", "opened", "hidden", "drafts")} if isinstance(b, dict) else b, by, time.time())
+            SHARED.merge({k: b.get(k) for k in ("cleared", "opened", "hidden", "drafts")}, by, time.time())
         except appsync.SyncError as e:
             return self._send(400, {"ok": False, "error": str(e)})
         except OSError:
@@ -5357,7 +5409,7 @@ class Handler(BaseHTTPRequestHandler):
     def _app_sync(self):
         """Take in what changed on one device: read, hidden, half-written messages. Never logged."""
         b, me = self._read_json(), self._device()
-        if b is None or me is None:
+        if not isinstance(b, dict) or me is None:
             return self._send(400, {"ok": False, "error": "only a device signed in with the app can do this"})
         if b.get("away") is True:                             # put down: alerts may go to the other devices again
             FRONT.left(me["id"])
@@ -5459,10 +5511,15 @@ class Handler(BaseHTTPRequestHandler):
     def _app_revoke(self):
         """Sign out the device with this id, or the one asking when no id is given."""
         b = self._read_json()
-        if b is None:
+        if not isinstance(b, dict):
             return self._send(400, {"ok": False, "error": "invalid request: bad JSON"})
         me = self._device() or {}
-        did = b["id"] if "id" in b else me.get("id")
+        if "id" in b:
+            did = b["id"]
+            if did is not None and (not isinstance(did, str) or not 0 < len(did) <= 200):
+                return self._send(400, {"ok": False, "error": "bad device id"})
+        else:
+            did = me.get("id")
         name = next((d["name"] for d in DEVICES.list(time.time()) if d["id"] == did), "")
         audit("device_signed_out", {"name": name}, self)
         try:
@@ -5647,8 +5704,11 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 return self._send(400, {"ok": False, "error": str(e)})
         if self.path == "/logout":
-            SESSIONS.revoke(auth.session_from_cookie(self.headers.get("Cookie")))
             self._extra = [("Set-Cookie", self._cookie("", 0))]
+            try:
+                SESSIONS.revoke(auth.session_from_cookie(self.headers.get("Cookie")))
+            except OSError:
+                return self._send(500, {"ok": False, "error": "signed out, but the hub could not save that: it may come back after a restart"})
             return self._send(200, {"ok": True})
         if self.path in ("/api/manager/revoke", "/api/manager/policy", "/api/controllers/select"):
             return self._manager_ui()
@@ -5814,7 +5874,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(403, {"ok": False, "error": "forbidden"})
             body = self._read_json() or {}
             machine = str(body.get("machine") or "")
-            if not machine or not (machine == gitview.machine_name() or machine in MACHINES):
+            with MACH_LOCK:
+                known_machine = machine in MACHINES
+            if not machine or not (machine == gitview.machine_name() or known_machine):
                 return self._send(400, {"ok": False, "error": "unknown machine"})
             audit("set_project_folders", {"machine": machine, "n": len(body.get("roots") or [])}, self)
             return self._send(200, {"ok": True, "roots": save_roots(machine, body.get("roots"))})
@@ -6078,11 +6140,11 @@ def _permission_all(self, a):
             if pr.get("sig") != sig:
                 failed.append({"pane": pane, "error": "The prompt changed since you looked. Review it and try again."})
                 continue
+            if prompts_mod.risk(pr) or LIVE_HARM_RE.search(" ".join(str(x) for x in [*(pr.get("summary") or []), *(pr.get("labels") or [])])):
+                failed.append({"pane": pane, "error": looks_risky})
+                continue
             if not rules_mod.is_eligible(pr):
                 failed.append({"pane": pane, "error": not_eligible})
-                continue
-            if LIVE_HARM_RE.search(" ".join(str(x) for x in [*(pr.get("summary") or []), *(pr.get("labels") or [])])):
-                failed.append({"pane": pane, "error": looks_risky})
                 continue
             try:
                 cid = enqueue_command(machine, "permission", {"pane": local, "choice": "once", "sig": sig})
@@ -6097,11 +6159,11 @@ def _permission_all(self, a):
         if pr.get("sig") != sig:
             failed.append({"pane": pane, "error": "The prompt changed since you looked. Review it and try again."})
             continue
+        if prompts_mod.risk(pr) or LIVE_HARM_RE.search(" ".join(str(x) for x in [*(pr.get("summary") or []), *(pr.get("labels") or [])])):
+            failed.append({"pane": pane, "error": looks_risky})
+            continue
         if not rules_mod.is_eligible(pr):
             failed.append({"pane": pane, "error": not_eligible})
-            continue
-        if LIVE_HARM_RE.search(" ".join(str(x) for x in [*(pr.get("summary") or []), *(pr.get("labels") or [])])):
-            failed.append({"pane": pane, "error": looks_risky})
             continue
         keys, why = keys_for_choice(pr, "once")
         if not keys:
@@ -6171,7 +6233,7 @@ def project_homes():
     """{computer: the folder its new projects go to}. A reporter from before this says nothing: ~/Projects."""
     me = gitview.machine_name()
     return {me: projects.default_parent(os.path.expanduser("~")),
-            **{m: str(rec["data"].get("projects_home") or "~/Projects") for m, rec in list(MACHINES.items()) if m != me}}
+            **{m: str(rec["data"].get("projects_home") or "~/Projects") for m, rec in machines_items() if m != me}}
 
 
 def project_moved(machine, r):
@@ -6227,8 +6289,10 @@ def _project(self, what, body):
     args = {k: v for k, v in body.items() if k != "machine"}
     self._audit_project(what, machine, args)
     code, out = project_exec(what, machine, args)
-    if code == 200 and what == "home" and MACHINES.get(machine):
-        MACHINES[machine]["data"]["projects_home"] = out["result"]["folder"]      # until its next report says so itself
+    if code == 200 and what == "home":
+        with MACH_LOCK:
+            if MACHINES.get(machine):
+                MACHINES[machine]["data"]["projects_home"] = out["result"]["folder"]      # until its next report says so itself
     if code == 200 and what == "move":
         project_moved(machine, out["result"])
     return self._send(code, out)
@@ -6369,6 +6433,8 @@ def _remote_action(self, body):
         if why:
             return self._send(409, {"ok": False, "risky": why, "error": f"This {why}. It needs a second yes."})
         args = {"pane": pane, "choice": choice, "sig": sig}
+        if choice != "reject" and prompts_mod.risk(rpane["prompt"]):
+            args["sure"] = True                              # the hub checked the second yes; the reporter checks it again
         if choice == "option":
             if not isinstance(a.get("index"), int):
                 return self._send(400, {"ok": False, "error": "which option?"})
@@ -6580,11 +6646,12 @@ def _agent_post(self):
             return self._send(400, {"ok": False, "error": "bad machine payload" + (f": {why}" if why else "")})
         if d["machine"] == gitview.machine_name():
             return self._send(400, {"ok": False, "error": "that is this hub's own name; pick another with --machine"})
-        if d["machine"] not in MACHINES and len(MACHINES) >= 20:
-            return self._send(400, {"ok": False, "error": "too many machines"})
-        before = {x["pane_id"]: x["agent_status"] for x in (MACHINES.get(d["machine"]) or {"data": {"panes": []}})["data"]["panes"]}
-        keep_ages(d["machine"], d["panes"], time.time())
-        MACHINES[d["machine"]] = {"t": time.time(), "data": d}
+        with MACH_LOCK:
+            if d["machine"] not in MACHINES and len(MACHINES) >= 20:
+                return self._send(400, {"ok": False, "error": "too many machines"})
+            before = {x["pane_id"]: x["agent_status"] for x in (MACHINES.get(d["machine"]) or {"data": {"panes": []}})["data"]["panes"]}
+            keep_ages(d["machine"], d["panes"], time.time())
+            MACHINES[d["machine"]] = {"t": time.time(), "data": d}
         record_hw(d["machine"], d.get("hw"))
         record_disks(d["machine"], d.get("disks"))
         if before:                                                              # a first push after a restart is not news
@@ -6595,10 +6662,11 @@ def _agent_post(self):
         return self._send(200, {"ok": True, "panes": len(d["panes"]), "hw_fast": hw_fast()})
     if p == "/api/agent/hw":                                                   # a quick hardware-only update while someone watches it live
         m, hw = str(body.get("machine") or ""), hwstats.clean(body.get("hw"))
-        if m not in MACHINES or not hw:
-            return self._send(400, {"ok": False, "error": "unknown machine or bad hardware sample"})
-        MACHINES[m]["data"]["hw"] = hw
-        MACHINES[m]["t"] = time.time()
+        with MACH_LOCK:
+            if m not in MACHINES or not hw:
+                return self._send(400, {"ok": False, "error": "unknown machine or bad hardware sample"})
+            MACHINES[m]["data"]["hw"] = hw
+            MACHINES[m]["t"] = time.time()
         record_hw(m, hw)
         return self._send(200, {"ok": True, "hw_fast": hw_fast()})
     if p == "/api/agent/git":

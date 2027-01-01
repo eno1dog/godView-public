@@ -136,21 +136,26 @@ class Undo:
         return {"message": d["message"], "effect": d["effect"], "warning": d["warning"], "code": any(o == "Restore code and conversation" for o, _ in d["options"]), "sign": _sign(d)}
 
     def empty(self):
-        """The old message is back in the input line: take it out."""
+        """The old message is back in the input line: take it out. Raises Trouble if it is still there afterwards."""
         self.until(lambda s: bool(self.input(s)), 3)
         for _ in range(3 if self.tool == "claude" else 40):
             now = self.input(self.screen() or "")
-            if now == "" or now is None:
-                return
+            if now == "":
+                return True
+            if now is None:
+                raise Trouble("its input line can't be seen, so nothing was done: look at its terminal")
             if self.tool == "claude":
                 self.keys("esc", "esc")
                 self.sleep(0.6)
                 if LIST in (self.screen() or ""):                      # it was only a suggestion
-                    return self.out()
+                    self.out()
             else:
                 self.keys("ctrl+u")
                 self.keys("backspace")
                 self.sleep(0.1)
+        if self.input(self.screen() or "") == "":
+            return True
+        raise Trouble("the old message is still in its input line: look at its terminal")
 
     def do(self, sign, code=True):
         if self.tool == "opencode":
@@ -175,19 +180,22 @@ class Undo:
         self.keys("enter")
         if self.until(lambda s: LIST not in s and DETAIL not in s, 15) is None:
             raise Trouble("Claude did not finish going back: look at its terminal")
-        self.empty()
+        return self.empty()
 
 
 def run(tool, status, args, screen, keys, text, sleep=time.sleep):
     """(ok, dict or words) for a pane that shows `tool`."""
     if tool not in ("claude", "opencode"):
         return False, CODEX if tool == "codex" else "this agent can't undo"
+    if status is None:
+        return False, "its pane isn't there right now: look at its terminal"
     if status not in ("idle", "done"):
         return False, "it is busy: stop it first"
     u = Undo(tool, screen, keys, text, sleep)
     try:
         if args.get("sign"):
-            u.do(str(args["sign"]), args.get("code") is not False)
+            if not u.do(str(args["sign"]), args.get("code") is not False):
+                return False, "it did not finish going back: look at its terminal"
             return True, {"ok": True}
         return True, u.look()
     except Trouble as e:

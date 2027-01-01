@@ -526,7 +526,7 @@ function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('o
 // ---------- derived data ----------
 const title = p => (p.terminal_title_stripped || p.terminal_title || '').replace(/^OC \| /, '');
 // Real OpenCode data (/api/sessions): each pane's session, plus its subagent sessions.
-let SESS = {panes: {}, sessions: {}, now: 0};
+let SESS = {panes: {}, sessions: {}, now: 0}, sessSig = '';
 let SINCE = {}, NOWS = 0;                             // pane_id -> epoch seconds it entered its current state; server clock
 const sessOf = p => SESS.sessions[SESS.panes[p.pane_id]];
 // A pane is a subagent when its session has a parent. Without session data (non-OpenCode), fall back to the title.
@@ -595,6 +595,7 @@ function updateStatus() {
 
 // ---------- polling ----------
 async function poll() {
+  if (document.hidden) return;
   try {
     const r = await fetch('/api/state');
     if (r.status === 401) { location.reload(); return; }   // the login session ended: show the sign-in page
@@ -615,18 +616,20 @@ async function poll() {
   } catch (e) { $('#conn').textContent = 'herdr unreachable: ' + e.message; }
 }
 async function pollLast() {
+  if (document.hidden) return;
   try {
     const r = await fetch('/api/last'); if (!r.ok) return;
     const j = await r.json(); LAST = j;
-    document.querySelectorAll('.irow[data-pane] .ilast').forEach(l => { const p = S && S.panes.find(x => x.pane_id === l.closest('.irow').dataset.pane); if (p) l.textContent = lastOf(p); });
+    document.querySelectorAll('.irow[data-pane] .ilast').forEach(l => { const p = S && S.panes.find(x => x.pane_id === l.closest('.irow').dataset.pane); if (p) { const t = lastOf(p); if (l.textContent !== t) l.textContent = t; } });
     document.querySelectorAll('.card[data-pane]').forEach(c => {
       const p = S && S.panes.find(x => x.pane_id === c.dataset.pane); if (!p) return;
-      const e = c.querySelector('.tail'); if (e) e.innerHTML = tailHtml(p);
-      const l = c.querySelector('.lastline'); if (l) l.textContent = ((LAST[p.pane_id] || []).slice(-1)[0] || '').trim();
+      const e = c.querySelector('.tail'); if (e) { const h = tailHtml(p); if (e.dataset.h !== h) { e.innerHTML = h; e.dataset.h = h; } }
+      const l = c.querySelector('.lastline'); if (l) { const t = ((LAST[p.pane_id] || []).slice(-1)[0] || '').trim(); if (l.textContent !== t) l.textContent = t; }
     });
   } catch (e) { /* next tick */ }
 }
 async function pollPrompts() {
+  if (document.hidden) return;
   try {
     const r = await fetch('/api/prompts'); if (!r.ok) return;
     const txt = await r.text();
@@ -636,15 +639,21 @@ async function pollPrompts() {
 setInterval(poll, 2000);
 setInterval(pollPrompts, 2000);
 async function pollSessions() {
+  if (document.hidden) return;
   try {
     const r = await fetch('/api/sessions'); if (!r.ok) return;
-    const j = await r.json(), changed = JSON.stringify(j.sessions) + JSON.stringify(j.panes) !== JSON.stringify(SESS.sessions) + JSON.stringify(SESS.panes);
-    SESS = j;
-    if (changed && S && route() === 'home') queueRender();
+    const txt = await r.text(), sig = txt.replace(/"now":\s*\d+/, '');   // now ticks every poll; compare the rest without re-stringifying
+    if (sig === sessSig) return;
+    sessSig = sig;
+    SESS = JSON.parse(txt);
+    if (S && route() === 'home') queueRender();
   } catch (e) { /* next tick */ }
 }
 setInterval(pollLast, 3000);
 setInterval(pollSessions, 5000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) { poll(); pollActivity(); pollSessions(); pollLast(); pollPrompts(); }
+});
 
 // ---------- routing ----------
 function route() { return location.hash.startsWith('#/docs') ? 'docs' : 'home'; }
@@ -1611,6 +1620,7 @@ function notifyEvent(e) {
 }
 
 async function pollActivity() {
+  if (document.hidden) return;
   try {
     const r = await fetch('/api/activity?since=' + (ACT_READY ? ACT_LAST : 0)); if (!r.ok) return;
     const j = await r.json(); ACT_SKEW = j.now - Date.now() / 1000;
@@ -1804,19 +1814,23 @@ async function renderDocs() {
   // A <section id> owns its heading's id, so the page never has two elements with the same id.
   const items = [...doc.querySelectorAll('section[id] > h2, h3[id]')].map(h => {
     const id = h.tagName === 'H2' ? h.parentElement.id : h.id;
-    h.insertAdjacentHTML('beforeend', `<a class="anchor" href="#/docs/${esc(id)}" aria-label="Link to this section">#</a>`);
+    h.insertAdjacentHTML('beforeend', `<a class="anchor" href="#/docs/${esc(encodeURIComponent(id))}" aria-label="Link to this section">#</a>`);
     return {id, text: h.firstChild.textContent, sub: h.tagName === 'H3'};
   });
   doc.querySelectorAll('pre').forEach(p => p.insertAdjacentHTML('afterbegin', '<button class="copy sm" type="button">Copy</button>'));
   $('#app').innerHTML = `<div class="docslayout"><nav class="toc" aria-label="On this page"><h4>Jump to</h4>
       <input type="search" id="toc-q" placeholder="Filter sections" aria-label="Filter sections">
-      ${items.map(i => `<a href="#/docs/${esc(i.id)}" data-sec="${esc(i.id)}" class="${i.sub ? 'sub' : ''}">${esc(i.text)}</a>`).join('')}</nav>
+      ${items.map(i => `<a href="#/docs/${esc(encodeURIComponent(i.id))}" data-sec="${esc(i.id)}" class="${i.sub ? 'sub' : ''}">${esc(i.text)}</a>`).join('')}</nav>
     <article class="docs">${doc.innerHTML}</article></div>`;
   bindDocs();
   scrollToSection();
 }
 
-function docSection() { const m = location.hash.match(/^#\/docs\/(.+)$/); return m ? decodeURIComponent(m[1]) : null; }
+function docSection() {
+  const m = location.hash.match(/^#\/docs\/(.+)$/);
+  if (!m) return null;
+  try { return decodeURIComponent(m[1]); } catch (e) { return null; }
+}
 function scrollToSection() {
   const id = docSection(), el = id && document.getElementById(id);
   if (el) el.scrollIntoView({block: 'start'}); else if (!id) scrollTo(0, 0);

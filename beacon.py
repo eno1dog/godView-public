@@ -443,6 +443,8 @@ def collect(machine, st, snapshot=None, reader=None, now=None, control=False, se
         sid = pane_sid(p)
         if sid:
             pane["session_id"] = str(sid)[:80]        # survives the trip so the hub can tell a pane from its view-only twin
+        if p.get("session_unclear"):
+            pane["session_unclear"] = True            # which chat is on this screen can't be told: later tasks must wait
         if sid in info:
             pane["session"] = info[sid]
         if pid in busy:
@@ -715,6 +717,8 @@ def clean_machine(d):
             sid = str(p.get("session_id") or "")[:80]
             if re.match(r"^[A-Za-z0-9_.:-]{1,80}$", sid):
                 panes[-1]["session_id"] = sid
+            if p.get("session_unclear") is True:
+                panes[-1]["session_unclear"] = True
             if panes[-1]["agent"] in agents.FULL and _clean_prompt(p.get("prompt")):      # an older reporter reads every tool's screen
                 panes[-1]["prompt"] = _clean_prompt(p["prompt"])
             if isinstance(p.get("main"), str) and p["main"].startswith("/") and p["main"].isprintable():
@@ -1381,6 +1385,12 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
             return False, "No permission prompt is showing in that pane any more."
         if pr["sig"] != sig:
             return False, "The prompt changed since you looked. Review it and try again."
+        why = prompts.risk(pr)
+        if why and choice != "reject" and args.get("sure") is not True:
+            options, i = pr.get("options") or [], args.get("index")
+            rejected = choice == "option" and isinstance(i, int) and 0 <= i < len(options) and options[i] == "Reject"
+            if not rejected:
+                return False, f"This {why}. It needs a second yes."
         if choice in ("option", "options", "text"):
             return answer_question(runner, pane, pr, args, read=lambda: (prompt_of or _prompt_of)(pane))
         return answer_choice(runner, pane, pr, choice, lambda: (prompt_of or _prompt_of)(pane))

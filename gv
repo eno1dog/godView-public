@@ -716,7 +716,7 @@ print(next((x["terminal_id"] for x in d if x["pane_id"]==sys.argv[1]),""))' "$pa
 if [ -z "$tid" ]; then printf 'That session has ended.\\n'; sleep 2; exit 1; fi
 printf '\\033]0;%s\\007' "$title"
 unset HERDR_ENV HERDR_PANE_ID HERDR_TAB_ID HERDR_WORKSPACE_ID
-err=$(mktemp 2>/dev/null || echo "/tmp/gvattach.$$")
+err=$(mktemp "${{TMPDIR:-/tmp}}/gvattach.XXXXXX" 2>/dev/null) || {{ printf 'Could not make a temporary file.\\n'; sleep 2; exit 1; }}
 herdr terminal attach "$tid" 2>"$err"; c=$?
 if [ $c -ne 0 ]; then
   if grep -q 'already has an attached client' "$err"; then
@@ -5766,8 +5766,8 @@ def notify(text, title="gv"):
     """A Mac notification, in the background (never blocks the screen)."""
     def go():
         try:
-            subprocess.run(["osascript", "-e", f"display notification {json.dumps(text)} with title {json.dumps(title)} sound name \"Glass\""],
-                           capture_output=True, timeout=10)
+            script = 'on run argv\n\tdisplay notification (item 1 of argv) with title (item 2 of argv) sound name "Glass"\nend run'
+            subprocess.run(["osascript", "-e", script, "--", str(text), str(title)], capture_output=True, timeout=10)
         except (OSError, subprocess.SubprocessError):
             pass
     threading.Thread(target=go, daemon=True).start()

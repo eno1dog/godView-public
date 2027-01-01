@@ -20,6 +20,11 @@ def label(role):
     return f"com.godview.{role}"
 
 
+def _systemd(text):
+    """Escape what systemd would otherwise expand as a specifier or environment variable."""
+    return str(text).replace("%", "%%").replace("$", "$$")
+
+
 def command_args(role, machine=None, scans=(), max_repos=None, allow_control=False, dry_run=False, allow_create=False):
     """The godctl arguments for a role (without python and the godctl path)."""
     if role == "beacon":
@@ -61,10 +66,11 @@ def render(role, *, system, home, python, here, url, key_file, **opts):
         data = {"Label": label(role), "ProgramArguments": args, "WorkingDirectory": home if role == "tunnel" else here, "EnvironmentVariables": env,
                 "RunAtLoad": True, "KeepAlive": True, "ThrottleInterval": 15, "StandardOutPath": log, "StandardErrorPath": log}
         return f"{home}/Library/LaunchAgents/{label(role)}.plist", plistlib.dumps(data), "launchd"
+    wd = _systemd(home if role == "tunnel" else here)
     unit = "\n".join([
         "[Unit]", f"Description=God View {role}", "After=network-online.target", "Wants=network-online.target", "",
-        "[Service]", f"WorkingDirectory={home if role == 'tunnel' else here}", *[f"Environment={shlex.quote(k + '=' + v)}" for k, v in env.items()],
-        f"ExecStart={shlex.join(args)}", "Restart=always", "RestartSec=10", "",
+        "[Service]", f"WorkingDirectory={wd}", *[f"Environment={shlex.quote(_systemd(k + '=' + v))}" for k, v in env.items()],
+        f"ExecStart={shlex.join([_systemd(a) for a in args])}", "Restart=always", "RestartSec=10", "",
         "[Install]", "WantedBy=default.target", ""])
     return f"{home}/.config/systemd/user/godview-{role}.service", unit, "systemd"
 
@@ -276,8 +282,9 @@ def keep_herdr(herdr, running):
                                          "RunAtLoad": True, "KeepAlive": True, "ThrottleInterval": 15, "StandardOutPath": log, "StandardErrorPath": log}))
         rc, out = (0, "") if running else _run("launchctl", "bootstrap", f"gui/{os.getuid()}", str(path))
     else:
-        path.write_text("\n".join(["[Unit]", "Description=herdr server (runs the coding agents)", "", "[Service]", f"WorkingDirectory={Path.home()}",
-                                   *[f"Environment={shlex.quote(k + '=' + v)}" for k, v in env.items()], f"ExecStart={shlex.join([herdr, 'server'])}", "Restart=always", "RestartSec=10", "",
+        path.write_text("\n".join(["[Unit]", "Description=herdr server (runs the coding agents)", "", "[Service]", f"WorkingDirectory={_systemd(Path.home())}",
+                                   *[f"Environment={shlex.quote(_systemd(k + '=' + v))}" for k, v in env.items()],
+                                   f"ExecStart={shlex.join([_systemd(herdr), 'server'])}", "Restart=always", "RestartSec=10", "",
                                    "[Install]", "WantedBy=default.target", ""]))
         _run("systemctl", "--user", "daemon-reload")
         rc, out = _run("systemctl", "--user", "enable", *([] if running else ["--now"]), path.name)

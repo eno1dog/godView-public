@@ -187,6 +187,7 @@ def through_hook(pane, pr, choice, read, session, home=None, sleep=time.sleep, t
 
 # ---------- does the screen say the same? (the trial before anything is answered this way)
 SEEN = {}
+SEEN_DONE = {}                     # key -> when it was logged; a None in SEEN says it was
 
 
 def compare(pane, pr, session, home=None, now=None):
@@ -202,8 +203,12 @@ def compare(pane, pr, session, home=None, now=None):
     if not hit and now - first < 5:                      # the hook may be a moment behind
         return None
     SEEN[key] = None
-    for k in [k for k, v in SEEN.items() if v and now - v > 3600]:
-        del SEEN[k]
+    SEEN_DONE[key] = now
+    for k in [k for k, v in SEEN.items() if (now - (SEEN_DONE.get(k, 0) if v is None else v)) > 3600]:
+        SEEN.pop(k, None)
+        SEEN_DONE.pop(k, None)
+    for k in [k for k in SEEN_DONE if k not in SEEN]:
+        SEEN_DONE.pop(k, None)
     r = "same" if hit else "different" if asks else "no hook"
     _log({"t": int(now), "pane": pane, "result": r, "tool": (hit or (asks[0] if asks else {})).get("tool", "")}, home)       # never what it asked
     return r

@@ -35,8 +35,16 @@ def reply(id_, result=None, error=None):
 
 
 def handle(ctx, req):
-    method, id_, params = req.get("method"), req.get("id"), req.get("params") or {}
+    if not isinstance(req, dict):
+        reply(None, error={"code": -32600, "message": "invalid request"})
+        return
+    method, id_, params = req.get("method"), req.get("id"), req.get("params")
+    if params is None:
+        params = {}
     if id_ is None:                                   # notification: no reply
+        return
+    if not isinstance(params, dict):
+        reply(id_, error={"code": -32602, "message": "params must be an object"})
         return
     easy_mode = ctx["mode"] == "easy"
     if method == "initialize":
@@ -48,15 +56,22 @@ def handle(ctx, req):
         tools = godsimple.tool_schemas() if easy_mode else [{k: t[k] for k in ("name", "description", "inputSchema")} for t in godclient.TOOLS]
         reply(id_, {"tools": tools})
     elif method == "tools/call":
-        name, args = params.get("name"), params.get("arguments") or {}
-        if easy_mode:
-            reply(id_, {"content": [{"type": "text", "text": godsimple.run(ctx["easy"], name, args)}]})
+        name, args = params.get("name"), params.get("arguments")
+        if args is None:
+            args = {}
+        if not isinstance(name, str) or not name or not isinstance(args, dict):
+            reply(id_, error={"code": -32602, "message": "tools/call needs a tool name and an arguments object"})
             return
         try:
+            if easy_mode:
+                reply(id_, {"content": [{"type": "text", "text": godsimple.run(ctx["easy"], name, args)}]})
+                return
             res = godclient.call_tool(ctx["client"], name, args)
             reply(id_, {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}]})
         except godclient.GodError as e:
             reply(id_, {"content": [{"type": "text", "text": f"error {e.status}: {e.message}"}], "isError": True})
+        except Exception as e:
+            reply(id_, {"content": [{"type": "text", "text": f"internal error ({type(e).__name__}): {str(e)[:200]}"}], "isError": True})
     else:
         reply(id_, error={"code": -32601, "message": f"method not found: {method}"})
 
@@ -73,9 +88,18 @@ def main():
             if not line:
                 continue
             try:
-                handle(ctx, json.loads(line))
-            except (ValueError, AttributeError) as e:
+                req = json.loads(line)
+            except ValueError as e:
                 print(f"bad message: {e}", file=sys.stderr)
+                reply(None, error={"code": -32700, "message": "invalid JSON"})
+                continue
+            try:
+                handle(ctx, req)
+            except Exception as e:
+                print(f"bad message: {e}", file=sys.stderr)
+                rid = req.get("id") if isinstance(req, dict) else None
+                if rid is not None:
+                    reply(rid, error={"code": -32603, "message": f"internal error: {type(e).__name__}"})
     finally:
         ctx["easy"].close()
 

@@ -9,8 +9,12 @@ user=$1; lport=$2; target=$3; shift 3
 while :; do
   for h in "$@"; do
     case "$h" in 10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) ct=3 ;; *) ct=8 ;; esac     # a home-network address answers in milliseconds; give up on it quickly
-    ssh -N -o BatchMode=yes -o StrictHostKeyChecking=yes ${GODVIEW_TUNNEL_ALIAS:+-o HostKeyAlias=$GODVIEW_TUNNEL_ALIAS} -o ExitOnForwardFailure=yes \
-        -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ConnectTimeout=$ct -L "127.0.0.1:$lport:$target" "$user@$h"
+    (
+      set -- -N -o BatchMode=yes -o StrictHostKeyChecking=yes
+      if [ -n "${GODVIEW_TUNNEL_ALIAS:-}" ]; then set -- "$@" -o "HostKeyAlias=$GODVIEW_TUNNEL_ALIAS"; fi
+      set -- "$@" -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o "ConnectTimeout=$ct" -L "127.0.0.1:$lport:$target" "$user@$h"
+      ssh "$@"
+    )
   done
   sleep 10
 done

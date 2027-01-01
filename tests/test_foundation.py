@@ -308,6 +308,7 @@ def test_login_slot_refuses_before_the_limiter_or_scrypt(monkeypatch):
         headers = {"Content-Length": "30"}
         rfile = io.BytesIO(b"password=whatever-1234567890")
         _check_password = server.Handler._check_password
+        _device_ip = server.Handler._device_ip
 
         def _next_of(self, p):
             return ""

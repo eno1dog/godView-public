@@ -6,6 +6,7 @@ and are kept the same for the app, the pages and gv. Only that one was emptied i
 a restart still hears that its words were sent.
 """
 import json
+import math
 import os
 import re
 import secrets
@@ -34,9 +35,15 @@ def _pane(x):
 
 def _when(x, now):
     """A time from a device, never later than now: one wrong clock must not mark future work as read."""
-    if isinstance(x, bool) or not isinstance(x, (int, float)) or not x >= 0:
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
         raise SyncError("bad time")
-    return min(float(x), now)
+    try:
+        v = float(x)
+    except (OverflowError, ValueError):
+        raise SyncError("bad time")
+    if not math.isfinite(v) or v < 0:
+        raise SyncError("bad time")
+    return min(v, now)
 
 
 def _group(changes, key, limit):
@@ -130,7 +137,19 @@ class Shared:
         drafts = {_pane(k): v for k, v in _group(changes, "drafts", MAX_DRAFTS).items()}
         if not all(isinstance(v, str) and len(v) <= DRAFT_MAX for v in drafts.values()):
             raise SyncError("bad drafts")
-        typed = changes.get("typed") if isinstance(changes.get("typed"), dict) else {}      # agent id -> when its words were last changed there
+        raw_typed = changes.get("typed")                # agent id -> when its words were last changed there
+        typed = {}
+        if isinstance(raw_typed, dict):                 # an app from before this sends no map (or "no"): ignored
+            for k, v in raw_typed.items():
+                if isinstance(v, bool) or not isinstance(v, (int, float)):
+                    raise SyncError("bad typed")
+                try:
+                    at = float(v)
+                except (OverflowError, ValueError):
+                    raise SyncError("bad typed")
+                if not math.isfinite(at) or at < 0:
+                    raise SyncError("bad typed")
+                typed[_pane(k)] = min(at, now)
         with self._lock:
             late = {}
             for k, v in drafts.items():                  # words a sleeping device still had to pass on, but that were sent since
@@ -326,7 +345,7 @@ class Live:
     def __init__(self, look, shared, every=0.4, clock=time.monotonic, sleep=time.sleep):
         self.look, self.shared, self.every, self.clock, self.sleep = look, shared, every, clock, sleep
         self._boot, self._lock = secrets.token_hex(4), threading.Lock()
-        self._at, self._sig, self._n, self._acts = None, None, 0, 0
+        self._at, self._sig, self._n, self._acts, self._looking = None, None, 0, 0, False
 
     def acted(self):
         """Someone just did something from a device or a page: the others should look now."""
@@ -335,12 +354,23 @@ class Live:
 
     def agents(self):
         with self._lock:
-            if self._at is None or self.clock() - self._at >= self.every:
-                sig = self.look()
+            tag = f"{self._boot}.{self._n}.{self._acts}"
+            mine = not self._looking and (self._at is None or self.clock() - self._at >= self.every)
+            if mine:
+                self._looking = True
+            else:
+                return tag
+        sig = None
+        try:
+            sig = self.look()                              # never under the lock: waiters must not queue behind a slow look
+        finally:
+            with self._lock:
+                self._looking = False
                 self._at = self.clock()
                 if sig is not None and sig != self._sig:          # None: this look failed, which is not news
                     self._sig, self._n = sig, self._n + 1
-            return f"{self._boot}.{self._n}.{self._acts}"
+                tag = f"{self._boot}.{self._n}.{self._acts}"
+        return tag
 
     def wait(self, agents, rev, seconds):
         """The current (agents, rev), as soon as either differs from what the device has, or after `seconds`."""

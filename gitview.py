@@ -7,6 +7,7 @@ lane 0, branches fork into side lanes, merges rejoin, and an open branch head is
 import os
 import re
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -454,7 +455,7 @@ def commit_all(top, message):
 
 def pull_ff(top):
     """Fetch and fast-forward the current branch. Never merges, rebases or overwrites local changes. Returns (ok, text)."""
-    rc, out, err = _run(top, "pull", "--ff-only", timeout=90)
+    rc, out, err = _run(top, "pull", "--ff-only", timeout=90, env={"GIT_TERMINAL_PROMPT": "0"})
     return (True, (out.strip().splitlines() or ["already up to date"])[-1]) if rc == 0 else (False, "git pull failed: " + (err or out).strip()[:200])
 
 
@@ -671,8 +672,22 @@ def copy_included(top, dest):
     done = size = 0
     real, into = os.path.realpath(top), os.path.realpath(dest)
     for rel in named.split("\0"):
-        src, to = os.path.join(real, rel), os.path.join(into, rel)
-        if not rel or rel not in ignored or os.path.realpath(src) != src or not os.path.isfile(src) or os.path.lexists(to):
+        parts = [x for x in rel.split("/") if x not in ("", ".")]
+        if not parts or any(x == ".." for x in parts) or os.path.isabs(rel):
+            continue
+        src = os.path.join(real, *parts)
+        to = os.path.join(into, *parts)
+        if rel not in ignored or os.path.realpath(src) != src or not os.path.isfile(src) or os.path.lexists(to):
+            continue
+        # refuse to make or copy through a link inside the new worktree (it could point anywhere)
+        cur, ok = into, True
+        for part in parts[:-1]:
+            cur = os.path.join(cur, part)
+            if os.path.lexists(cur):
+                if os.path.islink(cur) or not os.path.isdir(cur) or os.path.realpath(cur) != cur:
+                    ok = False
+                    break
+        if not ok:
             continue
         size += os.path.getsize(src)
         if done >= INCLUDE_FILES or size > INCLUDE_BYTES:
@@ -736,6 +751,8 @@ CHANGES_TTL = 45                  # seconds a folder's count is reused
 _CHANGES = {}                     # path -> (time, value)
 _CHANGES_BUSY = set()
 _CHANGES_SEM = None
+_CHANGES_LOCK = threading.Lock()
+CHANGES_KEEP = 500                # folders remembered at most; the oldest stale ones are dropped
 
 
 def change_stat(path, now=None):
@@ -766,32 +783,45 @@ def change_stat(path, now=None):
 
 def changes_cached(path, now=None, compute=None, background=True):
     """The last count for `path` (None until one exists); a stale or missing count is recomputed in a background thread, two at a time at most."""
-    import threading
     import time as _t
     global _CHANGES_SEM
     if not path:
         return None
     now = now or _t.time()
-    hit = _CHANGES.get(path)
-    if hit and now - hit[0] < CHANGES_TTL:
-        return hit[1]
-    fn = compute or change_stat
-    if not background:
-        v = fn(path)
-        _CHANGES[path] = (now, v)
-        return v
-    if path not in _CHANGES_BUSY:
-        _CHANGES_BUSY.add(path)
-        if _CHANGES_SEM is None:
-            _CHANGES_SEM = threading.Semaphore(2)
+    with _CHANGES_LOCK:
+        hit = _CHANGES.get(path)
+        if hit and now - hit[0] < CHANGES_TTL:
+            return hit[1]
+        fn = compute or change_stat
+        if not background:
+            v = fn(path)
+            _store_change(path, now, v)
+            return v
+        if path not in _CHANGES_BUSY:
+            _CHANGES_BUSY.add(path)
+            if _CHANGES_SEM is None:
+                _CHANGES_SEM = threading.Semaphore(2)
+            sem = _CHANGES_SEM
 
-        def work():
-            try:
-                with _CHANGES_SEM:
-                    v = fn(path)
-            except Exception:
-                v = None
-            _CHANGES[path] = (_t.time(), v)
-            _CHANGES_BUSY.discard(path)
-        threading.Thread(target=work, daemon=True).start()
-    return hit[1] if hit else None
+            def work():
+                try:
+                    with sem:
+                        v = fn(path)
+                except Exception:
+                    v = None
+                with _CHANGES_LOCK:
+                    _store_change(path, _t.time(), v)
+                    _CHANGES_BUSY.discard(path)
+            threading.Thread(target=work, daemon=True).start()
+        return hit[1] if hit else None
+
+
+def _store_change(path, now, value):
+    _CHANGES[path] = (now, value)
+    if len(_CHANGES) > CHANGES_KEEP:
+        cutoff = now - CHANGES_TTL
+        for k, (t, _) in list(_CHANGES.items()):
+            if k != path and t < cutoff:
+                _CHANGES.pop(k, None)
+        while len(_CHANGES) > CHANGES_KEEP:
+            _CHANGES.pop(next(iter(_CHANGES)))

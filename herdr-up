@@ -16,9 +16,13 @@ if ! herdr api snapshot >/dev/null 2>&1; then
 fi
 
 if ! curl -fs "http://127.0.0.1:$PORT/api/state" >/dev/null 2>&1; then
-  nohup python3 server.py --port "$PORT" >/tmp/herdr-web.log 2>&1 &
+  LOG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/herdr-web.XXXXXX")
+  chmod 700 "$LOG_DIR"
+  LOG="$LOG_DIR/herdr-web.log"
+  (umask 077; : > "$LOG")
+  nohup python3 server.py --port "$PORT" >>"$LOG" 2>&1 &
   sleep 1
-  echo "web UI started (log: /tmp/herdr-web.log)"
+  echo "web UI started (log: $LOG)"
 fi
 
 if [ $# -ge 1 ]; then

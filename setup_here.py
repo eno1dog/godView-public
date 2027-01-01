@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -88,8 +89,31 @@ def shell_file(home=None, shell=None, system=sys.platform):
     return None, name or "unknown"
 
 
+def _write_shell(file, text):
+    """Replace a shell rc file in one step, keeping its mode and writing through a link if it is one."""
+    target = Path(os.path.realpath(file))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        mode = os.stat(target).st_mode & 0o7777
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as f:
+            f.write(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def add_to_shell(file, name, bindir, here):
     """The commands on the PATH, and agents that start inside herdr. False when nothing had to change."""
+    file = Path(file)
     old = file.read_text(encoding="utf-8", errors="surrogateescape") if file.exists() else ""
     clean = BLOCK.sub("", old)
     addon = Path(here) / "deploy" / f"herdr-auto.{name}"
@@ -99,18 +123,17 @@ def add_to_shell(file, name, bindir, here):
     new = clean + ("" if not clean or clean.endswith("\n") else "\n") + ("\n" if clean.strip() else "") + "\n".join([*lines, END]) + "\n"
     if new == old:
         return False
-    file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(new, encoding="utf-8", errors="surrogateescape")                      # through a link, if that is what it is
+    _write_shell(file, new)                                                               # through a link, if that is what it is
     return True
 
 
 def remove_from_shell(file):
-    if file is None or not file.exists():
+    if file is None or not Path(file).exists():
         return False
-    old = file.read_text(encoding="utf-8", errors="surrogateescape")
+    old = Path(file).read_text(encoding="utf-8", errors="surrogateescape")
     if MARK not in old:
         return False
-    file.write_text(BLOCK.sub("", old), encoding="utf-8", errors="surrogateescape")
+    _write_shell(file, BLOCK.sub("", old))
     return True
 
 

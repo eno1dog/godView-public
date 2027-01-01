@@ -120,7 +120,8 @@ class Easy:
             raise EasyError(f"Slow down: you already acted {self.max_per_min} times in the last minute. Wait, then check overview.")
         gap = self.min_gap_s - (now - self._last_msg.get(agent_id, -1e9))
         if gap > 0:
-            raise EasyError(f"You just acted on that agent. Wait {int(gap) + 1} more seconds, then check read to see how it responded.")
+            what = "that project" if str(agent_id).startswith("project:") else "that agent"
+            raise EasyError(f"You just acted on {what}. Wait {int(gap) + 1} more seconds, then check overview or progress.")
 
     def _record(self, agent_id):
         now = self.clock()
@@ -433,7 +434,10 @@ class Easy:
         tool = str(tool or "opencode").strip().lower()
         if tool not in ("opencode", "claude", "codex"):
             raise EasyError("tool must be opencode, claude or codex")
+        key = f"project:{p['machine']}:{p['path']}"
+        self._throttle(key)
         rec = self._start_session(p, task, tool)
+        self._record(key)
         return (f"Starting a new {tool} agent in {p['name']} on {p['machine']} (takes about a minute). Task: {(task or 'improve the project')[:100]}. "
                 f"It works on branch {rec['branch']} and never pushes. Call progress later to see how it goes.")
 
@@ -466,7 +470,10 @@ class Easy:
             except EasyError as e:
                 if "permission" in str(e) or "managed by" in str(e) or "view only" in str(e):
                     raise
+        key = f"project:{p['machine']}:{p['path']}"
+        self._throttle(key)
         rec = self._start_session(p, text, tool)
+        self._record(key)
         return (f"Routed to {p['name']} on {p['machine']}{why}: starting a new {tool} agent there (about a minute) with their words as the task. "
                 f"It works on branch {rec['branch']} and never pushes. Use chat on it later to see the conversation.{alt}")
 
@@ -496,20 +503,26 @@ class Easy:
         d = "approve" if d in YES or d == "build" else "deny" if d in NO else d
         if d not in ("approve", "deny"):
             raise EasyError("decision must be approve or deny")
+        key = f"idea:{iid}"
+        self._throttle(key)
         try:                                       # no lease needed: deciding on ideas does not steer an agent, so it works while a manager brain holds it
             r = self.c.decide_idea(iid, d)
         except godclient.GodError as e:
             raise EasyError(self._explain(e))
+        self._record(key)
         x = r.get("idea") or {}
         if d == "deny":
             return f"Turned down: {x.get('title')}. It will not be suggested again."
         return f"Approved: {x.get('title')}. A local-model agent is building it on branch {x.get('branch')} in its own copy; it shows up for review in the God View when done."
 
     def brainstorm(self, project=None):
+        key = f"brainstorm:{project or ''}"
+        self._throttle(key)
         try:
             r = self.c.brainstorm(project)
         except godclient.GodError as e:
             raise EasyError(self._explain(e))
+        self._record(key)
         names = ", ".join(x["project"] for x in r.get("started") or [])
         return f"The local model is thinking up ideas for {names}. They arrive in a minute or two: call ideas then."
 
@@ -558,9 +571,14 @@ class Easy:
             a = self.resolve(who)
         except EasyError:
             p = self.resolve_project(who)          # a project rather than an agent: start a new agent to improve it
+            key = f"project:{p['machine']}:{p['path']}"
+            self._throttle(key)
             rec = self._start_session(p, goal or "")
+            self._record(key)
             return f"No agent named that, so I started a new OpenCode agent to improve {p['name']} on {p['machine']} (branch {rec['branch']}). Call progress later."
+        self._throttle(a["id"])
         rec = self._loop(a, goal, hours)
+        self._record(a["id"])
         return (f"Started a self-improvement loop on {a['name']} for up to {rec['hours']:g} h: it brainstorms, builds, reviews and tests in rounds, "
                 f"on branch {rec['branch']} (never pushed). Call progress to follow it.")
 
@@ -587,10 +605,15 @@ class Easy:
                     and byid[a["id"]].get("tool") == "opencode" and not byid[a["id"]]["readonly"] and not byid[a["id"]].get("loop")]
             try:
                 if idle:
+                    self._throttle(idle[0]["id"])
                     rec = self._loop(idle[0], goal, 2)
+                    self._record(idle[0]["id"])
                     done.append(f"{p['name']} on {p['machine']}: loop on {idle[0]['name']} (2 h, branch {rec['branch']})")
                 elif p.get("can_start"):
+                    key = f"project:{p['machine']}:{p['path']}"
+                    self._throttle(key)
                     rec = self._start_session(p, goal or "")
+                    self._record(key)
                     done.append(f"{p['name']} on {p['machine']}: new OpenCode agent (branch {rec['branch']})")
                 else:
                     skipped.append(f"{p['name']} (its computer does not allow starting work)")
@@ -695,7 +718,7 @@ def tool_schemas():
 
 def run(easy, tool, args):
     """Call a verb by name with a dict of arguments; returns the text answer. Never raises: errors become advice."""
-    a = args or {}
+    a = args if isinstance(args, dict) else {}
     try:
         if tool == "do":
             return easy.do(a.get("text", a.get("task", a.get("request", ""))), a.get("tool"))
@@ -746,3 +769,5 @@ def run(easy, tool, args):
         return personal(str(e))
     except godclient.GodError as e:
         return easy._explain(e)
+    except Exception as e:
+        return f"Internal error ({type(e).__name__}): {str(e)[:200]}. Nothing was done; check overview or tell the human."

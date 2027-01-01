@@ -35,13 +35,19 @@ done
 
 say() { printf '%s\n' "$*"; }
 do_() { if [ "$DRY" = 1 ]; then say "  would run: $*"; else "$@"; fi; }
+is_godview() { [ -f "$DIR/server.py" ] && [ -f "$DIR/godctl" ] && [ -f "$DIR/install.sh" ]; }
 
 if [ "$UNINSTALL" = 1 ]; then
+  if [ -e "$DIR" ] && ! is_godview; then say "$DIR exists and is not a godView copy; not touching it (set GODVIEW_HOME)." >&2; exit 1; fi
   if [ -f "$BIN/godctl" ] && grep -q "godview-installer" "$BIN/godctl" 2>/dev/null; then do_ "$BIN/godctl" setup --undo || true; fi   # the hub, the login items and the lines in your shell's file
   for c in gv godctl godview-hub; do
-    if [ -f "$BIN/$c" ] && grep -q "godview-installer" "$BIN/$c" 2>/dev/null; then do_ rm -f "$BIN/$c"; say "removed $BIN/$c"; fi
+    if [ -f "$BIN/$c" ] && grep -q "godview-installer" "$BIN/$c" 2>/dev/null; then
+      if [ "$DRY" = 1 ]; then say "  would remove $BIN/$c"; else rm -f "$BIN/$c"; say "removed $BIN/$c"; fi
+    fi
   done
-  if [ -d "$DIR/.git" ]; then do_ rm -rf "$DIR"; say "removed $DIR"; fi
+  if [ -d "$DIR/.git" ] && is_godview; then
+    if [ "$DRY" = 1 ]; then say "  would remove $DIR"; else rm -rf "$DIR"; say "removed $DIR"; fi
+  fi
   say "Your keys and history are in ~/.local/share/godview-hub; delete that folder too if you want them gone."
   exit 0
 fi
@@ -66,10 +72,13 @@ fi
 
 # 3. the code
 if [ -d "$DIR/.git" ]; then
+  if ! is_godview; then say "$DIR exists and is not a godView copy; move it away or set GODVIEW_HOME." >&2; exit 1; fi
   SETUP=0
   say "Updating $DIR"
   do_ git -C "$DIR" pull --ff-only --quiet || { say "Could not fast-forward $DIR (you have changes there?). Fix that, then run this again." >&2; exit 1; }
-  do_ "$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import service; service.restart_hub(); service.restart_beacon()' "$DIR" || true      # a hub that is kept running gets the new code
+  if ! do_ "$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import service; service.restart_hub(); service.restart_beacon()' "$DIR"; then
+    say "Could not restart the running hub; it will use the new code the next time it starts." >&2
+  fi
 else
   [ -e "$DIR" ] && { say "$DIR exists and is not a godView copy; move it away or set GODVIEW_HOME." >&2; exit 1; }
   say "Fetching godView into $DIR"
@@ -81,20 +90,26 @@ do_ mkdir -p "$BIN"
 for pair in "gv:gv" "godctl:godctl" "godview-hub:hub"; do
   name="${pair%%:*}"; fn="${pair##*:}"
   if [ "$DRY" = 1 ]; then say "  would write $BIN/$name"; continue; fi
-  cat > "$BIN/$name" <<LAUNCH
-#!/bin/sh
-# godview-installer: made by install.sh, safe to delete
-exec $PY -c 'import sys; sys.path.insert(0, "$DIR"); import launch; launch.$fn()' "\$@"
-LAUNCH
+  "$PY" - "$BIN/$name" "$DIR" "$PY" "$fn" <<'LAUNCHPY'
+import shlex, sys
+path, d, py, fn = sys.argv[1:5]
+code = "import sys; sys.path.insert(0, sys.argv.pop(1)); import launch; launch.%s()" % fn
+with open(path, "w", encoding="utf-8") as f:
+    f.write("#!/bin/sh\n# godview-installer: made by install.sh, safe to delete\n"
+            "exec %s -c %s %s \"$@\"\n" % (shlex.quote(py), shlex.quote(code), shlex.quote(d)))
+LAUNCHPY
   chmod +x "$BIN/$name"
 done
 
 # 5. join the hub on another computer, if that is what was asked
 if [ -n "$JOIN" ]; then
-  set -- join "$JOIN" ${WATCH:+--watch} ${NAME:+--machine "$NAME"}
-  if [ "$DRY" = 1 ]; then say "  would run: godctl $*"; exit 0; fi
+  set -- join "$JOIN"
+  if [ -n "$WATCH" ]; then set -- "$@" --watch; fi
+  if [ -n "$NAME" ]; then set -- "$@" --machine "$NAME"; fi
+  quoted=$("$PY" -c 'import shlex,sys; print(shlex.join(sys.argv[1:]))' "$BIN/godctl" "$@")
+  if [ "$DRY" = 1 ]; then say "  would run: $quoted"; exit 0; fi
   if (exec </dev/tty) 2>/dev/null; then GODVIEW_BIN="$BIN" "$BIN/godctl" "$@" </dev/tty; exit $?; fi
-  say "God View is installed. There is no terminal to ask in, so finish it yourself:  $BIN/godctl $* --yes"; exit 0
+  say "God View is installed. There is no terminal to ask in, so finish it yourself:  $quoted --yes"; exit 0
 fi
 
 # 6. set this computer up, after one question (it shows what it will do). With curl | sh the question comes from the terminal itself.

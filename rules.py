@@ -14,6 +14,8 @@ import tempfile
 import time
 from pathlib import Path
 
+import prompts
+
 PROJECT_MAX, REQUEST_MAX, RULES_MAX = 80, 300, 100
 TRUST_RE = re.compile(r"trust this folder|asks whether to trust|folder access", re.I)
 ARROW_RE = re.compile(r"^(?:[→▶•➜]\s*|->\s*)")
@@ -131,14 +133,15 @@ def requests_of(pr):
 
 
 def is_eligible(pr):
-    """True when the prompt could be answered by a rule at all (approval with Allow once, readable highlight, no trust)."""
-    return bool(requests_of(pr)) and pr.get("selected") is not None
+    """True when the prompt could be answered by a rule at all (approval with Allow once, readable highlight, no trust,
+    and nothing the second-yes check says can't be undone)."""
+    return bool(requests_of(pr)) and pr.get("selected") is not None and not prompts.risk(pr)
 
 
 def match(rules, cwd, pr):
     """The rule (dict) that applies to `pr` for a session working in `cwd`, or None. Exact on the request text."""
     reqs = requests_of(pr)
-    if not reqs or not isinstance(pr, dict) or pr.get("selected") is None:
+    if not reqs or not isinstance(pr, dict) or pr.get("selected") is None or prompts.risk(pr):
         return None
     for r in rules or []:
         if project_matches(cwd, r.get("project")) and r.get("request") in reqs:

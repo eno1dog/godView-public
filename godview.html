@@ -752,6 +752,7 @@ function applyHubDrafts(sh){
 }
 
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const shq=s=>"'"+String(s==null?'':s).replace(/'/g,"'\\''")+"'";
 const clean=t=>(t||'').replace(/^OC\s*\|\s*/,'');
 const ago=s=>s<5?'now':s<60?Math.floor(s)+'s':s<3600?Math.floor(s/60)+'m':s<86400?Math.floor(s/3600)+'h':Math.floor(s/86400)+'d';
 const stOf=p=>COL[p.agent_status]?p.agent_status:'unknown';
@@ -1005,7 +1006,10 @@ function renderPast(){
   let h='';
   for(const k of Object.keys(by).sort((a,b)=>Math.max(...by[b].map(x=>x.updated))-Math.max(...by[a].map(x=>x.updated)))){
     const [mach,proj]=k.split('|');h+=`<div class="pj">${esc(proj)} <span>${esc(mach)}</span></div>`;
-    h+=by[k].slice(0,8).map(r=>`<div class="ps"><span class="a">${ago(S.now-r.updated/1000)}</span><span class="t" title="${esc(r.title)} — ${esc(r.cwd)}">${r.tool&&r.tool!=='opencode'?`<span class="lchip">[${r.tool==='claude'?'claude':'codex'}]</span> `:''}${esc(r.title)}</span><span class="k">${r.tokens?kfmt(r.tokens)+' tok':''}</span>${r.machine?`<button data-copy="cd &quot;${esc(r.cwd)}&quot; &amp;&amp; ${r.tool==='claude'?'claude --resume':r.tool==='codex'?'codex resume':'opencode --session'} ${esc(r.id)}" title="run this on ${esc(r.machine)}">copy command</button>`:`<button data-resume="${esc(r.id)}" data-ctl title="continue this session in a new herdr workspace">resume</button>`}<button data-forget="${esc(r.id)}" data-ctl title="hide this session from the God View (OpenCode keeps it)">forget</button></div>`).join('');
+    h+=by[k].slice(0,8).map(r=>{
+      const cmd=`cd ${shq(r.cwd)} && ${r.tool==='claude'?'claude --resume':r.tool==='codex'?'codex resume':'opencode --session'} ${shq(r.id)}`;
+      return `<div class="ps"><span class="a">${ago(S.now-r.updated/1000)}</span><span class="t" title="${esc(r.title)} — ${esc(r.cwd)}">${r.tool&&r.tool!=='opencode'?`<span class="lchip">[${r.tool==='claude'?'claude':'codex'}]</span> `:''}${esc(r.title)}</span><span class="k">${r.tokens?kfmt(r.tokens)+' tok':''}</span>${r.machine?`<button data-copy="${esc(cmd)}" title="run this on ${esc(r.machine)}">copy command</button>`:`<button data-resume="${esc(r.id)}" data-ctl title="continue this session in a new herdr workspace">resume</button>`}<button data-forget="${esc(r.id)}" data-ctl title="hide this session from the God View (OpenCode keeps it)">forget</button></div>`;
+    }).join('');
     if(by[k].length>8)h+=`<div class="usub">+${by[k].length-8} older</div>`;
   }
   if(!h)h='<div class="usub">no session matches the filter</div>';
@@ -1574,11 +1578,13 @@ function previewLine(v){
 const resetBtn=v=>v.resettable?`<button class="x" data-pv="reset" data-pm="${esc(v.machine)}" data-pn="${esc(v.name)}" title="put the app's data back to its saved clean copy (saved ${v.snapshot_age<3600?Math.max(1,Math.floor(v.snapshot_age/60))+' min':Math.floor(v.snapshot_age/3600)+' h'} ago)">⟲ reset data</button>`:'';
 function previewPanel(p){
   const v=previewFor(p,S.previews);if(!v)return'';
-  const ctl=SPEC||viewOnly(p)?'':'data-ctl';
-  return`<div class="sec">preview <span class="dim">· ${esc(p.machine||S.localName)}</span></div><div class="pv"><div class="pvl ${v.running?(v.behind?'warn':'ok'):''}">${esc(v.name)} · ${esc(previewLine(v))}</div><div class="pvb" ${ctl}>${v.running?`<a class="x go" href="${esc(v.url)}" target="_blank" rel="noopener">open ↗</a><button class="x${v.behind?' hl':''}" data-pv="restart" data-pm="${esc(v.machine)}" data-pn="${esc(v.name)}" title="restart it so it runs the newest code">↻ restart${v.behind?' ('+v.behind+' new)':''}</button><button class="x" data-pv="stop" data-pm="${esc(v.machine)}" data-pn="${esc(v.name)}">■ stop</button>`+resetBtn(v):`<button class="x go" data-pv="start" data-pm="${esc(v.machine)}" data-pn="${esc(v.name)}" title="run the project's app on ${esc(p.machine||S.localName)}">▶ run</button>${resetBtn(v)}`}</div></div>`;
+  return`<div class="sec">preview <span class="dim">· ${esc(p.machine||S.localName)}</span></div><div class="pv"><div class="pvl ${v.running?(v.behind?'warn':'ok'):''}">${esc(v.name)} · ${esc(previewLine(v))}</div><div class="pvb" data-ctl>${v.running?`<a class="x go" href="${esc(v.url)}" target="_blank" rel="noopener">open ↗</a><button class="x${v.behind?' hl':''}" data-pv="restart" data-pm="${esc(v.machine)}" data-pn="${esc(v.name)}" title="restart it so it runs the newest code">↻ restart${v.behind?' ('+v.behind+' new)':''}</button><button class="x" data-pv="stop" data-pm="${esc(v.machine)}" data-pn="${esc(v.name)}">■ stop</button>`+resetBtn(v):`<button class="x go" data-pv="start" data-pm="${esc(v.machine)}" data-pn="${esc(v.name)}" title="run the project's app on ${esc(p.machine||S.localName)}">▶ run</button>${resetBtn(v)}`}</div></div>`;
 }
 async function previewDo(action,machine,name){
   if(SPEC)return false;
+  const v=(S.previews||[]).find(x=>x.name===name&&(x.machine||'')===machine);
+  const owner=v&&(S.panes||[]).find(p=>previewFor(p,S.previews)===v);
+  if(owner&&viewOnly(owner)){toast(viewMsg(owner));return false}
   if(action==='reset'&&!await ask({title:'Reset the preview\'s data?',who:name+' · '+machine,text:'Stops the app, replaces its data with the saved clean copy, and starts it again if it was running. Everything created or changed in the preview since that copy was taken is lost. The project\'s code is not touched.',label:'Reset data',tone:'bad'}))return false;
   toast(action==='start'?'starting '+name+'…':action==='stop'?'stopping '+name+'…':action==='reset'?'resetting the data of '+name+'…':'restarting '+name+'…');
   const r=await postTo('/api/preview/'+action,{machine,name});
