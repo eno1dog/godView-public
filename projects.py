@@ -8,7 +8,6 @@ import json
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import time
 
@@ -234,7 +233,7 @@ def _installed(tool, which):
         raise ProjectError(f"{TOOLS[tool]} is not installed on that computer")
 
 
-def plan(a, home, which=shutil.which):
+def plan(a, home, which=agents.which):
     """Validate a request and describe exactly what will happen. Raises ProjectError for anything unsafe or incomplete."""
     mode = a.get("mode", "new")
     if mode not in ("new", "existing", "clone"):
@@ -439,7 +438,7 @@ def _git(path, *args, run=subprocess.run, timeout=60):
     return p.returncode == 0, (p.stderr or p.stdout or "").strip()
 
 
-def create(a, *, home, herdr, which=shutil.which, run=subprocess.run, sleep=time.sleep, progress=None):
+def create(a, *, home, herdr, which=agents.which, run=subprocess.run, sleep=time.sleep, progress=None):
     """Do what `plan` describes. `herdr(*args)` runs a herdr command and returns its parsed JSON (raising on failure).
     Returns {path, workspace, agents, notes}. A failure partway leaves what was already made (and says so)."""
     pl = plan(a, home, which)
@@ -515,7 +514,7 @@ def create(a, *, home, herdr, which=shutil.which, run=subprocess.run, sleep=time
     return {"path": path, "workspace": ws["workspace"]["workspace_id"], "agents": started, "notes": notes, "warnings": warnings}
 
 
-def add_session(a, *, herdr, which=shutil.which, sleep=time.sleep, progress=None):
+def add_session(a, *, herdr, which=agents.which, sleep=time.sleep, progress=None):
     """Start one more agent (or a terminal) in an existing herdr workspace, in a new pane split off the one shown last.
     The folder comes from the workspace's own panes, never from the request. Returns {path, workspace, agents, notes, warnings}."""
     ws_id = str(a.get("workspace") or "")

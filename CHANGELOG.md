@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The new-session picker also finds tools in the usual folders a background service doesn't search (npm's own folder, Bun, Volta), and offers Cursor, Amp, Droid and Kilo where the program really is that tool (`agents.py`).
 - Open a pull request for an agent's branch from the web page or gv. You see where it goes, who can read it, the commits, the title and the text first. It sends the commit you saw, never forces and never merges (`ghwork.py`, through `gh`).
 - Start an agent on a GitHub issue: `/issues` on the web page, `/git issues` in gv. You read the exact message first. The issue's text is marked as a quote, hidden text is left out, and the agent works in its own copy of the project.
 - A project can name setup commands for its new copies in `.worktreesetup` (`npm ci`). They run only after you read them on that computer with `godctl worktree-setup`, and every change needs a new yes (`wtsetup.py`).
