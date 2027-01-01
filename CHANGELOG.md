@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A terminal never shows another agent's chat.** With two agents in one folder, or a Claude Code chat working in the background, the wrong chat could show. Now the terminal's own process says which chat it has open; when that isn't sure, God View shows the terminal and no chat. Update every computer that reports to your hub.
 - Branches that Claude Code, Codex, Copilot, Cursor and Devin name themselves (`claude/…`, `codex/…`) count as an agent's: they can be reviewed, merged and sent as a pull request. A folder such a tool made is never removed.
 - Failing checks reach the agent without colour codes, and a pull request's text leaves out the commit's "Co-Authored-By" lines.
 - Kimi's chats can be read, and a click on a Qwen Code or Grok terminal on the web page opens its chat.
