@@ -205,6 +205,22 @@ def test_the_yes_card_draws_plain_lines_and_takes_only_its_key():
     assert "one line" in drawn
 
 
+def test_ctrl_c_on_any_screen_closes_gv_cleanly(monkeypatch):
+    import io
+    cfg = {**gv.DEFAULTS, "local": "laptop"}
+    monkeypatch.setattr(gv, "load_cfg", lambda: cfg)
+    class Hub:
+        def __init__(self, cfg): pass
+        def _open(self): return True
+        def connect(self): pass
+    monkeypatch.setattr(gv, "Hub", Hub)
+    monkeypatch.setattr(gv.curses, "wrapper", lambda f: (_ for _ in ()).throw(KeyboardInterrupt()))
+    monkeypatch.setattr(sys, "argv", ["gv"])
+    out = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", out)
+    assert gv.main() == 0 and "Traceback" not in out.getvalue()
+
+
 def test_gv_offers_to_start_the_hub_only_where_there_is_none(monkeypatch):
     import types
     import setup_here

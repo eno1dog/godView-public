@@ -5987,7 +5987,10 @@ def main():
     if guide:                                  # iTerm's cursor-line highlight would paint a bar across the screen
         sys.stdout.write("\033]1337;HighlightCursorLine=false\a"); sys.stdout.flush()
     try:
-        curses.wrapper(lambda scr: App(scr, hub, cfg).loop())
+        try:
+            curses.wrapper(lambda scr: App(scr, hub, cfg).loop())
+        except KeyboardInterrupt:                 # ctrl+c on any screen closes gv cleanly
+            pass
     finally:
         sys.stdout.write(PASTE_OFF); sys.stdout.flush()
         if guide:

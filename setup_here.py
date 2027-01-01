@@ -35,6 +35,10 @@ def checks(which=shutil.which, version=sys.version_info):
 HERDR = "curl -fsSL https://herdr.dev/install.sh | sh"
 
 
+ENDING = "Open a new terminal, start an agent, type gv."
+NO_PASSWORD = "There is no password set: without a password, any program or user on this computer can control your agents through the hub."
+
+
 def run(port=8787, out=print, which=shutil.which):
     rows = checks(which)
     for ok, required, text in rows:
@@ -48,27 +52,24 @@ def run(port=8787, out=print, which=shutil.which):
         out("\n" + problem)
         return 1
     server.load_agent_key()
-    hub, gv, ctl = command("godview-hub"), command("gv"), command("godctl")
-    steps = [f"{ctl} setup\n       asks once, then does the rest: herdr (which runs your agents), the hub, and your terminal" if port == 8787 else
-             f"{ctl} install hub --port {port}\n       starts the hub now and at every login; then open http://127.0.0.1:{port}/godview",
-             "open a new terminal window and start an agent as you always do (claude, codex, ...): it shows up by itself",
-             f"{gv}\n       shows all of them. In a browser: http://127.0.0.1:{port}/godview"]
-    out(f"""
-Keys are in {godclient.data_dir()} (agent.key and brain.key stay here; never share them).
-
-What to do now:
-""" + "\n".join(f"  {i}. {s}" for i, s in enumerate(steps, 1)))
+    ctl, gv = command("godctl"), command("gv")
+    out(f"Keys are in {godclient.data_dir()} (agent.key and brain.key stay here; never share them).")
     if os.environ.get("GODVIEW_INSTALLED"):
-        out(f"""
-On this computer there is no password: any program or user on it can control your agents through the hub.
-Never open the hub to the internet. More computers, passwords and phones: DEPLOY.md in {Path(__file__).resolve().parent}""")
-        return 0
-    out(f"""
-On this computer there is no password: any program or user on it can control your agents through the hub.
-If you share this computer, run  {hub} --set-password  and start the hub with --auth.
-
-To add another computer:  {ctl} add      prints the one command to run there
-Never open the hub to the internet. DEPLOY.md has the details.""")
+        out("What to do now:")
+        if port == 8787:
+            out(f"  1. {ctl} setup")
+        else:
+            out(f"  1. {ctl} install hub --port {port}")
+        out("  2. open a new terminal and start an agent")
+        out(f"  3. {gv}   \u00b7  http://127.0.0.1:{port}/godview")
+        out(NO_PASSWORD)
+        out(f"To take it back:  {ctl} setup --undo  \u00b7  Never open the hub to the internet  \u00b7  Update later:  godctl update")
+    else:
+        out(f"Start the hub:  {ctl} install hub --port {port}  \u00b7  http://127.0.0.1:{port}/godview")
+        out(NO_PASSWORD)
+        out(f"To add another computer:  {ctl} add  \u00b7  To take it back:  {ctl} setup --undo")
+        out("Never open the hub to the internet.")
+    out(ENDING)
     return 0
 
 
@@ -202,43 +203,30 @@ def setup(yes=False, undo=False, ask=input, out=print, machine=None, watch=False
             rc = joining.join(machine=machine, watch=watch, ask=ask, out=out, hubs=hubs)
             if rc is not None:
                 return rc
-            out("\nOr this computer gets a hub of its own:")
 
     def hub():
         if service.our_hub() is None and service.answers():
-            return "a hub runs here already; it is left as it is"
-        return f"the hub runs, and starts by itself: {service.install_hub()['open']}"
-    rc = steps("herdr and the hub", hub, head=["\nSet up this computer:"], yes=yes, ask=ask, out=out, later="godctl setup")
+            return "hub (already running)"
+        return f"hub at {service.install_hub()['open']}"
+    rc = steps("the hub, starting now and at every login", hub, head=["Set up this computer:"], yes=yes, ask=ask, out=out, later="godctl setup", password_warning=True)
     if rc is not None:
-        out("\nNow open a NEW terminal window. Start an agent as you always do (claude, codex, opencode), and in another window type:  gv")
-        out("Agents that already run in other windows are listed too, but only to look at: start them again to answer and message them from here.")
-        import doctor
         import joining
-        if not yes and rc == 0:
-            try:
-                ask_projects(ask, out)
-            except (EOFError, KeyboardInterrupt):
-                pass
-            doctor.fix(ask=ask, out=out)
         if not yes and rc == 0 and service.our_hub() is not None and joining.tailscale_ip():
             try:
-                if ask("\nUse this from your other computers and your phone too, over Tailscale? It asks you to choose a password. [y/N] ").strip().lower() in ("y", "yes"):
+                if ask("Use this from your other computers and your phone too, over Tailscale? It asks you to choose a password. [y/N] ").strip().lower() in ("y", "yes"):
                     where = joining.open_hub(out=out)
                     if where:
-                        out(f"Open. From your other computers and your phone: http://{where}/godview")
+                        out(f"Open at http://{where}/godview")
             except (EOFError, KeyboardInterrupt):
                 pass
-        out("\nHow it stands now (any time:  godctl doctor):")
-        doctor.say(doctor.look(hub=doctor.hub_row), out)
-        out("\nThe iPhone or iPad app?  It needs an https address:  godctl phone")
-        out("Another computer?  In gv, type /add. God View is on one already?  Put Tailscale on both, then here:  godctl join")
+        out(ENDING)
     return 1 if rc is None else rc
 
 
-def steps(what, keep, head, first=None, yes=False, ask=input, out=print, later="godctl setup"):
-    """What a hub's computer and one that joins it have in common: herdr, `keep` (the hub or the reporter), and the shell's file. `first` comes after
-    the question and before anything else: when it raises, nothing was changed. After that each step stands alone: one that fails is said, and the rest
-    still happens. Returns how it went (0 or 1), or None when nothing was changed."""
+def steps(what, keep, head, first=None, yes=False, ask=input, out=print, later="godctl setup", password_warning=False):
+    """What a hub's computer and one that joins it have in common: herdr, its add-ons, `keep` (the hub or the reporter), and the shell's file.
+    `first` comes after the question and before anything else: when it raises, nothing was changed. After that each step stands alone: one that fails
+    is said, and the rest still happens. Returns how it went (0 or 1), or None when nothing was changed."""
     import service
     here, home = Path(__file__).resolve().parent, Path.home()
     bindir = Path(os.environ.get("GODVIEW_BIN") or home / ".local" / "bin")
@@ -246,14 +234,15 @@ def steps(what, keep, head, first=None, yes=False, ask=input, out=print, later="
     tilde = lambda p: str(p).replace(str(home), "~", 1)
     os.environ["PATH"] = os.pathsep.join(dict.fromkeys([str(bindir), str(home / ".local" / "bin"), *os.environ.get("PATH", "").split(os.pathsep)]))
     have = shutil.which("herdr")
-    todo = ([] if have else ["get herdr, which runs your agents, with its own installer (https://herdr.dev)"]) + [
-        f"keep {what} running: now, and at every login",
-        f"add a few lines to {tilde(file)}, so claude, codex and opencode typed in any terminal show up in God View" if file else f"(your shell, {name}, has no add-on yet: start agents inside  herdr)"]
     for h in head:
         out(h)
-    for i, t in enumerate(todo, 1):
-        out(f"  {i}. {t}")
-    out("Nothing needs sudo. To take it back:  godctl setup --undo")
+    out("  herdr (from its own installer at https://herdr.dev)")
+    out("  add-ons for your coding tools (herdr's, and Claude Code's plan limits)")
+    out(f"  {what}")
+    out(f"  lines in {tilde(file)}" if file else f"  (your shell, {name}, has no add-on yet: start agents inside herdr)")
+    if password_warning:
+        out(NO_PASSWORD)
+    out("To take it back:  godctl setup --undo")
     if not yes:
         try:
             if ask("Do this now? [Y/n] ").strip().lower() not in ("", "y", "yes"):
@@ -282,15 +271,25 @@ def steps(what, keep, head, first=None, yes=False, ask=input, out=print, later="
         path = have or get_herdr()
         if not path:
             raise RuntimeError(f"herdr was not installed. Try it yourself:  {HERDR}")
-        said = service.keep_herdr(path, herdr_runs())
+        service.keep_herdr(path, herdr_runs())
         for _ in range(40):
             if herdr_runs():
-                return said
+                return "herdr"
             time.sleep(0.25)
         raise RuntimeError("herdr doesn't answer yet. Type  herdr  in a window to see why")
 
+    def add_ons():
+        import doctor
+        said = []
+        bad = doctor.fix(yes=True, quiet=True, which=shutil.which, out=said.append)
+        if bad:
+            why = next((x.strip() for x in said if x.strip()), "could not install them")
+            raise RuntimeError(f"add-ons for your coding tools: {why}")
+        return "add-ons for your coding tools"
+
     step(herdr)
+    step(add_ons)
     step(keep)
     if file:
-        step(lambda: f"{tilde(file)}: {'lines added' if add_to_shell(file, name, bindir, here) else 'nothing to change'}")
+        step(lambda: f"lines in {tilde(file)}" if add_to_shell(file, name, bindir, here) else f"lines in {tilde(file)} (already set)")
     return 1 if bad else 0

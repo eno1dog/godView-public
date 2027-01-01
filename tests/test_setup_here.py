@@ -79,6 +79,52 @@ def newcomer(tmp_path, monkeypatch):
     return tmp_path, did
 
 
+def test_setup_says_what_it_will_do_before_the_first_yes_and_ends_with_one_line(newcomer, monkeypatch):
+    import joining
+    import service
+    home, did = newcomer
+    monkeypatch.setattr(service, "our_hub", lambda *a: 8787)
+    monkeypatch.setattr(joining, "tailscale_ip", lambda *a: "100.64.0.10")
+    monkeypatch.setattr(joining, "open_hub", lambda out: None)
+    said, asked = [], []
+    assert setup_here.setup(ask=lambda q: asked.append(q) or "", out=said.append) == 0
+    text = "\n".join(said)
+    for fact in ("herdr", "herdr.dev", "add-ons", "~/.zshrc", "starting now and at every login",
+                 "godctl setup --undo", "without a password", "any program", "control your agents"):
+        assert fact in text.split("Do this now?")[0], fact
+    assert sum(x.startswith("  ok      ") for x in said) == 4 and said[-1] == setup_here.ENDING
+    assert len(asked) == 2 and "password" in asked[1] and "[y/N]" in asked[1]       # Tailscale alone, and no by default
+    assert not any("projects" in q.lower() for q in asked)
+
+
+def test_add_ons_are_part_of_the_first_yes(newcomer, monkeypatch):
+    import doctor
+    home, did = newcomer
+    calls = []
+    monkeypatch.setattr(doctor, "fix", lambda **k: calls.append(k) or 0)
+    asked, said = [], []
+    assert setup_here.setup(ask=lambda q: asked.append(q) or "", out=said.append) == 0
+    assert len(calls) == 1 and calls[0]["yes"] is True and calls[0]["quiet"] is True
+    assert len(asked) == 1 and "  ok      add-ons for your coding tools" in said
+
+
+def test_tailscale_is_a_second_question_that_can_open_the_hub_with_a_password(newcomer, monkeypatch):
+    import joining
+    import service
+    home, did = newcomer
+    monkeypatch.setattr(service, "our_hub", lambda *a: 8787)
+    monkeypatch.setattr(joining, "tailscale_ip", lambda *a: "100.64.0.10")
+    opened = []
+    monkeypatch.setattr(joining, "open_hub", lambda out: opened.append(1) or "100.64.0.10:8787")
+    asked, said = [], []
+    answers = iter(["", ""])
+    assert setup_here.setup(ask=lambda q: asked.append(q) or next(answers), out=said.append) == 0
+    assert len(asked) == 2 and not opened and said[-1] == setup_here.ENDING
+    asked.clear(); said.clear(); answers = iter(["", "y"])
+    assert setup_here.setup(ask=lambda q: asked.append(q) or next(answers), out=said.append) == 0
+    assert len(asked) == 2 and opened == [1] and "Open at http://100.64.0.10:8787/godview" in said and said[-1] == setup_here.ENDING
+
+
 def test_setup_asks_once_and_no_changes_nothing(newcomer):
     home, did = newcomer
     for answer in ("n", "what", EOFError):

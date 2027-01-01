@@ -527,10 +527,10 @@ def knock(hub, machine, watch=False, out=print, sleep=time.sleep, clock=time.mon
                     raise JoinError("The hub isn't waiting for this computer any more. Tap Add a computer there, then ask again.")
             elif said == 200 and d.get("number"):
                 mine = d
-                out(f"\n  Number:  {d['number']}\n\nThe hub now shows \"{machine} wants to join\". If the number there is the same, allow it. Waiting …")
+                out(f"Number:  {d['number']}  ·  allow \"{machine}\" on the hub if it shows the same number  ·  waiting …")
             elif d.get("closed"):
                 if not told:
-                    out(f"\nThe hub only takes new computers after you say so. Open Add a computer there:\n  {HOW}\nWaiting …")
+                    out(f"Open Add a computer on the hub ({HOW}) and allow \"{machine}\"  ·  waiting …")
                 told = True
             else:
                 raise JoinError(TOO_OLD if said in (401, 403, 404) else str(d.get("error") or f"the hub said {said}"))
@@ -579,8 +579,7 @@ def wait_for_tailscale(out=print, sleep=time.sleep, seconds=600):
     if tailscale_ip():
         return True
     page = "https://tailscale.com/download"
-    out(f"To find your hub, this computer needs to be on Tailscale, like the hub's:\n  1. install it from {page} (free for personal use)\n"
-        "  2. sign in with the same account as on the hub's computer\nThis goes on by itself once it is on. Waiting …      (ctrl+c stops)")
+    out(f"This computer needs Tailscale to find your hub: install it from {page}, sign in with the same account as on the hub's computer. Waiting … (ctrl+c stops)")
     if sys.platform == "darwin" and not os.environ.get("SSH_CONNECTION"):
         subprocess.run(["open", page], capture_output=True, timeout=10)
     try:
@@ -657,16 +656,14 @@ def join(where=None, machine=None, watch=False, yes=False, ask=input, out=print,
         opts = {} if watch else {"allow_control": True, "allow_create": True}
         service.install("beacon", url=f"http://{hub}", key_file=str(key_file()), machine=machine, scans=[], max_repos=20, **opts)
         service.restart_beacon()
-        return f"this computer reports to the hub as {machine}, and starts doing so by itself"
+        return f"reporter as {machine}"
     which = f"on {name} ({hub})" if name else f"at {hub}"
-    head = [f"\nThis computer joins the hub {which}, and shows up there as \"{machine}\" (another name: --machine NAME)."]
-    head.append("The hub will only see its agents (--watch)." if watch else
-                "From the hub, your phone and your other computers you can then start, message and answer agents here. Only look?  Add --watch.")
-    rc = setup_here.steps("herdr and the reporter", report, head=head, first=first, yes=yes, ask=ask, out=out, later="godctl join" + (f" {where}" if where else ""))
+    head = [f"This computer joins the hub {which} as \"{machine}\"" + (" (look only)." if watch else ".")]
+    rc = setup_here.steps("the reporter, starting now and at every login", report, head=head, first=first, yes=yes, ask=ask, out=out, later="godctl join" + (f" {where}" if where else ""))
     if not got:
         return 1 if tried or where else None
     ssh = None if service.our_hub() is not None or service.answers() else point_gv(hub, str(got.get("user") or ""))
-    out(f"\nNow open a NEW terminal window and start an agent as you always do. It shows up at http://{hub}/godview within a few seconds.")
     if ssh:
-        out(f"gv works here too, once this works without asking for a password:  ssh {ssh}")
+        out(f"gv on this computer needs passwordless ssh to {ssh}")
+    out(setup_here.ENDING)
     return rc

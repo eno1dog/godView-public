@@ -72,6 +72,12 @@ def test_settings_it_cannot_read_are_left_alone(pc):
     assert doctor.fix(**pc.kw, yes=True, out=lambda s: None) == 1 and f.read_text() == "{ // mine\n}"
 
 
+def test_fix_quiet_does_the_work_without_its_own_question_or_step_lines(pc):
+    said = []
+    assert doctor.fix(**pc.kw, yes=True, quiet=True, out=said.append) == 0
+    assert pc.has["codex"].startswith("current") and pc.has["antigravity-cli"].startswith("current") and said == []
+
+
 def test_the_status_line_without_one_of_your_own(tmp_path, monkeypatch, capsys):
     for raw, want in ((json.dumps({"model": {"display_name": "Opus"}, "context_window": {"used_percentage": 12.4}}), "Opus · ctx: 12%\n"), ("not json", "\n"), ("[]", "\n")):
         monkeypatch.setattr(sys, "stdin", io.StringIO(raw))

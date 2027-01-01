@@ -81,12 +81,13 @@ if [ -d "$DIR/.git" ]; then
   fi
 else
   [ -e "$DIR" ] && { say "$DIR exists and is not a godView copy; move it away or set GODVIEW_HOME." >&2; exit 1; }
-  say "Fetching godView into $DIR"
+  say "Fetching God View into $DIR"
   if [ -n "$BRANCH" ]; then do_ git clone --quiet --branch "$BRANCH" "$REPO" "$DIR"; else do_ git clone --quiet "$REPO" "$DIR"; fi
 fi
 
 # 4. the commands. Each is a tiny launcher that keeps your keys and history outside the code, so updating never touches them.
 do_ mkdir -p "$BIN"
+if [ "$DRY" = 0 ]; then say "Installing gv, godctl and godview-hub in $BIN"; fi
 for pair in "gv:gv" "godctl:godctl" "godview-hub:hub"; do
   name="${pair%%:*}"; fn="${pair##*:}"
   if [ "$DRY" = 1 ]; then say "  would write $BIN/$name"; continue; fi
@@ -109,25 +110,22 @@ if [ -n "$JOIN" ]; then
   quoted=$("$PY" -c 'import shlex,sys; print(shlex.join(sys.argv[1:]))' "$BIN/godctl" "$@")
   if [ "$DRY" = 1 ]; then say "  would run: $quoted"; exit 0; fi
   if (exec </dev/tty) 2>/dev/null; then GODVIEW_BIN="$BIN" "$BIN/godctl" "$@" </dev/tty; exit $?; fi
-  say "God View is installed. There is no terminal to ask in, so finish it yourself:  $quoted --yes"; exit 0
+  say "God View is installed. There is no terminal to ask in, so finish it yourself:  $quoted --yes"
+  say "Open a new terminal, start an agent, type gv."
+  exit 0
 fi
 
 # 6. set this computer up, after one question (it shows what it will do). With curl | sh the question comes from the terminal itself.
 if [ "$DRY" = 0 ] && [ "$SETUP" = 1 ] && [ -t 1 ] && (exec </dev/tty) 2>/dev/null; then
-  GODVIEW_BIN="$BIN" "$BIN/godctl" setup ${WATCH:+--watch} ${NAME:+--machine "$NAME"} </dev/tty && exit 0
-  say ""
+  GODVIEW_BIN="$BIN" "$BIN/godctl" setup ${WATCH:+--watch} ${NAME:+--machine "$NAME"} </dev/tty
+  exit $?
 fi
 
 # 7. keys and a check of what is installed (changes nothing else, starts nothing)
 if [ "$DRY" = 0 ]; then
+  case ":$PATH:" in
+    *":$BIN:"*) ;;
+    *) say "Add $BIN to PATH:  export PATH=\"$BIN:\$PATH\"" ;;
+  esac
   GODVIEW_DATA="${GODVIEW_DATA:-$HOME/.local/share/godview-hub}" GODVIEW_INSTALLED=1 "$PY" "$DIR/godctl" init || true
 fi
-
-say ""
-case ":$PATH:" in
-  *":$BIN:"*) ;;
-  *) case "${SHELL:-}" in *zsh) rc="~/.zshrc" ;; *bash) rc="~/.bashrc" ;; *) rc="~/.profile" ;; esac
-     say "FIRST: your terminal doesn't look in $BIN yet. Run this, then open a new terminal window:"
-     say "  echo 'export PATH=\"$BIN:\$PATH\"' >> $rc"; say "" ;;
-esac
-say "Update later with:  godctl update     (or run this installer again)"

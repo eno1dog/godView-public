@@ -208,41 +208,47 @@ def todo(home=None, which=shutil.which, herdr=None):
     return missing_add_ons(add_ons(herdr), tools) if which("herdr") else [], "claude" in tools and not limits_kept(home) and "claude_status.py" not in _settings_line(home)
 
 
-def fix(yes=False, home=None, which=shutil.which, herdr=None, ask=input, out=print):
-    """Ask once, then do both. Returns how many steps failed, or None when nothing was done."""
+def fix(yes=False, home=None, which=shutil.which, herdr=None, ask=input, out=print, quiet=False):
+    """Ask once, then add herdr's add-ons and Claude Code's status line. Returns how many steps failed, or None when nothing was done."""
     home, herdr = home or str(Path.home()), herdr or _herdr
     need, limits = todo(home, which, herdr)
     if not need and not limits:
         return None
-    out("\nTwo small additions make God View surer of what it shows:" if need and limits else "\nOne small addition makes God View surer of what it shows:")
-    if need:
-        out("  · herdr's own add-on for " + ", ".join(agents.name(t) for t in need) + ": it tells which chat a terminal shows and when the agent waits (in that agent's own settings)")
-    if limits:
-        out("  · a status line for Claude Code that keeps its plan limits on this computer (in ~/.claude/settings.json; one you have still shows)")
-    out("To take it back:  godctl doctor --undo")
-    if not yes:
-        try:
-            if ask("Do this now? [Y/n] ").strip().lower() not in ("", "y", "yes"):
-                out("Left as it is. Later:  godctl doctor --fix")
+    if not quiet:
+        parts = []
+        if need:
+            parts.append("herdr's add-ons for " + ", ".join(agents.name(t) for t in need))
+        if limits:
+            parts.append("Claude Code's plan-limit status line")
+        out("Add " + " and ".join(parts) + "? To take it back:  godctl doctor --undo")
+        if not yes:
+            try:
+                if ask("Do this now? [Y/n] ").strip().lower() not in ("", "y", "yes"):
+                    out("Left as it is. Later:  godctl doctor --fix")
+                    return None
+            except (EOFError, KeyboardInterrupt):
+                out("\nLeft as it is. Later:  godctl doctor --fix")
                 return None
-        except (EOFError, KeyboardInterrupt):
-            out("\nLeft as it is. Later:  godctl doctor --fix")
-            return None
     bad = 0
     for t in need:
         there = add_ons(herdr).get(HERDR_NAME.get(t, t))
         ok, said = herdr("integration", "install", HERDR_NAME.get(t, t), timeout=60)
         bad += not ok
-        out(f"  ok      {agents.name(t)}: herdr's add-on is in place, for agents started from now on" if ok else f"  FAILED  {agents.name(t)}: {said[:200] or 'herdr did not say why'}")
+        if not quiet:
+            out(f"  ok      {agents.name(t)}: herdr add-on" if ok else f"  FAILED  {agents.name(t)}: {said[:200] or 'herdr did not say why'}")
+        elif not ok:
+            out(f"{agents.name(t)}: {said[:200] or 'herdr did not say why'}")
         if ok and there == "not installed":              # only what wasn't there at all is ours to take away again
             memo = _load(_memo(home))
             _save(_memo(home), {**memo, "add_ons": sorted({*(memo.get("add_ons") or []), t})})
     if limits:
         try:
-            out(f"  ok      {status_line_on(home)}")
+            said = status_line_on(home)
+            if not quiet:
+                out(f"  ok      {said}")
         except (OSError, RuntimeError) as e:
             bad += 1
-            out(f"  FAILED  {e}")
+            out(str(e) if quiet else f"  FAILED  {e}")
     return bad
 
 
