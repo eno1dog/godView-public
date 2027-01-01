@@ -640,3 +640,11 @@ def test_a_hub_without_a_password_refuses_the_https_address(door, monkeypatch, p
         with pytest.raises(urllib.error.HTTPError) as e:
             urllib.request.urlopen(r)
         assert e.value.code == 403
+
+
+def test_joining_says_what_the_hub_may_do_here_before_the_yes(second, monkeypatch):
+    monkeypatch.setattr(joining, "find_hubs", lambda: [("homeserver", "100.64.0.10:8787", True)])
+    for watch, want in ((False, "you can then start, message and answer agents here"), (True, "it only sees the agents here")):
+        said = []
+        joining.join(watch=watch, ask=lambda q: "n", out=said.append, hubs=joining.find_hubs())
+        assert want in "\n".join(said)

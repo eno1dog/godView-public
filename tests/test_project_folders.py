@@ -106,12 +106,6 @@ def test_what_the_hub_keeps_by_folder_follows(tmp_path, monkeypatch):
     assert have == [("studio", "/home/me/w/store"), ("laptop", "/home/me/p/shop"), ("studio", "/home/me/p/shop-two")]
 
 
-def test_setup_asks_where_projects_go(home):
-    said, out = iter(["/etc", "~/code"]), []
-    assert setup_here.ask_projects(lambda q: next(said), out.append, home) == "~/code"
-    assert any("home folder" in x for x in out) and setup_here.ask_projects(lambda q: "", out.append, home) == "~/code"
-
-
 def test_a_folder_can_be_planned_while_choosing():
     sh = gvtools.FolderShell(lambda p: {"path": p, "dirs": []}, "~/Projects")
     assert sh.plan("2027/web") and sh.cwd == "~/Projects/2027/web" and sh.run("ls")[0] == ["(no folders here)"]

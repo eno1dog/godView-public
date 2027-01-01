@@ -83,14 +83,14 @@ def test_setup_says_what_it_will_do_before_the_first_yes_and_ends_with_one_line(
     import joining
     import service
     home, did = newcomer
-    monkeypatch.setattr(service, "our_hub", lambda *a: 8787)
+    monkeypatch.setattr(service, "our_hub", lambda *a: 8787 if any(d[0] == "hub" for d in did) else None)
     monkeypatch.setattr(joining, "tailscale_ip", lambda *a: "100.64.0.10")
     monkeypatch.setattr(joining, "open_hub", lambda out: None)
     said, asked = [], []
     assert setup_here.setup(ask=lambda q: asked.append(q) or "", out=said.append) == 0
     text = "\n".join(said)
     for fact in ("herdr", "herdr.dev", "add-ons", "~/.zshrc", "starting now and at every login",
-                 "godctl setup --undo", "without a password", "any program", "control your agents"):
+                 "godctl setup --undo", "no password", "any program", "control your agents"):
         assert fact in text.split("Do this now?")[0], fact
     assert sum(x.startswith("  ok      ") for x in said) == 4 and said[-1] == setup_here.ENDING
     assert len(asked) == 2 and "password" in asked[1] and "[y/N]" in asked[1]       # Tailscale alone, and no by default
@@ -213,3 +213,19 @@ def test_gv_says_when_nothing_can_show_up():
     assert not gv.no_herdr({"local_herdr": True, "machines": []}) and not gv.no_herdr({})
     assert not gv.no_herdr({"local_herdr": False, "machines": [{"machine": "studio"}]})          # a hub alone on a server is fine
     assert gv.health({"local_name": "a", "local_herdr": False, "machines": []}, None, {"skip": [], "short": {}})[0][0] == "warn"
+
+
+def test_setup_says_only_what_is_true_here(newcomer, monkeypatch):
+    import service
+    home, did = newcomer
+    said = []
+    monkeypatch.setattr(service, "our_hub", lambda *a: 8787)
+    setup_here.setup(ask=lambda q: "n", out=said.append)
+    assert setup_here.NO_PASSWORD not in said                       # a hub that runs already may have one
+    said.clear()
+    monkeypatch.setattr(service, "our_hub", lambda *a: None)
+    monkeypatch.setattr(setup_here.shutil, "which", lambda n, **k: "/x/herdr" if n == "herdr" else None)
+    monkeypatch.setenv("GODVIEW_BIN", "/home/me/my bin")
+    setup_here.setup(ask=lambda q: "n", out=said.append)
+    assert setup_here.NO_PASSWORD in said and "  herdr, which runs your agents (already installed)" in said
+    assert said[-1] == "Nothing was changed. Later:  '/home/me/my bin/godctl' setup"       # this window doesn't know godctl yet

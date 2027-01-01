@@ -4,6 +4,7 @@
 a few lines in the shell's own file so that agents typed in any terminal start inside herdr, where God View sees them. `--undo` takes it back."""
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -36,7 +37,7 @@ HERDR = "curl -fsSL https://herdr.dev/install.sh | sh"
 
 
 ENDING = "Open a new terminal, start an agent, type gv."
-NO_PASSWORD = "There is no password set: without a password, any program or user on this computer can control your agents through the hub."
+NO_PASSWORD = "The hub starts with no password: any program or user on this computer can control your agents through it."
 
 
 def run(port=8787, out=print, which=shutil.which):
@@ -69,7 +70,7 @@ def run(port=8787, out=print, which=shutil.which):
         out(NO_PASSWORD)
         out(f"To add another computer:  {ctl} add  \u00b7  To take it back:  {ctl} setup --undo")
         out("Never open the hub to the internet.")
-    out(ENDING)
+        out(ENDING)
     return 0
 
 
@@ -152,26 +153,6 @@ def get_herdr():
     return shutil.which("herdr")
 
 
-def ask_projects(ask=input, out=print, home=None):
-    """Where new projects go on this computer. Enter keeps what it says; a folder that isn't there is made."""
-    import projects
-    home = home or str(Path.home())
-    now = projects.default_parent(home)
-    out("\nWhere should new projects go? Each one gets a folder of its own in there. You can pick another place for any of them, and change this later in gv: /projects folder")
-    for _ in range(3):
-        said = ask(f"Folder [{now}]: ").strip()
-        if not said and os.path.isdir(os.path.expanduser(now)):
-            return now
-        try:
-            got = projects.set_default_parent(said or now, home)
-            out(f"  New projects go into {got}")
-            return got
-        except (projects.ProjectError, OSError) as e:
-            out(f"  {e}")
-    out(f"  Left at {now}")
-    return now
-
-
 def setup(yes=False, undo=False, ask=input, out=print, machine=None, watch=False):
     """One question, then everything a computer needs."""
     import service
@@ -208,7 +189,8 @@ def setup(yes=False, undo=False, ask=input, out=print, machine=None, watch=False
         if service.our_hub() is None and service.answers():
             return "hub (already running)"
         return f"hub at {service.install_hub()['open']}"
-    rc = steps("the hub, starting now and at every login", hub, head=["Set up this computer:"], yes=yes, ask=ask, out=out, later="godctl setup", password_warning=True)
+    later = "godctl setup" if shutil.which("godctl") else f"{shlex.quote(str(Path(os.environ.get('GODVIEW_BIN') or Path.home() / '.local' / 'bin') / 'godctl'))} setup"
+    rc = steps("the hub, starting now and at every login, like herdr", hub, head=["Set up this computer:"], yes=yes, ask=ask, out=out, later=later, password_warning=service.our_hub() is None)
     if rc is not None:
         import joining
         if not yes and rc == 0 and service.our_hub() is not None and joining.tailscale_ip():
@@ -236,10 +218,10 @@ def steps(what, keep, head, first=None, yes=False, ask=input, out=print, later="
     have = shutil.which("herdr")
     for h in head:
         out(h)
-    out("  herdr (from its own installer at https://herdr.dev)")
+    out("  herdr, which runs your agents" + (" (already installed)" if have else " (from its own installer at https://herdr.dev)"))
     out("  add-ons for your coding tools (herdr's, and Claude Code's plan limits)")
     out(f"  {what}")
-    out(f"  lines in {tilde(file)}" if file else f"  (your shell, {name}, has no add-on yet: start agents inside herdr)")
+    out(f"  a few lines in {tilde(file)}, so agents you start in any terminal show up" if file else f"  (your shell, {name}, has no add-on yet: start agents inside herdr)")
     if password_warning:
         out(NO_PASSWORD)
     out("To take it back:  godctl setup --undo")

@@ -87,9 +87,9 @@ Requirements: Python 3.9+ and git on every machine, [herdr](https://herdr.dev) o
 ```bash
 curl -fsSL https://godviewer.com/install.sh | sh     # read it first at the same address
 ```
-It asks one question, "Do this now?", and then gets [herdr](https://herdr.dev) (which runs your agents) with herdr's own installer, keeps herdr and the hub running from every login, and adds a few lines to your shell's startup file. Open a new terminal window, start `claude`, `codex` or `opencode` as you always do, and type `gv` in another one, or open http://127.0.0.1:8787/godview.
+It asks one question, "Do this now?", and then gets [herdr](https://herdr.dev) (which runs your agents) with herdr's own installer, adds herdr's add-ons for your coding tools and Claude Code's plan limits, keeps herdr and the hub running from every login, and adds a few lines to your shell's startup file. Open a new terminal window, start `claude`, `codex` or `opencode` as you always do, and type `gv` in another one, or open http://127.0.0.1:8787/godview.
 
-After that it asks where new projects should go, and whether to add herdr's own add-ons and Claude Code's plan limits. Enter is fine for both.
+New projects go into `~/Projects`; change that in gv with `/projects folder`. If this computer is on Tailscale, it also asks whether to open the hub to your other computers and your phone, with a password.
 
 Something not right? `godctl doctor` says in plain words what works and what fixes the rest; `godctl doctor --fix` adds what is missing after asking.
 

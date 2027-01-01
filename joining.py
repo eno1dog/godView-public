@@ -658,8 +658,9 @@ def join(where=None, machine=None, watch=False, yes=False, ask=input, out=print,
         service.restart_beacon()
         return f"reporter as {machine}"
     which = f"on {name} ({hub})" if name else f"at {hub}"
-    head = [f"This computer joins the hub {which} as \"{machine}\"" + (" (look only)." if watch else ".")]
-    rc = setup_here.steps("the reporter, starting now and at every login", report, head=head, first=first, yes=yes, ask=ask, out=out, later="godctl join" + (f" {where}" if where else ""))
+    head = [f"This computer joins the hub {which} as \"{machine}\"" + (": it only sees the agents here." if watch else
+            ".\nFrom the hub, your phone and your other computers you can then start, message and answer agents here. Only look?  Add --watch.")]
+    rc = setup_here.steps("the reporter, starting now and at every login, like herdr", report, head=head, first=first, yes=yes, ask=ask, out=out, later="godctl join" + (f" {where}" if where else ""))
     if not got:
         return 1 if tried or where else None
     ssh = None if service.our_hub() is not None or service.answers() else point_gv(hub, str(got.get("user") or ""))
