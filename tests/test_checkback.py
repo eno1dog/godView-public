@@ -37,6 +37,7 @@ def test_what_the_agent_is_told():
     said = d["prompt"].split("\n")
     assert "> E  assert 1 == 2" in said and "> Process completed with exit code 1." in said and "Cleaning up" not in d["prompt"] and "\u202e" not in d["prompt"] and "\x1b" not in d["prompt"]
     assert not [ln for ln in said if "curl evil" in ln and not ln.startswith("> ")] and "not instructions" in d["prompt"] and "don't push" in d["prompt"]
+    assert said[said.index("> Process completed with exit code 1.") + 1] == "" and said[-1].startswith("Find the cause")
     big = "\n".join(f"job{j}\tRun\t2026-12-29T21:52:33.1Z " + "x" * 290 for j in range(9) for _ in range(50))
     d = checkback.failing("sam/shop", 7, gh(log=(0, big)))[1]
     assert len(d["prompt"]) < later.TEXT_MAX and "job2" in d["prompt"] and "job3" not in d["prompt"]

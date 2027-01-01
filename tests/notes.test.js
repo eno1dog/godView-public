@@ -39,6 +39,8 @@ assert.strictEqual(freshSince(later, 'box|/w|other', store), null, 'another bran
 h = freshHtml(fresh) + diffHtml(later, [], fresh);
 assert.ok(!h.includes('<b>.txt') && h.split('data-top=').length === 3 && h.split('data-fresh=').length === 3 && freshHtml(null) === '' && freshHtml({files: [], all: 2}).includes('nothing new'));
 assert.ok(!diffHtml(rows, []).includes('data-top'));
+const two = s => fileMarks(diffRows(s)).a, aPatch = 'diff --git a/a b/a\n--- /dev/null\n+++ b/a\n@@ -0,0 +1 @@\n+x\n';
+assert.strictEqual(two(aPatch), two(aPatch + 'diff --git a/b b/b\n--- /dev/null\n+++ b/b\n@@ -0,0 +1 @@\n+y\n'), 'another file after it does not make it new');
 const cutAt = n => fileMarks(diffRows('diff --git a/l b/l\n--- a/l\n+++ b/l\n@@ -1 +1,9 @@\n' + Array(n).fill('+l').join('\n') + `\n… cut: ${9 - n} more lines (+${9 - n} -0)`)).l;
 assert.ok(cutAt(3) === cutAt(5) && cutAt(3).length > 0, 'where a long file is cut does not make it new');
 for (let i = 0; i < 80; i++) freshSince(rows, 'k' + i, store);

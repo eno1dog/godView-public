@@ -279,7 +279,7 @@ details.ctg{margin:2px 0 6px}details.ctg summary{cursor:pointer;color:var(--mute
 #fnd form input[type=number]{width:4em}.trw{display:inline-block;margin-right:14px}.trt{white-space:pre-wrap;max-height:9em;overflow:auto;margin-bottom:10px}.trs{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:10px}.trc{flex:1 1 200px;min-width:0;overflow-wrap:anywhere;border:1px solid var(--line);padding:8px 10px;display:flex;flex-direction:column;gap:6px}.trc.on{border-color:var(--done)}.trc button{margin:0 4px 6px 0}
 #fnd form input[type=checkbox]{width:auto;display:inline-block;margin:0 6px 0 0;vertical-align:middle}
 .fr{padding:9px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.fr:last-child{border-bottom:0}.fr a{color:var(--working)}.fr .ft{display:flex;gap:10px;justify-content:space-between;align-items:baseline}.fr .fh{margin-top:4px;font-size:12px;opacity:.85}
-#gd-s .wait{color:var(--blocked)}.fr .bad,.trs .bad{color:var(--bad)}.trs .ok{color:var(--done)}.trs .wait{color:var(--blocked)}.fr .ok{color:var(--done)}.fr .wait{color:var(--blocked)}
+#gd-s [data-fresh]{text-transform:none}#gd-s .wait,#fnd-b .wait{color:var(--blocked)}#fnd-b .bad{color:var(--bad)}.fr .bad,.trs .bad{color:var(--bad)}.trs .ok{color:var(--done)}.trs .wait{color:var(--blocked)}.fr .ok{color:var(--done)}.fr .wait{color:var(--blocked)}
 .npbox{width:min(780px,96vw);background:var(--bg);border:1px solid var(--working);box-shadow:0 0 30px var(--bg)}
 .nph{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);color:var(--working);letter-spacing:.14em;font-size:12px}
 .npb{padding:10px 14px}.npf{display:flex;justify-content:flex-end;gap:8px;padding:10px 14px;border-top:1px solid var(--line)}
@@ -3251,7 +3251,7 @@ function fileMarks(rows){
   const out={};
   by.forEach((list,name)=>{
     const cut=/^… cut: .*\(\+(\d+) -(\d+)\)/.exec((list.find(r=>/^… cut: /.test(r.t))||{}).t||''),n=k=>list.filter(r=>r.k===k).length;
-    const text=cut?`cut ${n('ad')+ +cut[1]} ${n('rm')+ +cut[2]}`:list.filter(r=>!/^index /.test(r.t)).map(r=>r.t).join('\n');
+    const text=cut?`cut ${n('ad')+ +cut[1]} ${n('rm')+ +cut[2]}`:list.filter(r=>!/^index /.test(r.t)).map(r=>r.t).join('\n').replace(/\n+$/,'');        // the last file ends with the patch's own empty line
     let h=5381;for(let i=0;i<text.length;i++)h=(h*33^text.charCodeAt(i))>>>0;
     out[name]=text.length+'.'+h.toString(36);
   });
