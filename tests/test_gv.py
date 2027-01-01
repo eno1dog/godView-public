@@ -727,6 +727,34 @@ def _rules_app(rules=None, hub=None, rows=None):
     return app
 
 
+class _PullHub:
+    def __init__(self, **plan):
+        self.posts, self.plan = [], {"ok": True, "repo": "sam/shop", "base": "main", "head": "a" * 40, "title": "Add two", "text": "Why.", "commits": ["Add two"], "more": 0, "public": True,
+                                     "can_push": True, "open": "", **plan}
+
+    def post(self, path, body, timeout=0):
+        self.posts.append((path, body))
+        return self.plan if path.endswith("plan") else {"ok": True, "url": "https://github.com/sam/shop/pull/9"}
+
+
+def test_a_pull_request_is_shown_before_it_is_opened():
+    repo, seen = {"machine": "studio", "path": "/w/shop", "name": "shop"}, []
+    app = _rules_app(hub=_PullHub())
+    app._git_args = lambda r: {"machine": r["machine"], "path": r["path"]}
+    app.ask_card = lambda *a, **k: "Add two things"
+    app.confirm_card = lambda title, lines, **k: seen.append("\n".join(lines))                # no
+    gv.App.open_pull(app, repo, "gv/claude-1")
+    assert len(app.hub.posts) == 1 and "sam/shop" in seen[0] and "anyone can read it" in seen[0] and "Add two things" in seen[0]
+    app.confirm_card = lambda *a, **k: True
+    gv.App.open_pull(app, repo, "gv/claude-1")
+    path, body = app.hub.posts[-1]
+    assert path == "/api/git/pull_open" and body == {"machine": "studio", "path": "/w/shop", "branch": "gv/claude-1", "head": "a" * 40, "title": "Add two things", "text": "Why."} and "pull/9" in app.msg
+    for plan, word in (({"open": "https://github.com/sam/shop/pull/3"}, "pull/3"), ({"can_push": False}, "can't push")):
+        app.hub = _PullHub(**plan)
+        gv.App.open_pull(app, repo, "gv/claude-1")
+        assert len(app.hub.posts) == 1 and word in app.msg
+
+
 def test_rules_add_with_arguments_posts_the_exact_request_to_the_hub():
     app = _rules_app()
     gv.App.do_rules(app, None, "add app run: git status")

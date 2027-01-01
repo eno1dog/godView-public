@@ -163,7 +163,7 @@ section.hide{display:none}
 <p>The box above the agent list shows what is waiting on you, most urgent first. It is empty (one quiet line) when nothing is.</p>
 <table>
 <tr><td><b>[WAITING]</b></td><td>An agent is blocked. For a standard permission request, <b>allow once</b> and <b>reject</b> answer it there. <b>chat</b> opens its conversation.</td></tr>
-<tr><td><b>[REVIEW]</b></td><td>A branch an agent made (<code>assistant/…</code>, <code>self-improve/…</code>, <code>self-review/…</code>) has commits main does not. <b>diff</b> shows its commits and the patch against main. <b>merge</b> makes a merge commit on main: it refuses if the repository has uncommitted changes (an agent may still be working), and on a conflict it changes nothing. Nothing is pushed and the branch is kept. <b>set aside</b> renames it to <code>set-aside/…</code> so it leaves the list; nothing is deleted (<code>git branch -m set-aside/NAME NAME</code> brings it back). Branches on other computers need that computer's reporter with <code>--allow-control</code>.</td></tr>
+<tr><td><b>[REVIEW]</b></td><td>A branch an agent made (<code>assistant/…</code>, <code>self-improve/…</code>, <code>self-review/…</code>) has commits main does not. <b>diff</b> shows its commits and the patch against main. <b>merge</b> makes a merge commit on main: it refuses if the repository has uncommitted changes (an agent may still be working), and on a conflict it changes nothing. Nothing is pushed and the branch is kept. <b>set aside</b> renames it to <code>set-aside/…</code> so it leaves the list; nothing is deleted (<code>git branch -m set-aside/NAME NAME</code> brings it back). <b>pull request…</b> shows what would be sent to GitHub and where, lets you change the title and the text, and only then pushes the branch and opens it, with the <code>gh</code> that computer is signed in with. It sends the commit you saw, never forces and never merges. In gv: <code>P</code> in <code>/review</code>, or <code>/git</code> and then the branch. Branches on other computers need that computer's reporter with <code>--allow-control</code>.</td></tr>
 <tr><td><b>[FINISHED]</b></td><td>An agent finished a turn you have not looked at. <b>chat</b> shows what it said; <b>ok</b> hides it on this browser.</td></tr>
 </table>
 <h3>Ideas from the local models</h3>
@@ -823,6 +823,7 @@ scp /tmp/gv-hub.tgz homeserver:/tmp/ &amp;&amp; ssh homeserver 'cd ~/godview &am
 <tr><td><code>/api/controllers/select</code>, <code>/api/manager/revoke</code>, <code>/api/manager/policy</code></td><td>the page (token)</td><td>Choose the brain, revoke, set approvals.</td></tr>
 <tr><td><code>/api/open-herdr</code></td><td>the page (token)</td><td>Open a herdr terminal window (Mac).</td></tr>
 <tr><td><code>/api/project/dirs</code>, <code>/api/project/create</code>, <code>/api/project/start</code>, <code>/api/project/job</code></td><td>the page (token to start)</td><td>Folder picker; create a project (waiting, or as a job you poll for progress), here or on a reporter that allows it.</td></tr>
+<tr><td><code>/api/git/pull_plan</code>, <code>/api/git/pull_open</code></td><td>the page (token)</td><td>What a pull request for an agent's branch would be, and opening it: <code>{machine, path, branch}</code>, then also <code>{head, title, text, draft}</code>.</td></tr>
 <tr><td><code>/api/roots</code></td><td>the page (token to change)</td><td>Extra project folders to search, per computer.</td></tr>
 <tr><td><code>/agent.md</code></td><td>anyone</td><td>The agent manual.</td></tr>
 <tr><td><code>/api/agent/digest</code>, <code>events</code>, <code>read</code>, <code>git</code>, <code>loops</code>, <code>lease</code>, <code>controller</code>, <code>infra</code> (whether hosts named in <code>infra.json</code>, such as the Proxmox box, answer at all), <code>schema</code></td><td>agent key</td><td>Reading.</td></tr>
@@ -846,6 +847,7 @@ scp /tmp/gv-hub.tgz homeserver:/tmp/ &amp;&amp; ssh homeserver 'cd ~/godview &am
 <tr><td><code>alerts.py</code></td><td>Optional phone alerts (a push to a URL you choose).</td></tr>
 <tr><td><code>toolusage.py</code></td><td>Claude Code and Codex token usage, read from their session records (read-only).</td></tr>
 <tr><td><code>toolinfo.py</code></td><td>Which coding tools a computer has and each tool's models (read-only).</td></tr>
+<tr><td><code>pulls.py</code>, <code>ghwork.py</code></td><td>Your open pull requests; opening one for an agent's branch.</td></tr>
 <tr><td><code>projects.py</code></td><td>Create a project: folder, git, files, workspace, agents. Shared validation for the hub and every reporter.</td></tr>
 <tr><td><code>service.py</code>, <code>godview-tunnel</code></td><td>Install at login, the SSH tunnel.</td></tr>
 <tr><td><code>MANAGER.md</code>, <code>DEPLOY.md</code></td><td>Agent manual, deployment notes.</td></tr>

@@ -58,6 +58,7 @@ import gitview  # noqa: E402
 import projects  # noqa: E402
 import chatsearch  # noqa: E402
 import pulls  # noqa: E402
+import ghwork  # noqa: E402
 import limits
 import running
 import files
@@ -4308,6 +4309,26 @@ def branch_action(machine, shown, kind, branch):
     return (200, {"ok": True, "message": r["result"], "error": None}) if r["ok"] else (400, {"ok": False, "message": r["result"], "error": r["result"]})
 
 
+def branch_pull(op, b):
+    """pull_plan / pull_open for an agent branch of a repository the git panel lists, here or through a reporter. Returns (status, body)."""
+    machine, args = str(b.get("machine") or ""), {k: b.get(k) for k in ("branch", "head", "title", "text", "draft")}
+    local, path = repo_lookup(machine, str(b.get("path") or ""))
+    if path is None:
+        return 404, {"ok": False, "error": "that repository is not in the git panel"}
+    if local:
+        ok, said = ghwork.run(op, path, args)
+    else:
+        ok, said = remote_op(machine, op, {**args, "path": path}, wait=GIT_WRITE_WAIT_S if op == "pull_open" else 60)
+        if ok:
+            try:
+                said = json.loads(said)
+            except ValueError:
+                ok, said = False, "the answer can't be read"
+        elif "is not allowed" in str(said):
+            said = f"{machine}'s reporter is too old for this: update it"
+    return (200, {"ok": True, **said}) if ok else (400, {"ok": False, "error": str(said)[:400]})
+
+
 def git_write(machine, shown, kind, message=None):
     """Commit all, fast-forward pull, or push the current branch of a repository the git panel lists, on this computer or another one
     (through its reporter, which must allow control). Never forces. Returns (status, body)."""
@@ -5438,6 +5459,16 @@ class Handler(BaseHTTPRequestHandler):
             kind = self.path.rsplit("/", 1)[1]
             st, body = branch_action(str(b.get("machine") or ""), str(b.get("path") or ""), kind, str(b.get("branch") or ""))
             audit("git_" + kind, {"name": Path(str(b.get("path") or "x")).name, "branch": str(b.get("branch") or "")[:80], "ok": int(bool(body.get("ok")))}, self)
+            return self._send(st, body)
+        if self.path in ("/api/git/pull_plan", "/api/git/pull_open"):
+            if not self._token_ok():
+                return self._send(403, {"ok": False, "error": "forbidden"})
+            b, op = self._read_json(), self.path.rsplit("/", 1)[1]
+            if not isinstance(b, dict):
+                return self._send(400, {"ok": False, "error": "bad request"})
+            st, body = branch_pull(op, b)
+            if op == "pull_open":
+                audit("git_pull_open", {"name": Path(str(b.get("path") or "x")).name, "branch": str(b.get("branch") or "")[:80], "ok": int(st == 200)}, self)
             return self._send(st, body)
         if self.path in ("/api/git/commit", "/api/git/pull", "/api/git/push"):
             if not self._token_ok():

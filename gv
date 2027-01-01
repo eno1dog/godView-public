@@ -4151,6 +4151,30 @@ class App:
                                       "never forced · this is public to whoever can see that repo"], yes="y"):
             self._git_write(repo, "push")
 
+    def open_pull(self, repo, branch):
+        """Push an agent's branch and open a pull request for it, after showing where it goes and what it says."""
+        args = dict(self._git_args(repo), branch=branch)
+        try:
+            p = self.hub.post("/api/git/pull_plan", args, timeout=70)
+            if p.get("open"):
+                self.msg = "there is one already: " + p["open"]
+                return
+            if not p.get("can_push"):
+                self.msg = f"your GitHub account can't push to {p['repo']}"
+                return
+            n = len(p["commits"]) + p["more"]
+            title = self.ask_card("pull request", "title", [f"{branch} → {p['repo']} {p['base']}", "⏎ goes on · esc stops · the web page lets you change the text too"], p["title"])
+            if not title:
+                return
+            lines = [title[:72], ""] + [x[:72] for x in p["text"].splitlines()[:10]] + ([f"… {len(p['text'].splitlines()) - 10} more lines"] if len(p["text"].splitlines()) > 10 else [])
+            lines += ["", f"pushes {n} commit{'s' if n != 1 else ''} to {p['repo']}", "public: anyone can read it" if p.get("public") else "everyone with access to it can read it", "nothing is merged"]
+            if not self.confirm_card("open a pull request", lines):
+                return
+            d = self.hub.post("/api/git/pull_open", dict(args, head=p["head"], title=title, text=p["text"]), timeout=150)
+            self.msg = "opened " + d["url"]
+        except HubError as e:
+            self.msg = f"pull request: {e}"
+
     def git_branches(self, repo, _=""):
         rev = repo.get("review") or []
         if not rev:
@@ -4161,6 +4185,7 @@ class App:
         if not b:
             return
         a, _ = self.pick(f"{b['name']}", [("read", "its diff against " + b.get("base", "main")), ("merge", f"merge into {b.get('base', 'main')} (no push)"),
+                                          ("pull request", "push it and open one on GitHub"),
                                           ("set aside", "rename it out of the way (kept)")], lambda a: f"{a[0]:<10} {a[1]}")
         if not a:
             return
@@ -4169,6 +4194,8 @@ class App:
             if a[0] == "read":
                 d = self.hub.get("/api/git/branch?" + urllib.parse.urlencode(args))
                 return self.show_diff_text(f"{b['name']} vs {b.get('base', 'main')}", d.get("text") or "")
+            if a[0] == "pull request":
+                return self.open_pull(repo, b["name"])
             if not self.confirm_card(a[0], [f"{a[0]} {b['name']} in {repo['name']} ({short(self.cfg, repo['machine'])})", a[1]], yes="\n"):
                 return
             d = self.hub.post("/api/git/" + ("merge" if a[0] == "merge" else "set_aside"), args, timeout=120)
@@ -4781,7 +4808,7 @@ class App:
                          self.C["accent"] if ahead > 0 or (r.get("changes") or {}).get("files") else self.C["dim"])
                 iso = iso_branch(repo)
                 keys = "d diff  " + ("p push  " if ahead > 0 and not iso else "") + ("W wrap up  " if (r.get("changes") or {}).get("files") else "") + \
-                       ("M merge  X shelve branch  " if iso else "") + "m send back  x set aside  s skip  ⏎ open  j/k move  esc back"
+                       ("M merge  P pull request  X shelve branch  " if iso else "") + "m send back  x set aside  s skip  ⏎ open  j/k move  esc back"
                 self.put(foot_y, 0, "─" * (w - 1), self.C["dim"])
                 self.put(h - 1, 2, keys[: w - 4], self.C["accent"])
                 if self.msg:
@@ -4818,6 +4845,9 @@ class App:
                     self.scr.timeout(500)
                 elif k in ("M", "X") and iso:
                     self.review_branch(r, repo, iso, "merge" if k == "M" else "set_aside")
+                    self.scr.timeout(500)
+                elif k == "P" and iso:
+                    self.open_pull(repo, iso["name"])
                     self.scr.timeout(500)
                 elif k == "p" and ahead > 0 and not iso:
                     if self.confirm_card("push", [f"push {repo['name']} on {short(self.cfg, r['machine'])}: {ahead} commit{'s' if ahead != 1 else ''},",

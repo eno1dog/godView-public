@@ -275,7 +275,7 @@ details.ctg{margin:2px 0 6px}details.ctg summary{cursor:pointer;color:var(--mute
 #np{position:fixed;inset:0;background:#000000d0;display:none;align-items:flex-start;justify-content:center;z-index:26;padding:5vh 0;overflow:auto}
 #np.on{display:flex}
 #fnd{position:fixed;inset:0;background:#000000d0;display:none;align-items:flex-start;justify-content:center;z-index:26;padding:5vh 0;overflow:auto}
-#fnd.on{display:flex}#fnd-b{max-height:78vh;overflow:auto}
+#fnd.on{display:flex}#fnd form{display:flex;flex-direction:column;gap:8px}#fnd form input:not([type=checkbox]),#fnd form textarea{width:100%;box-sizing:border-box}#fnd-b{max-height:78vh;overflow:auto}
 .fr{padding:9px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.fr:last-child{border-bottom:0}.fr a{color:var(--working)}.fr .ft{display:flex;gap:10px;justify-content:space-between;align-items:baseline}.fr .fh{margin-top:4px;font-size:12px;opacity:.85}
 .fr .bad{color:var(--bad)}.fr .ok{color:var(--done)}.fr .wait{color:var(--blocked)}
 .npbox{width:min(780px,96vw);background:var(--bg);border:1px solid var(--working);box-shadow:0 0 30px var(--bg)}
@@ -629,7 +629,7 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
   </aside>
 </div>
 <div id="modal"><div class="dlg" role="alertdialog" aria-modal="true"></div></div>
-<div id="gd" role="dialog" aria-label="git changes"><div class="gdb"><div class="gdh"><b id="gd-t"></b><span class="sp"></span><button id="gd-x">close</button></div><pre id="gd-s"></pre><div class="gdf" id="gd-f" data-ctl><input id="gd-msg" maxlength="500" placeholder="commit message for everything shown above" spellcheck="false" autocomplete="off"><button id="gd-commit" class="btn-ok">commit all</button><button id="gd-pull">pull (fast-forward)</button></div><div class="gdf" id="gd-b" data-ctl style="display:none"><span class="muted" id="gd-bi"></span><span class="sp" style="flex:1"></span><button id="gd-merge" class="btn-ok">merge into main</button><button id="gd-aside">set aside</button></div><div id="gd-e"></div></div></div>
+<div id="gd" role="dialog" aria-label="git changes"><div class="gdb"><div class="gdh"><b id="gd-t"></b><span class="sp"></span><button id="gd-x">close</button></div><pre id="gd-s"></pre><div class="gdf" id="gd-f" data-ctl><input id="gd-msg" maxlength="500" placeholder="commit message for everything shown above" spellcheck="false" autocomplete="off"><button id="gd-commit" class="btn-ok">commit all</button><button id="gd-pull">pull (fast-forward)</button></div><div class="gdf" id="gd-b" data-ctl style="display:none"><span class="muted" id="gd-bi"></span><span class="sp" style="flex:1"></span><button id="gd-merge" class="btn-ok">merge into main</button><button id="gd-pr">pull request…</button><button id="gd-aside">set aside</button></div><div id="gd-e"></div></div></div>
 <div id="chat" role="dialog" aria-label="chat with an agent"><div class="termh"><b id="chat-n"></b><span id="chat-m" class="termk"></span><span id="chat-st"></span><span class="sp"></span><button id="chat-esc" data-ctl title="send Esc: stop what it is doing">[ESC] interrupt</button><button id="chat-jump" data-ctl title="bring this terminal's real window to the front">[JUMP]</button><button id="chat-term" data-ctl title="open the raw terminal">[TERM]</button><button id="chat-take" title="resume this session inside herdr so you can talk to it here">[TAKE OVER]</button><button id="chat-x" title="close (esc)">close</button></div><div id="chat-need"></div><div id="chat-log" aria-live="polite"></div><div id="chat-send" data-ctl><textarea id="chat-in" rows="1" placeholder="message  (Enter sends · Shift+Enter newline · Esc closes)"></textarea><button id="chat-go" class="btn-ok">send ↵</button></div><div id="chat-e"></div></div>
 <div id="qref" role="dialog" aria-modal="true" aria-label="quick reference"><div class="rb">
 <div class="rh"><span>▸ QUICK REFERENCE</span><span class="sp"></span><span class="dim">? or esc closes · full docs: /docs</span></div>
@@ -2499,9 +2499,33 @@ function foundHtml(d,now){
   const why=[...(d.silent||[]).map(m=>`${m} did not answer`),...(d.partial||[]).map(m=>`${m} has more than it could look through`)];
   return(rows||'<div class="muted">those words were not found</div>')+(why.length?`<div class="muted">${esc(why.join(' · '))}</div>`:'');
 }
+function pullFormHtml(p){
+  if(!p||!p.ok)return`<div class="bad">${esc((p&&p.error)||'the hub did not answer')}</div>`;
+  if(p.open)return`<div>There is already a pull request for this branch: <a href="${esc(ghLink(p.open))}" target="_blank" rel="noopener">${esc(p.open)}</a></div>`;
+  if(!p.can_push)return`<div class="bad">Your GitHub account can't push to ${esc(p.repo)}.</div>`;
+  const n=p.commits.length+(+p.more||0);
+  return`<form data-prform><div>${esc(p.branch)} → <b>${esc(p.repo)}</b> ${esc(p.base)} <span class="muted">· ${n} commit${n>1?'s':''} · ${+p.files||0} file${p.files===1?'':'s'}</span></div>
+<div class="${p.public?'wait':'muted'}">${p.public?'This repository is public: anyone can read the branch and this text.':'This pushes the branch: everyone with access to the repository can read it.'} Nothing is merged.</div>
+<label class="muted" for="pr-t">title</label><input id="pr-t" maxlength="200" value="${esc(p.title)}" autocomplete="off"><label class="muted" for="pr-x">text</label><textarea id="pr-x" rows="9" maxlength="20000">\n${esc(p.text)}</textarea>
+<details><summary class="muted">commits</summary>${p.commits.map(c=>`<div>${esc(c)}</div>`).join('')}${p.more?`<div class="muted">${+p.more} more</div>`:''}</details>
+<label><input type="checkbox" id="pr-d"> as a draft</label><div class="bad" id="pr-e"></div><div><button class="btn-ok" id="pr-go">push and open it</button></div></form>`;
+}
 // </found>
 async function showPulls(){const n=fndOpen('PULL REQUESTS'),d=await j('/api/app/pulls');if(n===FND.n)$('#fnd-b').innerHTML=pullsHtml(d,Date.now()/1000)}
 async function showFound(q){const n=fndOpen('IN CHATS: '+q.slice(0,60)),d=await j('/api/app/search?q='+encodeURIComponent(q));if(n===FND.n)$('#fnd-b').innerHTML=foundHtml(d,Date.now()/1000)}
+async function showPullForm(m,path,branch){
+  const n=fndOpen('OPEN A PULL REQUEST'),r=await postTo('/api/git/pull_plan',{machine:m,path,branch});if(n!==FND.n)return;
+  FND.pr={machine:m,path,branch,head:r.d&&r.d.head};$('#fnd-b').innerHTML=pullFormHtml(r.d);const t=$('#pr-t');if(t)t.focus();
+}
+$('#fnd-b').addEventListener('submit',async e=>{
+  if(!e.target.matches('[data-prform]'))return;
+  e.preventDefault();const n=FND.n,go=$('#pr-go');if(go.disabled)return;
+  go.disabled=true;go.textContent='opening…';$('#pr-e').textContent='';
+  const r=await postTo('/api/git/pull_open',{...FND.pr,title:$('#pr-t').value,text:$('#pr-x').value,draft:$('#pr-d').checked});
+  if(n!==FND.n){toast(r.ok?'pull request opened':(r.d.error||'the pull request was not opened'));return}
+  if(r.ok){gitClose();$('#fnd-b').innerHTML=`<div class="ok">Opened: <a href="${esc(ghLink(r.d.url))}" target="_blank" rel="noopener">${esc(r.d.url)}</a></div><div class="muted">its checks show in /pulls</div>`}
+  else{go.disabled=false;go.textContent='push and open it';$('#pr-e').textContent=r.d.error||'the pull request was not opened'}
+});
 $('#fnd-b').addEventListener('click',e=>{const b=e.target.closest('[data-fpane]');if(b){fndClose();chatOpen(b.dataset.fpane)}});
 
 /* ---------- new project / session popup ---------- */
@@ -3007,7 +3031,7 @@ async function gitPull(){
   const r=await postTo('/api/git/pull',{machine:GD.m,path:GD.p});
   if(r.ok){toast(r.d.message||'pulled');setTimeout(pollGit,500)}else $('#gd-e').textContent=r.d.error||'pull failed';
 }
-$('#gd-x').onclick=gitClose;$('#gd-merge').onclick=()=>GD.br&&inboxBranch('merge',GD.m,GD.p,GD.br,GD.local);$('#gd-aside').onclick=()=>GD.br&&inboxBranch('set_aside',GD.m,GD.p,GD.br,GD.local);$('#gd-commit').onclick=gitCommit;$('#gd-pull').onclick=gitPull;
+$('#gd-x').onclick=gitClose;$('#gd-merge').onclick=()=>GD.br&&inboxBranch('merge',GD.m,GD.p,GD.br,GD.local);$('#gd-aside').onclick=()=>GD.br&&inboxBranch('set_aside',GD.m,GD.p,GD.br,GD.local);$('#gd-pr').onclick=()=>GD.br&&showPullForm(GD.m,GD.p,GD.br);$('#gd-commit').onclick=gitCommit;$('#gd-pull').onclick=gitPull;
 $('#gd').addEventListener('mousedown',e=>{if(e.target.id==='gd')gitClose()});
 $('#gd').addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape')gitClose();else if(e.key==='Enter'&&e.target.id==='gd-msg'){e.preventDefault();gitCommit()}});
 $('#git-body').addEventListener('click',e=>{

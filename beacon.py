@@ -16,6 +16,7 @@ import agentcmds
 import agents
 import diskstats
 import ending
+import ghwork
 import gitview
 import limits
 import pictures
@@ -1411,6 +1412,13 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
         if not top or not os.path.realpath(top).startswith(home + os.sep):
             return False, "not a repository under the home folder"
         return {"git_commit": lambda: gitview.commit_all(top, args.get("message")), "git_pull": lambda: gitview.pull_ff(top), "git_push": lambda: gitview.push_current(top)}[op]()
+    if op in ("pull_plan", "pull_open"):                             # an agent branch as a pull request: what it would be, then opening it after a person agreed
+        top = gitview.toplevel(args.get("path") or "")
+        home = os.path.realpath(os.path.expanduser("~"))
+        if not top or not os.path.realpath(top).startswith(home + os.sep):
+            return False, "not a repository under the home folder"
+        ok, said = ghwork.run(op, top, args)
+        return ok, json.dumps(said) if ok else said
     if op in ("git_branch_diff", "git_merge", "git_set_aside"):      # an agent branch: review it, merge it into main (no push), or set it aside (renamed, kept)
         top = gitview.toplevel(args.get("path") or "")
         home = os.path.realpath(os.path.expanduser("~"))
