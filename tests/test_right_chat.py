@@ -227,3 +227,11 @@ def test_another_sessions_finish_is_not_this_ones(tmp_path):
     assert status("working", {**FRONT, "status": "idle"}, {**BACK, "status": "busy"}) == "idle"
     assert status("blocked", {**FRONT, "status": "busy"}, BACK) == "blocked"        # a question on the screen stays one
     assert status("done", {**FRONT, "status": "idle"}, BACK) == "done"
+
+
+def test_a_terminal_of_another_herdr_session_with_the_same_name_is_not_this_one():
+    def env(*more):
+        return ["claude", "HERDR_ENV=1", "HERDR_PANE_ID=w1:p1", *more]
+    assert transcripts._own_pane(env(), None) == transcripts._own_pane(env("HERDR_SESSION=default"), "") == "w1:p1"
+    assert transcripts._own_pane(env("HERDR_SESSION=spare"), None) is None and transcripts._own_pane(env(), "spare") is None
+    assert transcripts._own_pane(env("HERDR_SESSION=spare"), "spare") == "w1:p1" and transcripts._own_pane(["claude"], None) is None

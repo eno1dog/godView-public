@@ -5,6 +5,7 @@
 - gv opens with the app's animation: the planet comes together from flying characters, in your theme and at any window size. A key skips it; `/settings` turns it off.
 - Amp, Cursor Agent, Devin, Droid, Kiro and Qoder are checked with the real programs: working, needs you and finished all show. Their "trust this folder" pages and Devin's question before a command count as needing you.
 - Devin also runs Claude Code's hooks. With approvals turned on, God View's hook held Devin's own question back for up to ten minutes; now it answers only to Claude Code.
+- With two herdr sessions on one computer, two terminals can have the same name. Their Claude Code chats are told apart now; before, neither was shown and messages to them kept waiting.
 - **A terminal never shows another agent's chat.** With two agents in one folder, or a Claude Code chat working in the background, the wrong chat could show. Now the terminal's own process says which chat it has open; when that isn't sure, God View shows the terminal and no chat. Update every computer that reports to your hub.
 - Branches that Claude Code, Codex, Copilot, Cursor and Devin name themselves (`claude/…`, `codex/…`) count as an agent's: they can be reviewed, merged and sent as a pull request. A folder such a tool made is never removed.
 - Failing checks reach the agent without colour codes, and a pull request's text leaves out the commit's "Co-Authored-By" lines.

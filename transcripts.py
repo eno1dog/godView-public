@@ -109,7 +109,8 @@ def claude_file(session_id, cwd, home=None):
 
 
 def _pane_of(pid):
-    """The herdr pane a process was started in, or None. Only that one value is taken from its environment."""
+    """The herdr pane a process was started in, or None, also when it belongs to another herdr session: each one counts its panes from the
+    beginning, so two can have the same name. Only these two values are taken from its environment."""
     try:
         f = Path(f"/proc/{int(pid)}/environ")
         if f.parent.parent.is_dir() and f.parent.parent.joinpath("self").exists():
@@ -118,7 +119,13 @@ def _pane_of(pid):
             words = subprocess.run(["ps", "-E", "-ww", "-o", "command=", "-p", str(int(pid))], capture_output=True, text=True, timeout=5).stdout.split()
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
-    return next((w[len("HERDR_PANE_ID="):] for w in reversed(words) if w.startswith("HERDR_PANE_ID=")), None)
+    return _own_pane(words, os.environ.get("HERDR_SESSION"))
+
+
+def _own_pane(words, session):
+    """The pane named in a process's environment, if that is in the herdr session we ask ourselves (None or "default": the normal one)."""
+    pane, other = (next((w[len(k):] for w in reversed(words) if w.startswith(k)), None) for k in ("HERDR_PANE_ID=", "HERDR_SESSION="))
+    return pane if (other or "default") == (session or "default") else None
 
 
 _PANE_OF = {}                                         # (who tells, pid, when it started) -> (the pane it was started in, when to ask again if none)
