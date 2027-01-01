@@ -143,15 +143,17 @@ AGAIN_S = 3
 
 
 def on_screen(panes, pids_of, home=None, open_files=_open_files, now=None):
-    """Put the chat each Antigravity and Copilot terminal shows in its record. Can't tell: the record stays without one."""
+    """Put the chat each Antigravity and Copilot terminal shows in its record. Only the program's own lock counts, not what herdr was told: after /clear
+    in Copilot 1.0.129 herdr's integration still names the old chat. Can't tell: the record has none."""
     now = now or time.time()
     for p in panes:
         tool, pane = (p.get("agent"), p.get("pane_id")) if isinstance(p, dict) else (None, None)
-        if tool not in ("agy", "copilot") or not pane or (p.get("agent_session") or {}).get("value"):
+        if tool not in ("agy", "copilot") or not pane:
             continue
         hit = SEEN.get(pane)
         if not hit or hit[0] < now or hit[1] != tool:
             hit = SEEN[pane] = (now + AGAIN_S, tool, _shown(tool, pids_of(pane) or [], home, open_files))
+        p.pop("agent_session", None)
         if hit[2]:
             p["agent_session"] = {"agent": tool, "kind": "id", "value": hit[2]}
     return panes

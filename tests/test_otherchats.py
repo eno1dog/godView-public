@@ -87,6 +87,13 @@ def test_two_in_one_folder_each_show_their_own(tmp_path):
     (d / "inuse.7.lock").touch()
     got = otherchats.on_screen([{"pane_id": "w2:p7", "agent": "copilot"}, {"pane_id": "w2:p8", "agent": "copilot"}], lambda pane: [int(pane[-1])], tmp_path, held.get)
     assert got[0]["agent_session"]["value"] == A and "agent_session" not in got[1]
+    (d / "inuse.7.lock").unlink()                                    # /clear: the lock moves on, herdr still names the chat before
+    (tmp_path / otherchats.COPILOT / B).mkdir()
+    (tmp_path / otherchats.COPILOT / B / "inuse.7.lock").touch()
+    told = lambda pane: {"pane_id": pane, "agent": "copilot", "agent_session": {"value": A}}                    # noqa: E731
+    otherchats.SEEN.clear()
+    got = otherchats.on_screen([told("w2:p7"), told("w2:p8")], lambda pane: [int(pane[-1])], tmp_path, held.get)
+    assert got[0]["agent_session"]["value"] == B and "agent_session" not in got[1]
 
 
 def test_a_message_for_the_chat_before_is_refused(monkeypatch):
