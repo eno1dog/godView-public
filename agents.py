@@ -62,7 +62,7 @@ MANAGERS = [("hermes", "Hermes", "H")]            # a manager's brain, not a cod
 
 CODERS = tuple(k[0] for k in KINDS)
 FULL = tuple(k[0] for k in KINDS if k[3] == "full")
-CHATS = (*FULL, "agy", "copilot", "pi", "qwen", "grok")             # their chats can be read (otherchats.py); questions are only read and answered for FULL
+CHATS = (*FULL, "agy", "copilot", "pi", "qwen", "grok", "kimi")             # their chats can be read (otherchats.py); questions are only read and answered for FULL
 TOP = tuple(k[0] for k in KINDS if k[4])
 ALL = CODERS + tuple(m[0] for m in MANAGERS)
 BADGE = {k[0]: k[2] for k in KINDS} | {m[0]: m[2] for m in MANAGERS}

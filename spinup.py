@@ -167,7 +167,8 @@ SESSION_RE = re.compile(r"^ses_[A-Za-z0-9]{6,40}$")
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 RESUME_ARGS = {"opencode": lambda sid: ["--session", sid], "claude": lambda sid: ["--resume", sid], "codex": lambda sid: ["resume", sid],
                "agy": lambda sid: ["--conversation", sid], "pi": lambda sid: ["--session", sid],
-               "copilot": lambda sid: [f"--resume={sid}"], "qwen": lambda sid: ["--resume", sid], "grok": lambda sid: ["--resume", sid]}
+               "copilot": lambda sid: [f"--resume={sid}"], "qwen": lambda sid: ["--resume", sid], "grok": lambda sid: ["--resume", sid],
+               "kimi": lambda sid: ["--session", f"session_{sid}"]}
 
 
 def resume(session_id, cwd, title=None, tool="opencode"):

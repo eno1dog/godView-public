@@ -20,12 +20,13 @@ from urllib.parse import unquote, urlparse
 
 from transcripts import SAFE_ID, TEXT_MAX, _label, _ms, _whole, redact
 
-TOOLS = ("agy", "copilot", "pi", "qwen", "grok")
+TOOLS = ("agy", "copilot", "pi", "qwen", "grok", "kimi")
 AGY = Path(".gemini") / "antigravity-cli"
 COPILOT = Path(".copilot") / "session-state"
 PI = Path(".pi") / "agent" / "sessions"
 QWEN = Path(".qwen") / "projects"
 GROK = Path(".grok")
+KIMI = Path(".kimi-code") / "sessions"                        # its folders are called session_<id>; the id here is the part after that
 ASKED = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.S)
 
 
@@ -41,8 +42,9 @@ def file(tool, sid, home=None):
         f = _home(home) / AGY / "brain" / sid / ".system_generated" / "logs" / "transcript_full.jsonl"
     elif tool == "copilot":
         f = _home(home) / COPILOT / sid / "events.jsonl"
-    elif tool in ("pi", "qwen", "grok"):
-        where, name = {"pi": (PI, f"*/*_{sid}.jsonl"), "qwen": (QWEN, f"*/chats/{sid}.jsonl"), "grok": (GROK / "sessions", f"*/{sid}/updates.jsonl")}[tool]
+    elif tool in ("pi", "qwen", "grok", "kimi"):
+        where, name = {"pi": (PI, f"*/*_{sid}.jsonl"), "qwen": (QWEN, f"*/chats/{sid}.jsonl"), "grok": (GROK / "sessions", f"*/{sid}/updates.jsonl"),
+                       "kimi": (KIMI, f"*/session_{sid}/agents/main/wire.jsonl")}[tool]
         try:
             f = next((_home(home) / where).glob(name), None)
         except OSError:
@@ -148,7 +150,23 @@ def _grok(r):
     return []
 
 
-PARSERS = {"agy": _agy, "copilot": _copilot, "pi": _pi, "qwen": _qwen, "grok": _grok}
+def _kimi(r):
+    tm = int(r["time"]) if isinstance(r.get("time"), (int, float)) else None
+    if r.get("type") == "turn.prompt" and (r.get("origin") or {}).get("kind") == "user":          # its own reminders come as messages, not as prompts
+        said = "\n".join(x["text"] for x in r.get("input") or [] if isinstance(x, dict) and isinstance(x.get("text"), str))
+        return [(r.get("promptId"), "user", tm, _text(said))] if said.strip() else []
+    e = r.get("event") if r.get("type") == "context.append_loop_event" and isinstance(r.get("event"), dict) else {}
+    part = e.get("part") if isinstance(e.get("part"), dict) else {}
+    if e.get("type") == "content.part" and part.get("type") == "text" and str(part.get("text") or "").strip():
+        return [("turn", "assistant", tm, _text(str(part["text"])))]
+    if e.get("type") == "tool.call":
+        return [("turn", "assistant", tm, _step(e.get("name"), e.get("args"), e.get("toolCallId")))]
+    if e.get("type") == "tool.result" and e.get("toolCallId"):
+        return [(None, "ended", tm, {"t": "ended", "call": str(e["toolCallId"]), "bad": bool((e.get("result") or {}).get("isError"))})]
+    return []
+
+
+PARSERS = {"agy": _agy, "copilot": _copilot, "pi": _pi, "qwen": _qwen, "grok": _grok, "kimi": _kimi}
 
 
 # ---------- which chat a terminal shows
@@ -192,6 +210,11 @@ def _shown(tool, pids, home, open_files):
             ids = {f.parent.name for pid in pids for f in (_home(home) / COPILOT).glob(f"*/inuse.{int(pid)}.lock")}
         except OSError:
             ids = set()
+    elif tool == "kimi":                                     # moves its file along with /new and /sessions
+        try:
+            ids = {f.parent.parent.name[len("session_"):] for pid in pids for f in (_home(home) / KIMI).glob(f"*/session_*/presence/{int(pid)}-*.json")}
+        except OSError:
+            ids = set()
     elif tool in ("qwen", "grok"):
         ids = _named(tool, {int(x) for x in pids}, _home(home))
     else:
@@ -210,7 +233,7 @@ def on_screen(panes, pids_of, home=None, open_files=_open_files, now=None):
     now = now or time.time()
     for p in panes:
         tool, pane = (p.get("agent"), p.get("pane_id")) if isinstance(p, dict) else (None, None)
-        if tool not in ("agy", "copilot", "qwen", "grok") or not pane:
+        if tool not in LOCKS or not pane:
             continue
         hit = SEEN.get(pane)
         if not hit or hit[0] < now or hit[1] != tool:
@@ -330,14 +353,28 @@ def _copilot_past(home):
     return out
 
 
+def _kimi_past(home):
+    out = []
+    for f in _recent(_home(home) / KIMI, "*/session_*/agents/main/wire.jsonl"):
+        top = f.parents[2]
+        try:
+            d = json.loads((top / "state.json").read_text())
+            if d.get("lastPrompt") and not d.get("archived"):
+                out.append({"id": top.name[len("session_"):], "title": redact(" ".join(str(d.get("title") or d["lastPrompt"]).split()))[:80], "cwd": str(d["cwd"]),
+                            "updated": int(f.stat().st_mtime * 1000), "tool": "kimi"})
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return out
+
+
 def past(exclude=(), home=None, now=None, days=14, quiet_s=90):
     """Chats that are not running, as toolusage.past_sessions gives them."""
     now = now or time.time()
-    return [{**x, "tokens": 0, "model": None} for x in _agy_past(home) + _pi_past(home) + _qwen_past(home) + _grok_past(home) + _copilot_past(home)
+    return [{**x, "tokens": 0, "model": None} for x in _agy_past(home) + _pi_past(home) + _qwen_past(home) + _grok_past(home) + _copilot_past(home) + _kimi_past(home)
             if ID.match(x["id"]) and x["id"] not in exclude and quiet_s <= now - x["updated"] / 1000 <= days * 86400]
 
 
-LOCKS = ("agy", "copilot", "qwen", "grok")                  # they write down which chats are open; herdr doesn't know it surely
+LOCKS = ("agy", "copilot", "qwen", "grok", "kimi")                  # they write down which chats are open; herdr doesn't know it surely
 
 
 def _alive(pid):
@@ -354,6 +391,8 @@ def _holders(tool, sid, home):
     """The processes a chat's own record names, or None when that can't be read."""
     if tool == "copilot":
         return [f.name.split(".")[1] for f in (home / COPILOT / sid).glob("inuse.*.lock")]
+    if tool == "kimi":
+        return [f.name.split("-")[0] for f in (home / KIMI).glob(f"*/session_{sid}/presence/*.json")]
     files = list((home / QWEN).glob(f"*/chats/{sid}.runtime.json")) if tool == "qwen" else [x for x in [home / GROK / "active_sessions.json"] if x.exists()]
     try:
         rows = [x for f in files for d in [json.loads(f.read_text())] for x in (d if isinstance(d, list) else [d])]

@@ -2974,7 +2974,7 @@ function chatUrl(p,since){
   if(d&&d.session)return '/api/chat?tool='+encodeURIComponent(d.tool||p.agent)+'&session='+encodeURIComponent(d.session)+'&cwd='+encodeURIComponent(d.cwd||p.cwd||'')+(since!=null?'&since='+since:'');
   return '/api/chat?pane='+encodeURIComponent(p.pane_id)+(since!=null?'&since='+since:'');
 }
-const MORECHATS=['agy','copilot','pi'];
+const MORECHATS=['agy','copilot','pi','qwen','grok','kimi'];
 function chatOpen(paneId,sure){
   const p=S.panes.find(x=>x.pane_id===paneId);if(!p){toast('no such agent');return}
   if(isShell(p)||(!['claude','codex','opencode','hermes',...MORECHATS].includes(p.agent)&&canTerm(p))){termOpen(paneId);return}      // no conversation to read: its terminal

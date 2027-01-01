@@ -942,7 +942,7 @@ def _project_op(op, args, home=None, herdr=None, progress=None):
 
 
 RESUME = {"claude": "claude --resume {}", "codex": "codex resume {}", "opencode": "opencode --session {}", "agy": "agy --conversation {}", "pi": "pi --session {}",
-          "copilot": "copilot --resume={}", "qwen": "qwen --resume {}", "grok": "grok --resume {}"}
+          "copilot": "copilot --resume={}", "qwen": "qwen --resume {}", "grok": "grok --resume {}", "kimi": "kimi --session session_{}"}
 
 
 def resume_session(sid, herdr=None, past=None, sleep=time.sleep):

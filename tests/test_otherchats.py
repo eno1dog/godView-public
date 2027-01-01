@@ -139,7 +139,7 @@ def test_every_way_to_resume_knows_the_same_tools():
     import gvtools
     import spinup
     assert set(beacon.RESUME) == set(spinup.RESUME_ARGS) == set(gvtools.RESUME)
-    for tool in ("agy", "pi", "copilot", "qwen", "grok"):
+    for tool in ("agy", "pi", "copilot", "qwen", "grok", "kimi"):
         assert beacon.RESUME[tool].format(A) == gvtools.resume_command({"tool": tool, "id": A}) == " ".join([tool, *spinup.RESUME_ARGS[tool](A)])
 
 
@@ -251,3 +251,51 @@ def test_past_chats_of_copilot_qwen_and_grok_and_whether_one_is_open(tmp_path, m
     assert otherchats.open_now("grok", B, tmp_path) is None and gv("grok", B)
     for tool, (sid, _) in record.items():
         assert "OPEN" not in gvtools.resume_argv({"tool": tool, "id": sid, "cwd": "/w"})[-1] and "open in a terminal" in gvtools.resume_argv({"tool": tool, "id": sid, "cwd": "/w"})[-1]
+
+
+def test_kimi_shows_the_chat_its_own_process_has_open(tmp_path):
+    """Lines and files as Kimi Code 2.12.0 writes them (2027-01-01)."""
+    import subprocess
+
+    import gvtools
+
+    def chat(sid, *rows, **state):
+        d = tmp_path / ".kimi-code" / "sessions" / "wd_app_1" / f"session_{sid}"
+        (d / "agents" / "main").mkdir(parents=True)
+        (d / "presence").mkdir()
+        (d / "agents" / "main" / "wire.jsonl").write_text("\n".join(json.dumps(r) for r in rows))
+        (d / "state.json").write_text(json.dumps({"cwd": "/w", "title": "fix it", "lastPrompt": "fix it", "archived": False, **state}))
+        return d / "presence"
+    loop = lambda **e: {"type": "context.append_loop_event", "event": e, "time": 1798827388474}      # noqa: E731
+    one = chat(A, {"type": "turn.prompt", "input": [{"type": "text", "text": "fix it"}], "origin": {"kind": "user"}, "promptId": "p1", "time": 1798827388474},
+               {"type": "context.append_message", "message": {"role": "user", "content": [{"type": "text", "text": "<system-reminder>x</system-reminder>"}]}, "time": 1},
+               loop(type="content.part", part={"type": "think", "think": "hm"}),
+               loop(type="tool.call", toolCallId="c1", name="Bash", args={"command": "make test"}),
+               loop(type="tool.result", toolCallId="c1", result={"output": "no", "isError": True}),
+               loop(type="content.part", part={"type": "text", "text": "Done."}))
+    two = chat(B, archived=True)
+    got = [x for line in otherchats.file("kimi", A, tmp_path).read_text().splitlines() for x in otherchats.PARSERS["kimi"](json.loads(line))]
+    assert [(k, who, x["t"]) for k, who, _, x in got] == [("p1", "user", "text"), ("turn", "assistant", "tool"), (None, "ended", "ended"), ("turn", "assistant", "text")]
+    assert "make test" in got[1][3]["summary"] and got[2][3]["bad"] is True and got[1][3]["_call"] == got[2][3]["call"]
+
+    def shown(pid):
+        otherchats.SEEN.clear()
+        pane = {"pane_id": "w1:p1", "agent": "kimi", "agent_session": {"value": "stale"}}
+        return otherchats.on_screen([pane], lambda _: [pid], tmp_path)[0].get("agent_session", {}).get("value")
+    me = os.getpid()
+    assert shown(me) is None                                         # herdr's own word isn't trusted
+    mine = one / f"{me}-x.json"
+    mine.write_text("{}")
+    (two / f"{me}0-x.json").write_text("{}")
+    assert shown(me) == A and otherchats.open_now("kimi", A, tmp_path) is True
+    (two / f"{me}-y.json").write_text("{}")
+    assert shown(me) is None                                         # two chats name it: unclear
+    later = __import__("time").time() + 200
+    assert [(x["id"], x["tool"], x["title"], x["cwd"]) for x in otherchats.past((), tmp_path, later)] == [(A, "kimi", "fix it", "/w")]
+    check = lambda: subprocess.run([sys.executable, "-c", gvtools.OPEN_CHECK, "kimi", A], capture_output=True, timeout=30, env={"HOME": str(tmp_path)}).returncode      # noqa: E731
+    assert check() != 0
+    mine.unlink()
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    (one / f"{gone.pid}-x.json").write_text("{}")                    # a crash leaves its file behind
+    assert check() == 0 and otherchats.open_now("kimi", A, tmp_path) is False
