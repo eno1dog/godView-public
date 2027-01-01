@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const html = fs.readFileSync(path.join(__dirname, '..', 'godview.html'), 'utf8');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-const {pullsHtml, foundHtml, pullFormHtml, issueReposHtml, issuesHtml, issueFormHtml} = new Function('esc', 'ago', html.split('// <found>')[1].split('// </found>')[0] + '; return {pullsHtml,foundHtml,pullFormHtml,issueReposHtml,issuesHtml,issueFormHtml};')(esc, s => s + 's');
+const {pullsHtml, foundHtml, pullFormHtml, issueRepos, issueReposHtml, issuesHtml, issueFormHtml} = new Function('esc', 'ago', html.split('// <found>')[1].split('// </found>')[0] + '; return {pullsHtml,foundHtml,pullFormHtml,issueRepos,issueReposHtml,issuesHtml,issueFormHtml};')(esc, s => s + 's');
 const bad = '<img src=x onerror=alert(1)>';
 const p = {title: bad, repo: 'me/app', number: 7, url: 'https://github.com/me/app/pull/7', checks: 'bad', failing: [bad], conflict: true, review: 'approved', added: 3, removed: 1, files: 1, branch: 'fix'};
 let h = pullsHtml({pulls: [p, {...p, url: 'javascript:alert(1)', checks: 'wait', waiting: 2}], why: {box: 'not signed in'}, silent: ['nas']});
@@ -23,4 +23,6 @@ assert.ok(!h.includes('<img') && h.includes('data-irepo="0"') && h.includes('dat
 h = issueFormHtml({ok: true, repo: 'me/app', number: 3, title: bad, url: 'javascript:x', prompt: '</textarea>' + bad, cut: true}, [['claude', 'Claude Code']]);
 assert.ok(!h.includes('<img') && !h.includes('href="javascript') && h.split('</textarea>').length === 2 && h.includes('only its beginning') && h.includes('value="claude"'));
 assert.ok(!issueFormHtml({ok: true, prompt: ''}, []).includes('is-go') && issueFormHtml(null, []).includes('did not answer'));
+const R = (m, path, remote) => ({m, r: {name: path, path, remote}});
+assert.strictEqual(issueRepos([R('a', '~/app-claude-1', 'x/app'), R('a', '~/app', 'x/app'), R('b', '~/app', 'x/app'), R('a', '~/note', '')]).map(x => x.m + x.r.path).join(), 'a~/app,b~/app');
 console.log('found ok');

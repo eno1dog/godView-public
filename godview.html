@@ -201,7 +201,7 @@ aside{border-left:1px solid var(--line);background:var(--panel);display:flex;fle
 @media (max-width:720px){#inbox .ir{flex-wrap:wrap}#inbox .ir .tx{flex-basis:100%;order:3;white-space:normal}}
 #gd{position:fixed;inset:0;background:color-mix(in srgb,var(--bg) 78%,transparent);display:none;align-items:flex-start;justify-content:center;padding:5vh 3vw;z-index:50}#gd.on{display:flex}
 .gdb{width:min(1000px,100%);max-height:88vh;display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--line2)}.gdh{display:flex;gap:10px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);font-size:12px}.gdh b{color:var(--working);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.gdh .sp{flex:1}
-#gd-s{margin:0;padding:10px 12px;overflow:auto;flex:1;font:12px/1.4 var(--mono);white-space:pre;color:var(--text)}#gd-s .ad{color:var(--done)}#gd-s .rm{color:var(--bad)}#gd-s .hk{color:var(--working)}#gd-s .mt{color:var(--muted)}
+#gd-s{margin:0;padding:10px 12px;overflow:auto;flex:1;font:12px/1.4 var(--mono);white-space:pre;color:var(--text)}#gd-s .ad{color:var(--done)}#gd-s .rm{color:var(--bad)}#gd-s .hk{color:var(--working)}#gd-s .mt{color:var(--muted)}#gd-s .dl{display:block}#gd-s [data-dl]{cursor:pointer}#gd-s [data-dl]:hover{background:var(--line)}#gd-s .nt,#gd-s .nw{display:block;white-space:pre-wrap;margin:4px 0 6px;padding:6px 8px;border-left:2px solid var(--accent,var(--done));background:var(--bg);max-width:80ch;position:sticky;left:0}#gd-s .nt{cursor:pointer}#gd-s .nw textarea{display:block;width:100%;box-sizing:border-box;margin-bottom:6px}#gd-to{max-width:40%}
 .gdf{display:flex;gap:8px;padding:8px 12px;border-top:1px solid var(--line)}.gdf input{flex:1;min-width:0}#gd-e{padding:0 12px 8px;font-size:11px;color:var(--bad);min-height:14px}
 /* ---------- chat view (c) and quick start (N) ---------- */
 #chat{position:fixed;inset:0;background:var(--bg);display:none;flex-direction:column;z-index:23}#chat.on{display:flex}
@@ -274,8 +274,9 @@ details.ctg{margin:2px 0 6px}details.ctg summary{cursor:pointer;color:var(--mute
 .wt .tf button{padding:1px 8px;font-size:11px}
 #np{position:fixed;inset:0;background:#000000d0;display:none;align-items:flex-start;justify-content:center;z-index:26;padding:5vh 0;overflow:auto}
 #np.on{display:flex}
-#fnd{position:fixed;inset:0;background:#000000d0;display:none;align-items:flex-start;justify-content:center;z-index:26;padding:5vh 0;overflow:auto}
+#fnd{position:fixed;inset:0;background:#000000d0;display:none;align-items:flex-start;justify-content:center;z-index:51;padding:5vh 0;overflow:auto}
 #fnd.on{display:flex}#fnd form{display:flex;flex-direction:column;gap:8px}#fnd form input:not([type=checkbox]),#fnd form textarea{width:100%;box-sizing:border-box}#fnd-b{max-height:78vh;overflow:auto}
+#fnd form input[type=checkbox]{width:auto;display:inline-block;margin:0 6px 0 0;vertical-align:middle}
 .fr{padding:9px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.fr:last-child{border-bottom:0}.fr a{color:var(--working)}.fr .ft{display:flex;gap:10px;justify-content:space-between;align-items:baseline}.fr .fh{margin-top:4px;font-size:12px;opacity:.85}
 .fr .bad{color:var(--bad)}.fr .ok{color:var(--done)}.fr .wait{color:var(--blocked)}
 .npbox{width:min(780px,96vw);background:var(--bg);border:1px solid var(--working);box-shadow:0 0 30px var(--bg)}
@@ -629,7 +630,7 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
   </aside>
 </div>
 <div id="modal"><div class="dlg" role="alertdialog" aria-modal="true"></div></div>
-<div id="gd" role="dialog" aria-label="git changes"><div class="gdb"><div class="gdh"><b id="gd-t"></b><span class="sp"></span><button id="gd-x">close</button></div><pre id="gd-s"></pre><div class="gdf" id="gd-f" data-ctl><input id="gd-msg" maxlength="500" placeholder="commit message for everything shown above" spellcheck="false" autocomplete="off"><button id="gd-commit" class="btn-ok">commit all</button><button id="gd-pull">pull (fast-forward)</button></div><div class="gdf" id="gd-b" data-ctl style="display:none"><span class="muted" id="gd-bi"></span><span class="sp" style="flex:1"></span><button id="gd-merge" class="btn-ok">merge into main</button><button id="gd-pr">pull request…</button><button id="gd-aside">set aside</button></div><div id="gd-e"></div></div></div>
+<div id="gd" role="dialog" aria-label="git changes"><div class="gdb"><div class="gdh"><b id="gd-t"></b><span class="sp"></span><button id="gd-x">close</button></div><pre id="gd-s"></pre><div class="gdf" id="gd-n" data-ctl style="display:none"><span class="muted" id="gd-ni" style="flex:1"></span><select id="gd-to" aria-label="who gets the comments"></select><button id="gd-ns" class="btn-ok">send comments</button></div><div class="gdf" id="gd-f" data-ctl><input id="gd-msg" maxlength="500" placeholder="commit message for everything shown above" spellcheck="false" autocomplete="off"><button id="gd-commit" class="btn-ok">commit all</button><button id="gd-pull">pull (fast-forward)</button></div><div class="gdf" id="gd-b" data-ctl style="display:none"><span class="muted" id="gd-bi"></span><span class="sp" style="flex:1"></span><button id="gd-merge" class="btn-ok">merge into main</button><button id="gd-pr">pull request…</button><button id="gd-aside">set aside</button></div><div id="gd-e"></div></div></div>
 <div id="chat" role="dialog" aria-label="chat with an agent"><div class="termh"><b id="chat-n"></b><span id="chat-m" class="termk"></span><span id="chat-st"></span><span class="sp"></span><button id="chat-esc" data-ctl title="send Esc: stop what it is doing">[ESC] interrupt</button><button id="chat-jump" data-ctl title="bring this terminal's real window to the front">[JUMP]</button><button id="chat-term" data-ctl title="open the raw terminal">[TERM]</button><button id="chat-take" title="resume this session inside herdr so you can talk to it here">[TAKE OVER]</button><button id="chat-x" title="close (esc)">close</button></div><div id="chat-need"></div><div id="chat-log" aria-live="polite"></div><div id="chat-send" data-ctl><textarea id="chat-in" rows="1" placeholder="message  (Enter sends · Shift+Enter newline · Esc closes)"></textarea><button id="chat-go" class="btn-ok">send ↵</button></div><div id="chat-e"></div></div>
 <div id="qref" role="dialog" aria-modal="true" aria-label="quick reference"><div class="rb">
 <div class="rh"><span>▸ QUICK REFERENCE</span><span class="sp"></span><span class="dim">? or esc closes · full docs: /docs</span></div>
@@ -1331,11 +1332,11 @@ function notifyNew(items){
 async function inboxBranch(a,m,path,br,local){
   if(a==='diff'){
     Object.assign(GD,{m,p:path,local,rev:null,br});
-    $('#gd-t').textContent=br+' · '+path+(local?'':' · '+m);$('#gd-s').textContent='loading…';$('#gd-e').textContent='';
+    $('#gd-t').textContent=br+' · '+path+(local?'':' · '+m);$('#gd-s').textContent='loading…';$('#gd-n').style.display='none';$('#gd-e').textContent='';
     $('#gd-f').style.display='none';$('#gd-b').style.display=SPEC?'none':'';$('#gd-bi').textContent='merging makes a merge commit on main; nothing is pushed';$('#gd').classList.add('on');
     const d=await j('/api/git/branch?machine='+encodeURIComponent(m)+'&path='+encodeURIComponent(path)+'&branch='+encodeURIComponent(br));
     if(GD.br!==br)return;
-    $('#gd-s').innerHTML=d&&d.ok?diffHtml(d.text||''):'<span class="rm">'+esc((d&&d.error)||'could not load')+'</span>';return;
+    gdShow(d);return;
   }
   if(SPEC)return;
   const merge=a==='merge';
@@ -2512,6 +2513,11 @@ function pullFormHtml(p){
 <details><summary class="muted">commits</summary>${p.commits.map(c=>`<div>${esc(c)}</div>`).join('')}${p.more?`<div class="muted">${+p.more} more</div>`:''}</details>
 <label><input type="checkbox" id="pr-d"> as a draft</label><div class="bad" id="pr-e"></div><div><button class="btn-ok" id="pr-go">push and open it</button></div></form>`;
 }
+function issueRepos(list){                                       // one row per project: the copies agents work in have the same issues
+  const by=new Map();
+  list.filter(x=>x.r.remote).forEach(x=>{const k=x.m+'|'+x.r.remote,had=by.get(k);if(!had||had.r.path.length>x.r.path.length)by.set(k,x)});
+  return[...by.values()];
+}
 function issueReposHtml(list){
   return list.length?'<div class="muted">whose issues?</div>'+list.map((x,i)=>`<div class="fr"><button data-irepo="${i}">${esc(x.r.name)}</button> <span class="muted">${esc(x.m)}</span></div>`).join(''):'<div class="muted">no project by that name in the git panel</div>';
 }
@@ -2534,7 +2540,7 @@ async function showPullForm(m,path,branch){
   FND.pr={machine:m,path,branch,head:r.d&&r.d.head};$('#fnd-b').innerHTML=pullFormHtml(r.d);const t=$('#pr-t');if(t)t.focus();
 }
 async function showIssues(who){
-  const n=fndOpen('ISSUES');FND.repos=gitTargets(S.git,who||'all').slice(0,60);
+  const n=fndOpen('ISSUES');FND.repos=issueRepos(gitTargets(S.git,who||'all')).slice(0,60);
   if(FND.repos.length===1)return issuesOf(0);
   if(n===FND.n)$('#fnd-b').innerHTML=issueReposHtml(FND.repos);
 }
@@ -3050,20 +3056,109 @@ $('#qs').addEventListener('keydown',e=>{
   if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();qsGo()}
 },true);
 /* ---------- git changes ---------- */
-const GD={m:'',p:'',local:false,rev:null};
-function diffHtml(t){return esc(t).split('\n').map(l=>/^\+(?!\+\+)/.test(l)?`<span class="ad">${l}</span>`:/^-(?!--)/.test(l)?`<span class="rm">${l}</span>`:/^@@/.test(l)?`<span class="hk">${l}</span>`:/^(diff |index |commit |Author:|Date:|\+\+\+ |--- )/.test(l)?`<span class="mt">${l}</span>`:l).join('\n')}
+const GD={m:'',p:'',local:false,rev:null,rows:[],notes:[],at:null};
+const GDN={};                                                    // comments not sent yet, by what they are on: closing the window keeps them
+const gdKey=()=>[GD.m,GD.p,GD.rev||'',GD.br||''].join('|');
+function gdShow(d){
+  GD.at=null;GD.rows=d&&d.ok?diffRows(d.text||''):[];
+  const old=GDN[gdKey()]||[];GD.notes=[];
+  old.forEach(x=>{                                               // the patch may have changed since: a comment stays on its lines, or is kept at the top when they are gone
+    const rows=GD.rows,ok=i=>{const g=rows[i+x.to-x.from]?notePick(rows,i,i+x.to-x.from):null;return g&&g.file===x.file&&g.lines.join('\n')===x.lines.join('\n')?g:null};
+    let g=ok(x.from);for(let i=0;!g&&i<rows.length;i++)if(rows[i].f===x.file&&rows[i].t===x.lines[0])g=ok(i);
+    GD.notes.push(g?{...g,text:x.text}:{...x,from:0,to:0,gone:true});
+  });
+  if(d&&d.ok)gdDraw();else{$('#gd-s').innerHTML='<span class="rm">'+esc((d&&d.error)||'could not load')+'</span>';$('#gd-n').style.display='none'}
+}
+function gdDraw(){
+  if(GD.notes.length)GDN[gdKey()]=GD.notes;else delete GDN[gdKey()];
+  const box=$('#gd-s'),y=box.scrollTop;box.innerHTML=diffHtml(GD.rows,GD.notes);box.scrollTop=y;
+  const n=GD.notes.length,on=!SPEC&&GD.rows.some(r=>r.f);$('#gd-n').style.display=on?'':'none';if(!on)return;
+  $('#gd-ni').textContent=n?n+(n>1?' comments':' comment')+' for':'click a line to comment on it, shift-click for several';
+  const sel=$('#gd-to'),was=sel.value,who=notesTo(S.panes.filter(p=>machineOf(p)===GD.m&&!viewOnly(p)&&!isShell(p)),gitRepos(S.git),GD.m,GD.p,GD.br);
+  sel.innerHTML=(who.some(x=>x.here)?'':'<option value="">choose an agent…</option>')+who.map(x=>`<option value="${esc(x.p.pane_id)}">${esc(short(nameOf(x.p),50))}${x.here?'':' (works elsewhere)'}</option>`).join('');
+  if([...sel.options].some(o=>o.value===was))sel.value=was;
+  sel.style.display=$('#gd-ns').style.display=n?'':'none';
+}
+function gdWrite(pick,k){                                        // the box for one comment, under its last line
+  const old=$('#gd-s .nw');if(old)old.remove();
+  const box=document.createElement('span');box.className='nw';
+  box.innerHTML='<textarea rows="3" maxlength="2000" aria-label="your comment"></textarea><span><button class="btn-ok">keep it</button> <button>'+(k===undefined?'cancel':'delete')+'</button></span>';
+  const row=$(`#gd-s [data-dl="${pick.to}"]`)||$('#gd-s').firstElementChild;row.after(box);
+  const t=box.querySelector('textarea'),[ok,no]=box.querySelectorAll('button');if(k!==undefined)t.value=GD.notes[k].text;
+  const done=keep=>{const text=t.value.trim();if(k!==undefined)GD.notes.splice(k,1);if(keep&&text)GD.notes.push({...pick,text});GD.notes.sort((a,b)=>a.to-b.to);GD.at=null;gdDraw()};
+  ok.onclick=()=>done(true);no.onclick=()=>done(false);
+  t.onkeydown=e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();done(true)}else if(e.key==='Escape'){e.stopPropagation();if(k===undefined&&!t.value.trim())done(false);else if(k!==undefined){box.remove()}}};
+  t.focus();
+}
+async function gdSend(){
+  const pane=$('#gd-to').value,p=S.panes.find(x=>x.pane_id===pane),key=gdKey(),notes=GD.notes;if(!notes.length||SPEC)return;
+  if(!p){$('#gd-e').textContent='choose which agent gets them';return}
+  $('#gd-ns').disabled=true;$('#gd-e').textContent='';
+  const r=await post('send_prompt',{pane,text:notesText(notes)});$('#gd-ns').disabled=false;
+  if(!r.ok){if(key===gdKey())$('#gd-e').textContent=r.status===409&&r.d.blocked?'the agent is waiting for an answer: answer it first, your comments stay here':(r.d.error||'could not send them');return}
+  delete GDN[key];toast('sent to '+nameOf(p));if(key===gdKey()){GD.notes=[];gdDraw()}setTimeout(poll,800);
+}
+// <notes>
+/* A patch as rows: {t: the line, k: its look, f: its file, n: its line number afterwards (null for a removed line)}. Only rows with a file can get a comment. */
+function diffRows(t){
+  let f='',n=0,o=0,left=0,was=0;
+  return String(t).split('\n').map(l=>{
+    if(left>0||was>0){                                          // inside a hunk every line is the code's own, also one that looks like a heading
+      if(l[0]==='+'){left--;return{t:l,k:'ad',f,n:n++}}
+      if(l[0]==='-'){was--;o++;return{t:l,k:'rm',f,n:null}}
+      if(l[0]===' '||l===''){left--;was--;o++;return{t:l,k:'',f,n:n++}}
+      if(l[0]==='\\')return{t:l,k:'mt'};
+      left=was=0;
+    }
+    const h=/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(l);
+    if(h){o=+h[1];was=h[2]===undefined?1:+h[2];n=+h[3];left=h[4]===undefined?1:+h[4];return{t:l,k:'hk'}}
+    if(/^diff /.test(l)){const m=/ b\/(.*)$/.exec(l);f=m?m[1]:'';return{t:l,k:'mt'}}
+    const g=/^(?:\+\+\+ b|--- a)\/(.*)$/.exec(l);if(g)f=g[1].replace(/\t$/,'');
+    return{t:l,k:/^(index |commit |Author:|Date:|\+\+\+ |--- )/.test(l)?'mt':/^\+(?!\+\+)/.test(l)?'ad':/^-(?!--)/.test(l)?'rm':''};
+  });
+}
+function diffHtml(rows,notes){
+  return rows.map((r,i)=>{
+    const mine=(notes||[]).map((x,k)=>x.to===i?`<span class="nt" data-note="${k}">✎ ${esc(x.text)}</span>`:'').join('');
+    return`<span class="dl ${r.k}"${r.f?` data-dl="${i}"`:''}>${esc(r.t)||' '}</span>${mine}`;
+  }).join('');
+}
+/* The rows from a to b as one comment: same file only, and never across two files. */
+function notePick(rows,a,b){
+  const from=Math.min(a,b),to=Math.max(a,b),f=(rows[a]||{}).f;if(!f)return null;
+  const got=rows.slice(from,to+1);if(got.some(r=>r.f&&r.f!==f||/^diff /.test(r.t)&&!r.f))return null;
+  const lines=got.filter(r=>r.f),nums=lines.map(r=>r.n).filter(n=>n!==null);
+  return{from,to,file:f,lines:lines.map(r=>r.t),place:!nums.length?'removed lines':nums.length===1?'line '+nums[0]:`lines ${nums[0]}-${nums[nums.length-1]}`};
+}
+/* One message with every comment, in the words the app uses. Long pieces are shortened: the agent has the file. */
+function notesText(notes){
+  const many=notes.length>1;
+  return(many?notes.length+' comments on your changes:\n\n':'A comment on your change.\n\n')+notes.map((x,i)=>{
+    const shown=x.lines.length>14?[...x.lines.slice(0,12),`… (${x.lines.length-12} more)`]:x.lines;
+    const fence='`'.repeat(Math.max(3,1+Math.max(0,...(x.lines.join('\n').match(/`+/g)||[]).map(s=>s.length))));
+    return(many?i+1+'. ':'')+`In ${x.file}, ${x.place}:\n${fence}diff\n${shown.join('\n')}\n${fence}\n${x.text}`;
+  }).join('\n\n');
+}
+/* The agents that can get them, the ones that work in that folder (or hold that branch in a copy of it) first. */
+function notesTo(panes,repos,m,path,br){
+  const home=d=>String(d||'').replace(/^\/(Users|home)\/[^/]+(?=\/|$)/,'~');           // the git panel shortens the home folder, a terminal doesn't
+  const tops=(br?repos.filter(x=>x.m===m&&x.r.branch===br).map(x=>x.r.path):[path]).map(home),under=d=>tops.some(t=>home(d)===t||home(d).startsWith(t+'/'));
+  const of=p=>under((p.changes||{}).top)||under(p.cwd);
+  return[...panes.filter(of).map(p=>({p,here:true})),...panes.filter(p=>!of(p)).map(p=>({p,here:false}))];
+}
+// </notes>
 async function gitOpen(machine,path,local,rev){
   Object.assign(GD,{m:machine,p:path,local,rev,br:null});$('#gd-b').style.display='none';
   $('#gd-t').textContent=(rev?'commit '+rev+' · ':'uncommitted changes · ')+path+(local?'':' · '+machine);
-  $('#gd-s').textContent='loading…';$('#gd-e').textContent='';$('#gd-f').style.display=(!rev&&local&&!SPEC)?'':'none';$('#gd').classList.add('on');
+  $('#gd-s').textContent='loading…';$('#gd-n').style.display='none';$('#gd-e').textContent='';$('#gd-f').style.display=(!rev&&local&&!SPEC)?'':'none';$('#gd').classList.add('on');
   const d=await j('/api/git/'+(rev?'show':'diff')+'?machine='+encodeURIComponent(machine)+'&path='+encodeURIComponent(path)+(rev?'&rev='+encodeURIComponent(rev):''));
   if(!$('#gd').classList.contains('on')||GD.rev!==rev||GD.p!==path)return;
-  $('#gd-s').innerHTML=d&&d.ok?diffHtml(d.text||''):'<span class="rm">'+esc((d&&d.error)||'could not load')+'</span>';
+  gdShow(d);
 }
 function gitClose(){$('#gd').classList.remove('on')}
 async function gitCommit(){
   const msg=$('#gd-msg').value.trim();if(msg.length<3){$('#gd-e').textContent='write a commit message first';return}
-  const files=$('#gd-s').textContent.split('\n').filter(l=>/^( ?[MADRC?]{1,2}) /.test(l)).slice(0,14).join('\n');
+  const files=GD.rows.map(r=>r.t).filter(l=>/^( ?[MADRC?]{1,2}) /.test(l)).slice(0,14).join('\n');
   if(!await ask({title:'Commit everything?',who:GD.p,text:'Adds all changes and untracked files, then commits with:\n"'+msg+'"\n\n'+files+'\n\nNothing is pushed.',label:'Commit',tone:'done'}))return;
   const r=await postTo('/api/git/commit',{machine:GD.m,path:GD.p,message:msg});
   if(r.ok){toast('committed');$('#gd-msg').value='';gitClose();setTimeout(pollGit,500)}else $('#gd-e').textContent=r.d.error||'commit failed';
@@ -3073,6 +3168,18 @@ async function gitPull(){
   const r=await postTo('/api/git/pull',{machine:GD.m,path:GD.p});
   if(r.ok){toast(r.d.message||'pulled');setTimeout(pollGit,500)}else $('#gd-e').textContent=r.d.error||'pull failed';
 }
+$('#gd-ns').onclick=gdSend;
+$('#gd-s').addEventListener('click',e=>{
+  if(SPEC||e.target.closest('.nw')||String(getSelection()))return;
+  const nt=e.target.closest('[data-note]'),dl=e.target.closest('[data-dl]');
+  if(nt)return gdWrite(GD.notes[+nt.dataset.note],+nt.dataset.note);
+  if(!dl)return;
+  const open=$('#gd-s .nw textarea');if(open&&open.value.trim()){open.focus();return}      // never lose what you were writing
+  const i=+dl.dataset.dl,pick=e.shiftKey&&GD.at!==null?notePick(GD.rows,GD.at,i):notePick(GD.rows,i,i);
+  if(!pick){toast('pick lines of one file');return}
+  if(!e.shiftKey)GD.at=i;gdWrite(pick);
+});
+$('#gd-s').addEventListener('mousedown',e=>{if(e.shiftKey)e.preventDefault()});
 $('#gd-x').onclick=gitClose;$('#gd-merge').onclick=()=>GD.br&&inboxBranch('merge',GD.m,GD.p,GD.br,GD.local);$('#gd-aside').onclick=()=>GD.br&&inboxBranch('set_aside',GD.m,GD.p,GD.br,GD.local);$('#gd-pr').onclick=()=>GD.br&&showPullForm(GD.m,GD.p,GD.br);$('#gd-commit').onclick=gitCommit;$('#gd-pull').onclick=gitPull;
 $('#gd').addEventListener('mousedown',e=>{if(e.target.id==='gd')gitClose()});
 $('#gd').addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape')gitClose();else if(e.key==='Enter'&&e.target.id==='gd-msg'){e.preventDefault();gitCommit()}});
