@@ -16,6 +16,7 @@ import agentcmds
 import agents
 import diskstats
 import ending
+import ghwork
 import gitview
 import limits
 import pictures
@@ -35,6 +36,8 @@ import groups
 import servicestatus
 import sites
 import undo
+import wtsetup
+import computers
 import prompts
 import running
 import toolinfo
@@ -460,6 +463,7 @@ def collect(machine, st, snapshot=None, reader=None, now=None, control=False, se
     ws = [{"workspace_id": w["workspace_id"], "label": w.get("label") or w["workspace_id"], "number": w.get("number") or 99}
           for w in snap.get("workspaces", []) if w.get("workspace_id")]
     return {"machine": machine, "herdr_version": str(snap.get("version", ""))[:20], "panes": panes, "workspaces": ws,
+            "build": computers.build(),
             "control": bool(control), "create": bool(create), "projects_home": projects.default_parent(os.path.expanduser("~")), "discovered": found, "windows": herdr_windows() if snap.get("panes") else None, "past": past_list,
             "usage": _usage(st, now), "usage_other": _usage_other(st, now), "tools": _tools(st, now), "previews": _previews_report(st, now), "services": (servicestatus.collect() + homecheck.WATCH.notes())[:servicestatus.MAX_NOTES], "addr": _addr(st, now), "hw": _hw(st, now), "disks": _disks(st, now)}
 
@@ -727,6 +731,7 @@ def clean_machine(d):
                          "status": x.get("status") if x.get("status") in ("working", "idle", "blocked") else "idle",
                          **({"session": sid} if re.match(r"^[A-Za-z0-9_.:-]{1,80}$", sid) else {}), **s})
         return {"machine": d["machine"], "herdr_version": str(d.get("herdr_version", ""))[:20], "panes": panes, "workspaces": ws,
+                "build": computers.clean_build(d.get("build")),
                 "control": bool(d.get("control")), "create": bool(d.get("create")), "projects_home": _clean_home(d.get("projects_home")), "discovered": disc,
                 "windows": d["windows"] if isinstance(d.get("windows"), int) and 0 <= d["windows"] < 100 else None, "past": _clean_past(d.get("past")), "usage": _clean_usage(d.get("usage")), "usage_other": _clean_usage_other(d.get("usage_other")), "tools": toolinfo.clean(d.get("tools")) if d.get("tools") else None, "previews": previews.clean_report(d.get("previews")), "services": servicestatus.clean_report(d.get("services")), "hw": hwstats.clean(d.get("hw")), "disks": diskstats.clean(d.get("disks")),
                 "addr": str(d.get("addr") or "") if re.match(r"^\d{1,3}(\.\d{1,3}){3}$", str(d.get("addr") or "")) else ""}
@@ -1296,13 +1301,21 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
         if op == "git_worktree":                                                        # an idea build's own checkout under ~/idea-builds (creating folders: --allow-create)
             if not allow_create:
                 return False, "creating projects is not enabled on that computer (start its reporter with --allow-create)"
-            top = gitview.toplevel(args.get("path") or "")
+            top = gitview.toplevel(os.path.expanduser(str(args.get("path") or "")))
             home_ = os.path.realpath(os.path.expanduser("~"))
             if not top or not os.path.realpath(top).startswith(home_ + os.sep):
                 return False, "not a repository under the home folder"
             if args.get("kind") == "session":                                           # an isolated session (gv N): gv/<tool>-<time> under ~/gv-worktrees
                 return gitview.session_worktree(top, str(args.get("tool") or ""))
             return gitview.add_worktree(top, str(args.get("branch") or ""), str(args.get("name") or ""))
+        if op == "update_here":                                                         # bring this computer's own copy of God View up to date, from where it was cloned
+            if not allow_create:
+                return False, "updating is not enabled on that computer (start its reporter with --allow-create)"
+            return computers.update_here()
+        if op == "worktree_setup":                                                      # the setup commands a person approved here, in a worktree that was just made
+            if not allow_create:
+                return False, "creating projects is not enabled on that computer (start its reporter with --allow-create)"
+            return True, json.dumps(wtsetup.begin(str(args.get("path") or "")))
         pane = str(args["pane"])
     except (KeyError, TypeError):
         return False, "bad command"
@@ -1418,6 +1431,13 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
         if not top or not os.path.realpath(top).startswith(home + os.sep):
             return False, "not a repository under the home folder"
         return {"git_commit": lambda: gitview.commit_all(top, args.get("message")), "git_pull": lambda: gitview.pull_ff(top), "git_push": lambda: gitview.push_current(top)}[op]()
+    if op in ("pull_plan", "pull_open", "issue_list", "issue_read"):  # an agent branch as a pull request (planned, then opened after a person agreed); open issues, read-only
+        top = gitview.toplevel(args.get("path") or "")
+        home = os.path.realpath(os.path.expanduser("~"))
+        if not top or not os.path.realpath(top).startswith(home + os.sep):
+            return False, "not a repository under the home folder"
+        ok, said = ghwork.run(op, top, args)
+        return ok, json.dumps(said) if ok else said
     if op in ("git_branch_diff", "git_merge", "git_set_aside"):      # an agent branch: review it, merge it into main (no push), or set it aside (renamed, kept)
         top = gitview.toplevel(args.get("path") or "")
         home = os.path.realpath(os.path.expanduser("~"))

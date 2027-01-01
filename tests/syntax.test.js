@@ -10,3 +10,6 @@ for (const f of ['godview-themes.js', 'sw.js']) {
   new Function(t);
 }
 console.log('page scripts parse ok');
+// a question must never open behind the window that asks it, nor a message behind either
+const z = id => +new RegExp('#' + id + '\\{position:fixed[^}]*?z-index:(\\d+)').exec(require('fs').readFileSync(require('path').join(__dirname, '..', 'godview.html'), 'utf8'))[1];
+if (!(z('toast') > z('modal') && z('modal') > z('fnd') && z('fnd') > z('gd') && z('gd') > z('chat'))) { console.error('windows are stacked in the wrong order'); process.exit(1); }

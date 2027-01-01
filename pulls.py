@@ -18,12 +18,12 @@ QUERY = "query{" + "".join(f'{k}:search(query:"is:pr is:open archived:false {who
 GOOD, WAIT = {"SUCCESS", "NEUTRAL", "SKIPPED"}, {"PENDING", "EXPECTED", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED", ""}
 
 
-def _run(*args, timeout=25):
+def _run(*args, timeout=25, text=None):
     exe = homecheck.find("gh")
     if not exe:
         return None, ""
     try:
-        p = subprocess.run([exe, *args], capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        p = subprocess.run([exe, *args], capture_output=True, text=True, timeout=timeout, **({"stdin": subprocess.DEVNULL} if text is None else {"input": text}))
     except (OSError, subprocess.TimeoutExpired):
         return 1, "GitHub did not answer in time"
     return p.returncode, p.stdout if p.returncode == 0 else (p.stderr or p.stdout)

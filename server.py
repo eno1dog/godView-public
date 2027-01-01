@@ -58,6 +58,10 @@ import gitview  # noqa: E402
 import projects  # noqa: E402
 import chatsearch  # noqa: E402
 import pulls  # noqa: E402
+import ghwork  # noqa: E402
+import wtsetup  # noqa: E402
+import tries  # noqa: E402
+import computers  # noqa: E402
 import limits
 import running
 import files
@@ -100,17 +104,20 @@ BRAIN_STRICT = DATA / "brain.strict"     # present: ctl-... names are refused on
 BRAIN_POSTS = ("/api/agent/claim", "/api/agent/heartbeat", "/api/agent/release", "/api/agent/runner", "/api/agent/act")
 
 
+KEYS = computers.Keys(DATA / "removed.json")     # how often each computer was removed: an older key of it never works again
+
+
 def beacon_key_for(machine, master=None):
-    """A machine's own reporter key: m1.<machine>.<hmac of the name under the hub's beacon key>. It only works for that machine."""
-    master = master if master is not None else BEACON_KEY
-    mac = hmac.new(master.encode(), b"beacon:" + machine.encode(), "sha256").hexdigest()[:40]
+    """A machine's own reporter key: m1.<machine>.<hmac of the name under the hub's beacon key>. It only works for that machine, until it is removed."""
+    master, n = master if master is not None else BEACON_KEY, KEYS.number(machine)
+    mac = hmac.new(master.encode(), b"beacon:" + machine.encode() + (b"\0%d" % n if n else b""), "sha256").hexdigest()[:40]
     return f"m1.{machine}.{mac}"
 
 
 def beacon_machine_of(tok, master=None):
     """The machine a per-machine key belongs to, or None if it isn't a valid one."""
     master = master if master is not None else BEACON_KEY
-    if not master or not tok.startswith("m1.") or tok.count(".") < 2:
+    if KEYS.broken or not master or not tok.startswith("m1.") or tok.count(".") < 2:
         return None
     machine = tok[3:tok.rindex(".")]
     if not beacon.NAME_RE.match(machine):
@@ -4309,6 +4316,81 @@ def branch_action(machine, shown, kind, branch):
     return (200, {"ok": True, "message": r["result"], "error": None}) if r["ok"] else (400, {"ok": False, "message": r["result"], "error": r["result"]})
 
 
+TRIES = tries.Tries(DATA / "tries.json")          # one task given to several agents, and which try was kept
+
+
+def tries_op(b):
+    """start / keep / aside / forget for comparing several agents on one task. Returns (status, body)."""
+    op, rid = b.get("op"), str(b.get("id") or "")
+    try:
+        if op == "start":
+            machine, path = str(b.get("machine") or ""), str(b.get("path") or "")
+            if repo_lookup(machine, path)[1] is None:
+                return 404, {"ok": False, "error": "that repository is not in the git panel"}
+            machine = "" if machine == gitview.machine_name() else machine
+
+            def go(m, args, step):
+                code, out = start_isolated(m, args, step)
+                if m and isinstance(out.get("result"), dict):
+                    for a in out["result"].get("agents") or []:
+                        a["pane"] = f"{m}/{a.get('pane')}"
+                return code, out
+            return 200, {"ok": True, "id": TRIES.start(machine, path, b.get("task"), b.get("who"), go)}
+        if op == "forget":
+            TRIES.forget(rid)
+            return 200, {"ok": True}
+        x = TRIES.get(rid)
+        if op == "keep":
+            t = TRIES.get(rid, b.get("n"))
+            if not t["branch"]:
+                return 400, {"ok": False, "error": "it has no branch"}
+            if _pane_status(t["pane"]) in ("working", "blocked"):
+                return 409, {"ok": False, "error": "it is still working"}
+            st, body = branch_action(x["machine"], x["path"], "merge", t["branch"])
+            if body.get("ok"):
+                TRIES.put(rid, kept=b["n"])
+            return st, body
+        if op == "aside":                                      # the ones that weren't kept; one that is busy or has work that isn't committed stays
+            if x["kept"] is None:
+                return 400, {"ok": False, "error": "keep one first"}
+            said = []
+            for n, t in enumerate(x["tries"]):
+                if n == x["kept"] or not t["branch"] or t["state"] == "aside":
+                    continue
+                if _pane_status(t["pane"]) in ("working", "blocked"):
+                    said.append(f"{t['tool']}: still working")
+                    continue
+                body = branch_action(x["machine"], x["path"], "set_aside", t["branch"])[1]
+                if body.get("ok"):
+                    TRIES.put(rid, n, state="aside", said="set aside")
+                else:
+                    said.append(f"{t['tool']}: {body.get('error')}")
+            return 200, {"ok": True, "left": said}
+    except tries.TryError as e:
+        return 400, {"ok": False, "error": str(e)}
+    return 400, {"ok": False, "error": "bad request"}
+
+
+def github_op(op, b):
+    """pull_plan / pull_open / issue_list / issue_read for a repository the git panel lists, here or through a reporter. Returns (status, body)."""
+    machine, args = str(b.get("machine") or ""), {k: b.get(k) for k in ("branch", "head", "title", "text", "draft", "number")}
+    local, path = repo_lookup(machine, str(b.get("path") or ""))
+    if path is None:
+        return 404, {"ok": False, "error": "that repository is not in the git panel"}
+    if local:
+        ok, said = ghwork.run(op, path, args)
+    else:
+        ok, said = remote_op(machine, op, {**args, "path": path}, wait=GIT_WRITE_WAIT_S if op == "pull_open" else 60)
+        if ok:
+            try:
+                said = json.loads(said)
+            except ValueError:
+                ok, said = False, "the answer can't be read"
+        elif "is not allowed" in str(said):
+            said = f"{machine}'s reporter is too old for this: update it"
+    return (200, {"ok": True, **said}) if ok else (400, {"ok": False, "error": str(said)[:400]})
+
+
 def git_write(machine, shown, kind, message=None):
     """Commit all, fast-forward pull, or push the current branch of a repository the git panel lists, on this computer or another one
     (through its reporter, which must allow control). Never forces. Returns (status, body)."""
@@ -4435,6 +4517,46 @@ def joins_view():
         host = joining.tailscale_ip() or ""
     here = f"{host}:{BOUND[1]}" if AUTH_ON and joining.why_not(host) is None else None
     return {**DOOR.view(), "address": here, "command": joining.GET + ("" if BOUND[1] == joining.PORT else " -s -- --no-setup"), "found": BOUND[1] == joining.PORT}
+
+
+def computers_view():
+    """Every computer that reports to this hub or did, with what it allows and how its version compares."""
+    now, out = time.time(), []
+    for name in sorted({*MACHINES, *_known_load()}):
+        rec = MACHINES.get(name)
+        d, last = (rec or {}).get("data") or {}, (rec or {}).get("t") or float((_known_load().get(name) or {}).get("last") or 0)
+        b = d.get("build") or {}
+        out.append({"name": name, "last": last, "on": now - last < STALE_S, "control": bool(d.get("control")), "create": bool(d.get("create")), "agents": len(d.get("panes") or []),
+                    "version": b.get("at") or "", "compared": computers.compare(b.get("at")), "can_update": bool(b.get("git") and d.get("control") and d.get("create"))})
+    return {"ok": True, "hub": gitview.machine_name(), "version": computers.build()["at"], "computers": out, "now": now}
+
+
+def computers_op(b):
+    """remove / update one computer. Returns (status, body)."""
+    op, name = b.get("op"), b.get("name")
+    if not isinstance(name, str) or not beacon.NAME_RE.match(name) or name not in {*MACHINES, *_known_load()}:
+        return 404, {"ok": False, "error": "no computer by that name reports to this hub"}
+    if op == "remove":
+        try:
+            KEYS.remove(name)
+        except OSError as e:
+            return 500, {"ok": False, "error": f"not removed: {e.strerror or e}"}
+        with JOIN_LOCK:
+            for h in [h for h, r in JOIN_REPLAY.items() if r["name"] == name]:
+                del JOIN_REPLAY[h]
+        DOOR.forget(name)
+        known = _known_load()
+        known.pop(name, None)
+        _known_save(known)
+        for d in (MACHINES, GIT_REMOTE, COMMANDS, KEY_SEEN, WATCH["silent"]):
+            d.pop(name, None)
+        return 200, {"ok": True, **computers_view()}
+    if op == "update":
+        ok, said = remote_op(name, "update_here", {}, wait=180)
+        if not ok and ("is not allowed" in str(said) or said == "bad command"):
+            said = f"{name} is too old to update itself from here: run  godctl update  there, this once"
+        return (200, {"ok": True, "message": str(said)[:300]}) if ok else (409, {"ok": False, "error": str(said)[:300]})
+    return 400, {"ok": False, "error": "bad request"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -4594,6 +4716,8 @@ class Handler(BaseHTTPRequestHandler):
             if d is None:
                 return self._send(502, {"error": "herdr snapshot failed"})
             return self._send(200, {"pet": pet_digest(d), "limits": plan_limits_digest(), "counts": d.get("counts") or {}, "pet_show": pet_show()})
+        if u.path == "/api/computers":                    # the computers that report to this hub
+            return self._send(200, computers_view())
         if u.path == "/api/joins":                        # computers that ask to join, for gv, the page and the app
             return self._send(200, joins_view())
         if u.path == "/api/shared":                       # what you have read and hidden, the same for the app, the pages and gv
@@ -4677,6 +4801,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(*agent_repos(parse_qs(u.query).get("pane", [""])[0]))
         if u.path == "/api/app/pulls":                    # open pull requests and their checks
             return self._send(*all_pulls())
+        if u.path == "/api/tries":                        # one task given to several agents
+            return self._send(200, {"ok": True, "rounds": TRIES.view()})
         if u.path == "/api/groups":                       # projects: a name, its folders and its chats
             return self._send(200, groups_view())
         if u.path in ("/api/files", "/api/files/text", "/api/files/raw"):
@@ -5328,6 +5454,24 @@ class Handler(BaseHTTPRequestHandler):
             st, body = merge_pull(b)
             audit("merge_pull", {"repo": str(b.get("repo") or "")[:140], "number": b.get("number"), "ok": int(st == 200)}, self)
             return self._send(st, body)
+        if self.path == "/api/computers":
+            if not self._token_ok():
+                return self._send(403, {"ok": False, "error": "forbidden"})
+            b = self._read_json()
+            if not isinstance(b, dict):
+                return self._send(400, {"ok": False, "error": "bad request"})
+            st, body = computers_op(b)
+            audit("computer_" + str(b.get("op"))[:8], {"name": str(b.get("name") or "")[:40], "ok": int(st == 200)}, self)
+            return self._send(st, body)
+        if self.path == "/api/tries":
+            if not self._token_ok():
+                return self._send(403, {"ok": False, "error": "forbidden"})
+            b = self._read_json()
+            if not isinstance(b, dict):
+                return self._send(400, {"ok": False, "error": "bad request"})
+            st, body = tries_op(b)
+            audit("tries_" + str(b.get("op"))[:8], {"name": Path(str(b.get("path") or b.get("id") or "x")).name[:80], "ok": int(st == 200)}, self)
+            return self._send(st, body)
         if self.path == "/api/groups":
             b = self._read_json()
             if not isinstance(b, dict):
@@ -5443,6 +5587,16 @@ class Handler(BaseHTTPRequestHandler):
             kind = self.path.rsplit("/", 1)[1]
             st, body = branch_action(str(b.get("machine") or ""), str(b.get("path") or ""), kind, str(b.get("branch") or ""))
             audit("git_" + kind, {"name": Path(str(b.get("path") or "x")).name, "branch": str(b.get("branch") or "")[:80], "ok": int(bool(body.get("ok")))}, self)
+            return self._send(st, body)
+        if self.path in ("/api/git/pull_plan", "/api/git/pull_open", "/api/git/issue_list", "/api/git/issue_read"):
+            if not self._token_ok():
+                return self._send(403, {"ok": False, "error": "forbidden"})
+            b, op = self._read_json(), self.path.rsplit("/", 1)[1]
+            if not isinstance(b, dict):
+                return self._send(400, {"ok": False, "error": "bad request"})
+            st, body = github_op(op, b)
+            if op == "pull_open":
+                audit("git_pull_open", {"name": Path(str(b.get("path") or "x")).name, "branch": str(b.get("branch") or "")[:80], "ok": int(st == 200)}, self)
             return self._send(st, body)
         if self.path in ("/api/git/commit", "/api/git/pull", "/api/git/push"):
             if not self._token_ok():
@@ -5979,6 +6133,25 @@ def _project(self, what, body):
     return self._send(code, out)
 
 
+def start_isolated(machine, args, step):
+    """Start an agent in a worktree of its own: made now, set up with the commands the person approved there. Returns (status, body)."""
+    step("making its own worktree (a gv/ branch off main)")
+    ok, wt = session_worktree(machine, str(args.get("path") or ""), str(args.get("tool") or ""))
+    if not ok:
+        return 400, {"ok": False, "error": f"no worktree: {wt}"}
+    step(f"worktree {wt}")
+    ready = worktree_setup(machine, wt)
+    said = str(ready.get("say") or "")[:600]
+    if said:
+        step(said)
+    code, out = project_exec("create", machine, {**args, "path": wt, "git": "none"}, progress=step)
+    if isinstance(out.get("result"), dict):
+        out["result"]["worktree"] = wt
+        if said and ready.get("state") != "ok":
+            out["result"]["warnings"] = [said, *(out["result"].get("warnings") or [])]
+    return code, out
+
+
 def _project_start(self, body, what="create"):
     """Start creating a project in the background and return a job to poll, so the page can show what is happening."""
     machine = str(body.get("machine") or "")
@@ -5993,26 +6166,28 @@ def _project_start(self, body, what="create"):
 
     def run():
         step = lambda m: job["steps"].append({"t": round(time.time() - job["t0"], 1), "msg": m})
-        if isolated:
-            step("making its own worktree (a gv/ branch off main)")
-            ok, wt = session_worktree(machine, str(args.get("path") or ""), str(args.get("tool") or ""))
-            if not ok:
-                job.update(done=True, ok=False, error=f"no worktree: {wt}")
-                return
-            args.update(path=wt, git="none")
-            step(f"worktree {wt}")
-        code, out = project_exec(what, machine, args, progress=step)
-        if isolated and isinstance(out.get("result"), dict):
-            out["result"]["worktree"] = args["path"]
+        code, out = start_isolated(machine, args, step) if isolated else project_exec(what, machine, args, progress=step)
         job.update(done=True, ok=bool(out.get("ok")), result=out.get("result"), error=out.get("error"))
     threading.Thread(target=run, daemon=True).start()
     return self._send(200, {"ok": True, "job": jid})
 
 
+def worktree_setup(machine, wt):
+    """Run a new worktree's approved setup commands there. {"state", "say"}; an older reporter has none."""
+    if not machine or machine == gitview.machine_name():
+        return wtsetup.begin(wt)
+    ok, said = remote_op(machine, "worktree_setup", {"path": wt}, wait=wtsetup.WAIT_S + 30)
+    try:
+        d = json.loads(said) if ok else {}
+        return d if isinstance(d, dict) else {}
+    except ValueError:
+        return {}
+
+
 def session_worktree(machine, path, tool):
     """An isolated session's checkout on MACHINE (this hub or a reporter with --allow-create). Returns (ok, path or reason)."""
     if not machine or machine == gitview.machine_name():
-        top = gitview.toplevel(path)
+        top = gitview.toplevel(os.path.expanduser(path))     # the git panel shortens the home folder
         return gitview.session_worktree(top, tool) if top else (False, "not a git repository")
     if machine in starts.RELAY_MACHINES:
         return False, starts.relay_why(machine)
@@ -6049,6 +6224,8 @@ KEY_SEEN = {}          # machine -> "own" or "shared": which kind of key each re
 def _beacon_may(self, machine):
     """A reporter may only speak for its own machine. The old shared key may speak for any (until beacon.strict exists)."""
     if self._beacon_machine is None:
+        if KEYS.broken or KEYS.number(str(machine)):           # removed once: the key all the old ones share doesn't bring it back
+            return False
         if isinstance(machine, str) and machine:
             KEY_SEEN.setdefault(machine, "shared")
             if KEY_SEEN[machine] != "own":

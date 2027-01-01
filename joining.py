@@ -152,6 +152,12 @@ class Door:
         self._changed()
         return a["name"]
 
+    def forget(self, name):
+        """A computer that was removed can't read its old answer again: that would hand it a new key."""
+        with self._lock:
+            self._asks = {i: a for i, a in self._asks.items() if a["name"] != name}
+        self._changed()
+
     def view(self, now=None):
         now = now or time.time()
         with self._lock:
@@ -315,11 +321,17 @@ def open_hub(address=None, out=print, password=None, again="godctl add"):
     return f"{address}:{port}"
 
 
-def add(address=None, out=print, password=None):
-    """On the hub's computer. Prints the command for the other one."""
+def add(address=None, out=print, password=None, ssh=None, name="", watch=False, over=None):
+    """On the hub's computer. Prints the command for the other one, or runs it there through ssh."""
+    import computers
+    if ssh and not computers.HOST.match(ssh):
+        out("Give the computer as you would type it after ssh, for example  sam@192.168.1.20")
+        return 2
     where = open_hub(address, out, password)
     if not where:
         return 1
+    if ssh:
+        return (over or computers.add_over_ssh)(ssh, f"{INSTALL} {where}/{new_code(godclient.data_dir())}", name=name, watch=watch)
     out(f"""
 On the other computer, open a terminal and paste this:
 

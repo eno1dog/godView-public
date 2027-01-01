@@ -1,0 +1,30 @@
+// Comments on changed lines, as the web page collects and sends them. Run: node tests/notes.test.js
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const html = fs.readFileSync(path.join(__dirname, '..', 'godview.html'), 'utf8');
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const {diffRows, diffHtml, notePick, notesText, notesTo} = new Function('esc', html.split('// <notes>')[1].split('// </notes>')[0] + '; return {diffRows,diffHtml,notePick,notesText,notesTo}')(esc);
+const patch = [' M src/a.js', 'diff --git a/src/a.js b/src/a.js', 'index 1..2 100644', '--- a/src/a.js', '+++ b/src/a.js', '@@ -3,4 +3,5 @@ top', ' keep', '-old', '--- looks like a heading', '+new <b>',
+  '+++ also code', '+x', ' end', 'diff --git a/gone.txt b/gone.txt', '--- a/gone.txt', '+++ /dev/null', '@@ -1 +0,0 @@', '-only', '\\ No newline at end of file', 'diff --git a/n b/n', '--- /dev/null', '+++ b/n', '@@ -0,0 +1 @@', '+one', ''].join('\n');
+const rows = diffRows(patch), at = t => rows.findIndex(r => r.t === t);
+assert.deepStrictEqual(rows[at('+new <b>')], {t: '+new <b>', k: 'ad', f: 'src/a.js', n: 4});
+assert.deepStrictEqual([rows[at('+++ also code')].n, rows[at('--- looks like a heading')].n, rows[at(' end')].n], [5, null, 7], 'a line of code that looks like a heading is still code');
+assert.ok(!rows[at(' M src/a.js')].f && !rows[at('+++ b/src/a.js')].f && rows[at('-only')].f === 'gone.txt' && rows[at('+one')].n === 1);
+assert.strictEqual(rows.map(r => r.t).join('\n'), patch);
+let p = notePick(rows, at('+x'), at('-old'));
+assert.ok(p.file === 'src/a.js' && p.place === 'lines 4-6' && p.lines.length === 5 && p.from === at('-old'));
+assert.strictEqual(notePick(rows, at('-only'), at('-only')).place, 'removed lines');
+assert.strictEqual(notePick(rows, at('+x'), at('-only')), null, 'never across two files');
+assert.strictEqual(notePick(rows, 0, 0), null);
+let h = diffHtml(rows, [{...p, text: '<img src=x>'}]);
+assert.ok(!h.includes('<img') && !h.includes('<b>') && h.includes('data-note="0"') && h.split('data-dl=').length === rows.filter(r => r.f).length + 1);
+const one = notePick(rows, at('+x'), at('+x'));
+assert.strictEqual(notesText([{...one, text: 'why?'}]), 'A comment on your change.\n\nIn src/a.js, line 6:\n```diff\n+x\n```\nwhy?');
+h = notesText([{...one, text: 'a'}, {...one, lines: Array(20).fill('+ ```` '), text: 'b'}]);
+assert.ok(h.startsWith('2 comments on your changes:\n\n1. In ') && h.includes('\n\n2. In ') && h.includes('… (8 more)') && h.includes('`````diff'));
+const P = (id, cwd, top) => ({pane_id: id, cwd, changes: top ? {top} : null}), repos = [{m: 'box', r: {path: '/w/app-1', branch: 'gv/x'}}, {m: 'nas', r: {path: '/w/other', branch: 'gv/x'}}];
+const who = (path, br) => notesTo([P('a', '/w/app'), P('b', '/w/app-1/src', '/w/app-1'), P('c', '/w/other')], repos, 'box', path, br).filter(x => x.here).map(x => x.p.pane_id).join();
+assert.ok(who('/w/app', 'gv/x') === 'b' && who('/w/app', null) === 'a' && who('/w/zzz', null) === '');
+assert.ok(notesTo([P('h', '/home/x/app/src')], [], 'box', '~/app', null)[0].here && !notesTo([P('h', '/home/x/app2')], [], 'box', '~/app', null)[0].here);
+console.log('notes ok');
