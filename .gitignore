@@ -21,6 +21,7 @@ loops.json
 budgets.json
 removed.json
 tries.json
+checkback.json
 rules.json
 roles.json
 models.json

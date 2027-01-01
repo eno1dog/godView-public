@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const html = fs.readFileSync(path.join(__dirname, '..', 'godview.html'), 'utf8');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-const {diffRows, diffHtml, notePick, notesText, notesTo} = new Function('esc', html.split('// <notes>')[1].split('// </notes>')[0] + '; return {diffRows,diffHtml,notePick,notesText,notesTo}')(esc);
+const {fileMarks, freshSince, freshHtml, diffRows, diffHtml, notePick, notesText, notesTo} = new Function('esc', html.split('// <notes>')[1].split('// </notes>')[0] + '; return {fileMarks,freshSince,freshHtml,diffRows,diffHtml,notePick,notesText,notesTo}')(esc);
 const patch = [' M src/a.js', 'diff --git a/src/a.js b/src/a.js', 'index 1..2 100644', '--- a/src/a.js', '+++ b/src/a.js', '@@ -3,4 +3,5 @@ top', ' keep', '-old', '--- looks like a heading', '+new <b>',
   '+++ also code', '+x', ' end', 'diff --git a/gone.txt b/gone.txt', '--- a/gone.txt', '+++ /dev/null', '@@ -1 +0,0 @@', '-only', '\\ No newline at end of file', 'diff --git a/n b/n', '--- /dev/null', '+++ b/n', '@@ -0,0 +1 @@', '+one', ''].join('\n');
 const rows = diffRows(patch), at = t => rows.findIndex(r => r.t === t);
@@ -27,4 +27,23 @@ const P = (id, cwd, top) => ({pane_id: id, cwd, changes: top ? {top} : null}), r
 const who = (path, br) => notesTo([P('a', '/w/app'), P('b', '/w/app-1/src', '/w/app-1'), P('c', '/w/other')], repos, 'box', path, br).filter(x => x.here).map(x => x.p.pane_id).join();
 assert.ok(who('/w/app', 'gv/x') === 'b' && who('/w/app', null) === 'a' && who('/w/zzz', null) === '');
 assert.ok(notesTo([P('h', '/home/x/app/src')], [], 'box', '~/app', null)[0].here && !notesTo([P('h', '/home/x/app2')], [], 'box', '~/app', null)[0].here);
+// new since you last looked
+const kept = {}, store = {get: k => kept[k] || null, set: (k, v) => { kept[k] = v; }};
+assert.deepStrictEqual(Object.keys(fileMarks(rows)), ['src/a.js', 'gone.txt', 'n']);
+assert.strictEqual(freshSince(rows, 'box|/w|', store), null, 'the first time there is nothing to compare with');
+assert.deepStrictEqual(freshSince(rows, 'box|/w|', store), {files: [], all: 3});
+const later = diffRows(patch.replace('+x\n', '+y\n').replace('index 1..2', 'index 1..3') + '\ndiff --git a/<b>.txt b/<b>.txt\n--- /dev/null\n+++ b/<b>.txt\n@@ -0,0 +1 @@\n+hi');
+const fresh = freshSince(later, 'box|/w|', store);
+assert.deepStrictEqual(fresh, {files: ['src/a.js', '<b>.txt'], all: 4});
+assert.strictEqual(freshSince(later, 'box|/w|other', store), null, 'another branch is another place');
+h = freshHtml(fresh) + diffHtml(later, [], fresh);
+assert.ok(!h.includes('<b>.txt') && h.split('data-top=').length === 3 && h.split('data-fresh=').length === 3 && freshHtml(null) === '' && freshHtml({files: [], all: 2}).includes('nothing new'));
+assert.ok(!diffHtml(rows, []).includes('data-top'));
+const two = s => fileMarks(diffRows(s)).a, aPatch = 'diff --git a/a b/a\n--- /dev/null\n+++ b/a\n@@ -0,0 +1 @@\n+x\n';
+assert.strictEqual(two(aPatch), two(aPatch + 'diff --git a/b b/b\n--- /dev/null\n+++ b/b\n@@ -0,0 +1 @@\n+y\n'), 'another file after it does not make it new');
+const cutAt = n => fileMarks(diffRows('diff --git a/l b/l\n--- a/l\n+++ b/l\n@@ -1 +1,9 @@\n' + Array(n).fill('+l').join('\n') + `\n… cut: ${9 - n} more lines (+${9 - n} -0)`)).l;
+assert.ok(cutAt(3) === cutAt(5) && cutAt(3).length > 0, 'where a long file is cut does not make it new');
+for (let i = 0; i < 80; i++) freshSince(rows, 'k' + i, store);
+assert.ok(Object.keys(JSON.parse(kept['gv.gitseen'])).length === 60);
+kept['gv.gitseen'] = '{'; assert.strictEqual(freshSince(rows, 'x', store), null);
 console.log('notes ok');

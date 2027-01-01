@@ -21,6 +21,7 @@ import gitview
 import limits
 import pictures
 import chatsearch
+import checkback
 import homecheck
 import hwstats
 import asks
@@ -1409,6 +1410,9 @@ def execute(cmd, runner=None, status_of=None, prompt_of=None, allow_control=True
         return True, json.dumps(pulls.listing() or {"none": True})
     if op == "merge_pull":                                          # merge one you looked at, for the commit you saw
         return pulls.merge(args.get("repo"), args.get("number"), args.get("head"))
+    if op == "pull_failing":                                        # why the checks of one of your pull requests failed, read-only
+        ok, said = checkback.failing(args.get("repo"), args.get("number"))
+        return ok, json.dumps(said) if ok else said
     if op in ("list_pictures", "get_picture"):                      # pictures the agent in this pane made (read-only, see pictures.py)
         p = next((x for x in (snapshot_from_herdr() or {}).get("panes", []) if x.get("pane_id") == pane), None)
         if not p or not p.get("agent"):

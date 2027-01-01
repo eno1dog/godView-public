@@ -60,7 +60,8 @@ def listing(run=_run):
         return {"why": "not signed in to GitHub (gh auth login)" if "auth login" in out or "401" in out else (out.strip().splitlines() or ["GitHub did not answer"])[-1][:200]}
     try:
         data = json.loads(out)["data"]
-        found = {n["url"]: clean(n) for k in ("mine", "yours") for n in (data.get(k) or {}).get("nodes") or [] if n.get("url")}
+        mine = {n.get("url") for n in (data.get("mine") or {}).get("nodes") or []}
+        found = {n["url"]: {**clean(n), "mine": n["url"] in mine} for k in ("mine", "yours") for n in (data.get(k) or {}).get("nodes") or [] if n.get("url")}
     except (ValueError, KeyError, TypeError, AttributeError):
         return {"why": "GitHub's answer can't be read"}
     return {"pulls": sorted(found.values(), key=lambda p: p["updated"], reverse=True)[:40]}
