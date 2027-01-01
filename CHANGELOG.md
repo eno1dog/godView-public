@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Setup is much shorter: one question, four result lines and what to do next. It says first what it installs, that the hub has no password, and how to take it back; joining a hub says what that hub may then do here. New projects go into `~/Projects` until you change it with `/projects folder`.
+- Ctrl+C closes gv cleanly on every screen.
+- An approval that can't be undone is checked for the second yes on the agent's own computer too, and a standing rule never answers one. Update the hub before the computers that report to it: an older hub doesn't pass the second yes on.
+- A queued task is typed only into the chat it was meant for, also on another computer, and waits while it isn't sure which chat is open.
+- Undo says that it went back when it can't clear the old message from the input line.
+- Searching chats reads big records in pieces instead of into memory. Interrupted uploads are cleaned up. The shell's startup file and Claude Code's settings are replaced in one step. Folder names with spaces or quotes work in the installer, the launchers and the copied resume commands.
 - gv opens with the app's animation: the planet comes together from flying characters, in your theme and at any window size. A key skips it; `/settings` turns it off.
 - Amp, Cursor Agent, Devin, Droid, Kiro and Qoder are checked with the real programs: working, needs you and finished all show. Their "trust this folder" pages and Devin's question before a command count as needing you.
 - Devin also runs Claude Code's hooks. With approvals turned on, God View's hook held Devin's own question back for up to ten minutes; now it answers only to Claude Code.
