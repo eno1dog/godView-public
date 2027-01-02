@@ -2,6 +2,8 @@
 
 <p align="center"><b>One screen for every coding agent on every machine.</b></p>
 
+<p align="center"><b><a href="https://godviewer.com">godviewer.com</a></b> &nbsp;·&nbsp; <a href="#install">Install</a> &nbsp;·&nbsp; <a href="docs/gv-manual.md">Manual</a></p>
+
 <p align="center">
   <a href="../../actions/workflows/tests.yml"><img src="../../actions/workflows/tests.yml/badge.svg?branch=dev" alt="tests"></a>
   <img src="https://img.shields.io/badge/python-3.9%2B-blue" alt="Python 3.9 or newer">
@@ -11,9 +13,17 @@
 
 <p align="center"><img src="docs/images/gv.gif" width="900" alt="gv in a terminal: an agent on another computer asks to run a command, one key says yes and it carries on, then the pet dances"></p>
 
-godView watches every coding agent session on all your computers: Claude Code, Codex and OpenCode fully, and GitHub Copilot CLI, Antigravity, Qwen Code, Grok Build, Kimi, Pi, Gemini CLI, Cline, Kilo, Cursor Agent, Amp, Droid, Kiro, Devin and Qoder in a basic way (status, screen, keys and messages; for the first six also reading and carrying on their chats). See [agents.py](agents.py) for the list and how each is checked. It shows what each one is doing and which ones need you, and lets you answer, message, start, stop and review them without hunting for the right terminal.
+godView shows every coding agent session on all your computers, what each one is doing, and which ones need you. Answer, message, start and review them from your terminal, a browser or your phone. It works with Claude Code, Codex and OpenCode, and with [15 more](#which-coding-tools) in a basic way.
 
-[Website](https://godviewer.com) · [Quick start](#quick-start) · [What it does](#what-it-does) · [gv in thirty seconds](#gv-in-thirty-seconds) · [Security](#security-model) · [Manual](docs/gv-manual.md) · [Hosting](DEPLOY.md)
+## Install
+
+On a Mac or Linux, with Python 3.9+ and git:
+```bash
+curl -fsSL https://godviewer.com/install.sh | sh
+```
+It asks one question and sets up the rest. Then **open a new terminal window**, start `claude`, `codex` or `opencode` as you always do, and type `gv` in another one. Or open http://127.0.0.1:8787/godview in a browser.
+
+Next: [more computers](#more-computers) · [your phone](#your-phone) · [what the installer does, and how to undo it](#quick-start) · pictures and a tour on [godviewer.com](https://godviewer.com)
 
 ## Three ways in, one hub
 
@@ -29,43 +39,6 @@ godView watches every coding agent session on all your computers: Claude Code, C
 </tr></table>
 
 <sub>Every picture here uses made-up projects and computers.</sub>
-
-## Why
-
-Running five agents on three machines turns into tab archaeology. Which one is waiting on a permission prompt? Which one finished an hour ago? What did that one change?
-
-Most tools manage agents on one machine, or for one vendor. godView is built for the mixed case: several machines, several agent CLIs, local models next to hosted ones, and you as the only human.
-
-## What godView is, and isn't
-
-Not a harness and not an IDE: a small hub you run yourself. It shows the agents you already use, on all your computers, and lets you answer them from a terminal, a browser or a phone. There is nothing to migrate.
-
-**It is**
-- Open source (Apache-2.0), a standard-library Python program on your own computer.
-- For the command-line agents you have. Claude Code, Codex and OpenCode have full support. 15 more are checked with basic support: you see their status and screen, and can message, answer and end them ([the list](agents.py)).
-- One list for several computers, over Tailscale or another private network, in `gv`, on the web page (`/godview`) and on the phone page (`/godview/pocket`).
-
-**It isn't**
-- A replacement for your agent, or for T3 Code or Orca. It has no code editor, no built-in browser and no bots, and its "projects" only group chats and folders.
-- A finished phone app. The iPhone and iPad app is a small private TestFlight beta; the phone page works today.
-- Tested on Windows itself. It is made for macOS and Linux; on Windows only WSL could work, and that is untested too.
-
-**What it does with your data**
-- No account, no telemetry, and no godView server that your sessions go through. They stay between your computers.
-- Your agents run as their own, unchanged programs, inside [herdr](https://herdr.dev), a terminal multiplexer. godView reads their screens and the chat files they already write, and types into a terminal when you answer or send something. It doesn't edit what they wrote.
-- It goes online for these things only: a daily look at this repository for updates (`"check_updates": false` in `~/.config/gv/config.json` turns it off), GitHub through your own `git` and `gh` when you use those features, and alerts if you turn them on. The installer also downloads godView and herdr. Your agents talk to their own providers as always.
-- App alerts can go through a small relay at godviewer.com. It is off until you turn on alerts in the app. It gets a push token, the kind of event and a made-up reference, never names, code or chats. Browser alerts go through your browser's push service.
-- Setup adds herdr, its add-ons for your coding tools, a status line in Claude Code's settings (yours still shows), a few lines in your shell's startup file, and a login item. Its own files are in `~/.godview` (the code), `~/.local/share/godview-hub`, `~/.config`, `~/.cache/gv` and `~/.local/bin`. `godctl setup --undo` takes back the settings, the lines and the login items.
-
-**Next to other tools** (from their own READMEs, 1 January 2027; they change fast)
-
-| | Where you work | Good when |
-|---|---|---|
-| Claude Code by itself | its own terminal | you run one or two sessions on one computer |
-| [T3 Code](https://github.com/pingdotgg/t3code), [Orca](https://github.com/stablyai/orca) | their app, which runs your agents; both have phone apps | you want one app to work in, with chats, diffs and more around the agent |
-| godView | your own terminals, as before | you want to keep your setup, and see and answer every agent on every computer |
-
-godView can sit next to the others. It only controls agents that run in herdr, so a chat started inside another app is answered there.
 
 ## What it does
 
@@ -96,19 +69,44 @@ godView can sit next to the others. It only controls agents that run in herdr, s
 
 The whole list, key by key, is in the [manual](docs/gv-manual.md).
 
-## How it fits together
+### Which coding tools
 
-```
-   laptop ─────┐ beacon                                   ┌── gv (terminal, on the laptop)
-   Mac Studio ─┤ beacon     ─── Tailscale ───►  hub  ◄────┼── God View (browser, any tailnet device)
-   GPU box ────┘ beacon (behind a VPN)        server.py   └── godctl / manager models (JSON API)
-                                              (homeserver)
-```
+- **Fully:** Claude Code, Codex and OpenCode.
+- **In a basic way** (status, screen, keys and messages), and their chats can be read and carried on: GitHub Copilot CLI, Antigravity, Qwen Code, Grok Build, Kimi and Pi.
+- **In a basic way:** Gemini CLI, Cline, Kilo, Cursor Agent, Amp, Droid, Kiro, Devin and Qoder.
 
-- **herdr** runs the agents. It's an agent-aware terminal multiplexer, so sessions keep running when you disconnect. Each machine runs its own herdr server.
-- A **beacon** on every machine reads herdr (plus Claude Code / Codex / OpenCode records, git and hardware) and *pushes* it to the hub. Machines open no ports. Commands for a machine (send a message, answer a prompt, start a project) are queued at the hub and collected by that machine's beacon.
-- The **hub** (`server.py`, Python standard library only) merges everything, keeps history and serves the web page, the manager API and the gv API.
-- **gv** talks to the hub over an ssh tunnel and attaches to sessions over ssh with a small in-process pty proxy (`gvproxy.py`).
+[agents.py](agents.py) has the list and how each one is checked.
+
+## What godView is, and isn't
+
+Not a harness and not an IDE: a small hub you run yourself. It shows the agents you already use, on all your computers, and lets you answer them from a terminal, a browser or a phone. There is nothing to migrate.
+
+**It is**
+- Open source (Apache-2.0), a standard-library Python program on your own computer.
+- For the command-line agents you have. Claude Code, Codex and OpenCode have full support. 15 more are checked with basic support: you see their status and screen, and can message, answer and end them ([the list](#which-coding-tools)).
+- One list for several computers, over Tailscale or another private network, in `gv`, on the web page (`/godview`) and on the phone page (`/godview/pocket`).
+
+**It isn't**
+- A replacement for your agent, or for T3 Code or Orca. It has no code editor, no built-in browser and no bots, and its "projects" only group chats and folders.
+- A finished phone app. The iPhone and iPad app is a small private TestFlight beta; the phone page works today.
+- Tested on Windows itself. It is made for macOS and Linux; on Windows only WSL could work, and that is untested too.
+
+**What it does with your data**
+- No account, no telemetry, and no godView server that your sessions go through. They stay between your computers.
+- Your agents run as their own, unchanged programs, inside [herdr](https://herdr.dev), a terminal multiplexer. godView reads their screens and the chat files they already write, and types into a terminal when you answer or send something. It doesn't edit what they wrote.
+- It goes online for these things only: a daily look at this repository for updates (`"check_updates": false` in `~/.config/gv/config.json` turns it off), GitHub through your own `git` and `gh` when you use those features, and alerts if you turn them on. The installer also downloads godView and herdr. Your agents talk to their own providers as always.
+- App alerts can go through a small relay at godviewer.com. It is off until you turn on alerts in the app. It gets a push token, the kind of event and a made-up reference, never names, code or chats. Browser alerts go through your browser's push service.
+- Setup adds herdr, its add-ons for your coding tools, a status line in Claude Code's settings (yours still shows), a few lines in your shell's startup file, and a login item. Its own files are in `~/.godview` (the code), `~/.local/share/godview-hub`, `~/.config`, `~/.cache/gv` and `~/.local/bin`. `godctl setup --undo` takes back the settings, the lines and the login items.
+
+**Next to other tools** (from their own READMEs, 1 January 2027; they change fast)
+
+| | Where you work | Good when |
+|---|---|---|
+| Claude Code by itself | its own terminal | you run one or two sessions on one computer |
+| [T3 Code](https://github.com/pingdotgg/t3code), [Orca](https://github.com/stablyai/orca) | their app, which runs your agents; both have phone apps | you want one app to work in, with chats, diffs and more around the agent |
+| godView | your own terminals, as before | you want to keep your setup, and see and answer every agent on every computer |
+
+godView can sit next to the others. It only controls agents that run in herdr, so a chat started inside another app is answered there.
 
 ## Quick start
 
@@ -136,7 +134,9 @@ The installer needs only Python 3.9+ and git, writes only inside your home folde
 
 **Updates:** gv and the hub look once a day and say when a newer version is ready. `/update` in gv or `godctl update` installs it: a fast-forward only, it never touches your changes, and a hub that `godctl install hub` keeps running starts again on the new code. Your agents keep running. `main` only gets versions that passed every test on macOS and Linux; `"check_updates": false` in `~/.config/gv/config.json` turns the daily look off. It only ever asks the git remote the copy came from (GitHub).
 
-**More computers:** put them all on one private network first. [Tailscale](https://tailscale.com/download) is the simplest: install it on each and sign in with the same account. The hub has to be open to them: say yes when its setup asks, or type `godctl add` there once. It asks for a password, because your other computers and your phone can reach the hub from then on. Then:
+### More computers
+
+Put them all on one private network first. [Tailscale](https://tailscale.com/download) is the simplest: install it on each and sign in with the same account. The hub has to be open to them: say yes when its setup asks, or type `godctl add` there once. It asks for a password, because your other computers and your phone can reach the hub from then on. Then:
 
 1. Type `/add` in gv or on the web page (in the app: the menu, **Add a computer**). It shows the install command, and lets computers ask to join for 15 minutes.
 2. Run that command on the other computer. It finds your hub, asks whether to join it, and shows a number.
@@ -148,10 +148,11 @@ The installer needs only Python 3.9+ and git, writes only inside your home folde
 - `gv` works on the other computer too, once it can `ssh` to the hub's computer without a password. The web page needs no ssh.
 - `godctl setup --undo` there takes it back.
 
-**An https address:** the iPhone and iPad app and phone push need one. Type `godctl phone` on the hub's computer. It asks for a password if the hub has none, opens the hub to your Tailscale network, gets the address from Tailscale, checks that it answers, and prints it. Tailscale may first want HTTPS certificates turned on, once, in its admin page; it tells you where. Only your own network can open the address, and nothing you already serve is replaced.
+### Your phone
+
+The phone page, `/godview/pocket`, works in any browser on your private network, once the hub is open to your other devices (see above). The iPhone and iPad app and phone push need an https address. Type `godctl phone` on the hub's computer. It asks for a password if the hub has none, opens the hub to your Tailscale network, gets the address from Tailscale, checks that it answers, and prints it. Tailscale may first want HTTPS certificates turned on, once, in its admin page; it tells you where. Only your own network can open the address, and nothing you already serve is replaced.
 
 Best on a computer that is always on: that one should run the hub. By hand, without the installer, over a tunnel, or with your own service files: [DEPLOY.md](DEPLOY.md).
-
 
 ## gv in thirty seconds
 
@@ -170,6 +171,26 @@ Best on a computer that is always on: that one should run the hub. By hand, with
 | `/` | every command, session and project in one searchable list |
 
 All of it is in the manual: [docs/gv-manual.md](docs/gv-manual.md).
+
+## Why
+
+Running five agents on three machines turns into tab archaeology. Which one is waiting on a permission prompt? Which one finished an hour ago? What did that one change?
+
+Most tools manage agents on one machine, or for one vendor. godView is built for the mixed case: several machines, several agent CLIs, local models next to hosted ones, and you as the only human.
+
+## How it fits together
+
+```
+   laptop ─────┐ beacon                                   ┌── gv (terminal, on the laptop)
+   Mac Studio ─┤ beacon     ─── Tailscale ───►  hub  ◄────┼── God View (browser, any tailnet device)
+   GPU box ────┘ beacon (behind a VPN)        server.py   └── godctl / manager models (JSON API)
+                                              (homeserver)
+```
+
+- **herdr** runs the agents. It's an agent-aware terminal multiplexer, so sessions keep running when you disconnect. Each machine runs its own herdr server.
+- A **beacon** on every machine reads herdr (plus Claude Code / Codex / OpenCode records, git and hardware) and *pushes* it to the hub. Machines open no ports. Commands for a machine (send a message, answer a prompt, start a project) are queued at the hub and collected by that machine's beacon.
+- The **hub** (`server.py`, Python standard library only) merges everything, keeps history and serves the web page, the manager API and the gv API.
+- **gv** talks to the hub over an ssh tunnel and attaches to sessions over ssh with a small in-process pty proxy (`gvproxy.py`).
 
 ## The iPhone and iPad app
 
