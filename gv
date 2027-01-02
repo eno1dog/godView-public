@@ -874,6 +874,11 @@ def no_herdr(machines):
     return machines.get("local_herdr") is False and not machines.get("machines")
 
 
+def down_note(rows, down, machines, name):
+    """The other computers' agents still show while the hub's own herdr doesn't answer: say that its own are missing."""
+    return f"herdr on {name} isn't answering, its agents are missing · " if rows and down and machines.get("local_herdr") else ""
+
+
 def health(machines, controllers, cfg, now=None):
     """[(level, text)] where level is ok / warn / bad, from the hub's own view."""
     lt = [t for t, v in (machines.get("local_tools") or {}).items() if v.get("installed") and t in AGENT_TOOLS]
@@ -2249,6 +2254,7 @@ class App:
             self.put(h - 3, 2, card[: lw - 3], self.C["bad"] if r["status"] == "blocked" else self.C["dim"])
         old = time.time() - self.last_load if self.last_load else 0
         stale = f"not updated for {int(old)}s · " if old > 15 else ""   # the loader is stuck or the hub is gone: don't trust the list
+        stale += down_note(rows, self.__dict__.get("herdr_down"), self.machines, short(self.cfg, self.hub_name))
         nq = sum(len(v) for v in self.later_q()["later"].values())
         atthehub = "later_handover" in (self.__dict__.get("hub_features") or ())
         queued = (f"» {nq} queued" + ("" if atthehub else f" · gv must stay open to send {'them' if nq != 1 else 'it'}")) if nq else ""

@@ -659,6 +659,34 @@ def test_gv_prunes_and_forgets_ended_session_state():
                      "later_ids": {}, "later": {}, "opened": {}}
 
 
+def test_what_waits_on_other_computers_shows_while_the_hubs_herdr_is_down(hub, monkeypatch):
+    import beacon
+    asks = {"sig": "a" * 12, "summary": ["$ npm test"], "options": ["Allow once", "Reject"], "selected": 0, "axis": "v", "agent": "claude"}
+    far = beacon.clean_machine({"machine": "studio", "control": True, "workspaces": [{"workspace_id": "w1", "label": "shop", "number": 1}], "panes": [
+        {"pane_id": "w1:p1", "workspace_id": "w1", "agent": "claude", "agent_status": "blocked", "cwd": "/home/me/shop", "prompt": asks}]})
+    monkeypatch.setattr(server, "MACHINES", {"studio": {"t": time.time(), "data": far}})
+    monkeypatch.setattr(server, "herdr", lambda *a, **k: (False, "no answer"))
+    d = server.wall_payload()
+    assert d["available"] is False                                  # still says so: nobody may think the hub's own agents ended
+    assert [(a["id"], a["machine"], a["tool"], a["status"]) for a in d["agents"]] == [("studio/w1:p1", "studio", "claude", "blocked")]
+    assert d["agents"][0]["needs_approval"]["sig"] == "a" * 12
+    assert server.remote_prompts()["studio/w1:p1"]["options"] == ["Allow once", "Reject"]
+
+
+def test_the_web_page_keeps_other_computers_and_names_who_waits():
+    page = (Path(server.__file__).resolve().parent / "godview.html").read_text()
+    assert "st0||(mc?S._st||{panes:[],workspaces:[]}:null)" in page and "herdr on the hub isn't answering" in page
+    assert """<span class="onm">${esc(machineOf(p))} · ${esc(p.agent||'agent')}</span>""" in page
+
+
+def test_gv_says_the_hubs_own_agents_are_missing_while_others_show():
+    here = {"local_herdr": True}
+    assert "herdr on box isn't answering" in gv.down_note([{"id": "studio/w1:p1"}], True, here, "box")
+    assert gv.down_note([{"id": "w1:p1"}], False, here, "box") == ""                                    # all is well
+    assert gv.down_note([], True, here, "box") == ""                                                    # the empty list has its own words
+    assert gv.down_note([{"id": "studio/w1:p1"}], True, {"local_herdr": False}, "box") == ""            # a hub without herdr is fine
+
+
 def test_gv_load_does_not_prune_sessions_when_the_wall_is_unavailable(monkeypatch):
     monkeypatch.setattr(gv.gvtools, "save_state", lambda st: True)
     monkeypatch.setattr(gv.gvtools, "write_status", lambda *a, **k: None)

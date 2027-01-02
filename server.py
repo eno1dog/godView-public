@@ -2839,9 +2839,9 @@ def wall_payload():
     terminal costs nothing); other computers' terminals come from their reporters."""
     d = digest_now()
     available = d is not None                     # a transient local herdr failure is not an empty wall
-    d = d or {"agents": [], "counts": {}, "attention": []}
+    d = d or digest_of({"panes": [], "workspaces": []})      # the other computers still report: one of their agents may be waiting
     agents = d["agents"]
-    ok, snap = herdr("api", "snapshot", timeout=10)
+    ok, snap = herdr("api", "snapshot", timeout=10) if available else (False, None)
     panes = {p["pane_id"]: p for p in snap["result"]["snapshot"]["panes"]} if ok else {}
     for k in [k for k in SCREEN_CACHE if k not in panes]:
         SCREEN_CACHE.pop(k, None)
@@ -4587,7 +4587,11 @@ def digest_now():
     ok, d = herdr("api", "snapshot", timeout=10)
     if not ok and not herdr_missing(d):
         return None
-    snap = d["result"]["snapshot"] if ok else {"panes": [], "workspaces": []}
+    return digest_of(d["result"]["snapshot"] if ok else {"panes": [], "workspaces": []})
+
+
+def digest_of(snap):
+    """The digest of this computer's `snap` and what the other computers report."""
     panes = [p for p in snap["panes"] if not p.get("restore_error")]
     last = dict(POOL.map(pane_last, panes))
     blocked = [p["pane_id"] for p in panes if p.get("agent_status") == "blocked"]
@@ -5074,9 +5078,7 @@ class Handler(BaseHTTPRequestHandler):
                 for pid, pr in zip(blocked, POOL.map(read_prompt, blocked)):
                     if pr:
                         res[pid] = pr
-            elif not herdr_missing(d):
-                return self._send(502, {"error": "herdr snapshot failed"})
-            now = time.time()
+            now = time.time()                            # this computer's herdr not answering doesn't hide what waits on the others
             for name, rec in machines_items():
                 if not rec["data"].get("control") or now - rec["t"] > STALE_S:
                     continue
