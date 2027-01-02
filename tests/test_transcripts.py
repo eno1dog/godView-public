@@ -72,6 +72,25 @@ def test_claude_messages_sent_while_it_was_working_are_shown(tmp_path):
     assert said == [("user", "start"), ("assistant", "on it"), ("user", "also fix the footer"), ("user", "and this"), ("assistant", "done")]
 
 
+def test_an_answer_stays_apart_from_the_one_after_a_turn_nobody_typed():
+    def said(text, **more):
+        return {"type": "user", "uuid": text[:30], "timestamp": "2026-01-01T10:00:00Z", "message": {"role": "user", "content": text}, **more}
+
+    def answer(text):
+        return {"type": "assistant", "timestamp": "2026-01-01T10:00:01Z", "message": {"id": "m-" + text, "role": "assistant", "content": [{"type": "text", "text": text}]}}
+
+    peer = said("Another Claude session sent a message:\n<cross-session-message>secret plan</cross-session-message>", isMeta=True, origin={"kind": "peer"})
+    done = said("<task-notification>\n<task-id>x1</task-id>", origin={"kind": "task-notification"})
+    old = said("<task-notification>\n<task-id>x2</task-id>")           # a record from before `origin`
+    other = said("<system-reminder>be nice</system-reminder>", isMeta=True)
+    rows = [said("hello"), answer("one"), peer, answer("two"), done, old, answer("three"), other, answer("four")]
+    msgs = transcripts._group([(*row, i) for i, r in enumerate(rows) for row in transcripts._claude_items(r)])
+    assert [(m["role"], [x["text"] for x in m["items"]]) for m in msgs] == [
+        ("user", ["hello"]), ("assistant", ["one"]), ("note", ["message from another session"]), ("assistant", ["two"]),
+        ("note", ["a background task ended"]), ("assistant", ["three", "four"])]
+    assert "secret" not in str(msgs)
+
+
 def test_claude_incremental_reads_only_new_lines(tmp_path):
     f = _claude(tmp_path, "s1", [U("hello")])
     r = transcripts.read("claude", "s1", CWD, home=tmp_path)

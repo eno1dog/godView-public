@@ -1449,6 +1449,7 @@ function chatRender(){
   else{
     if(P.chat.more)h+='<div class="ct" style="text-align:center">· earlier messages are in its terminal history ·</div>';
     h+=P.chat.msgs.map(m=>{
+      if(m.role==='note')return `<div class="ct" style="text-align:center">· ${esc((m.items||[]).map(i=>i.text||'').join(' '))} ·</div>`;
       const body=m.role==='user'?esc((m.items||[]).filter(i=>i.t==='text').map(i=>i.text).join('\n')):chatItems(m.items);
       return body?`<div class="cm ${m.role==='user'?'user':'assistant'}"><span class="r">${m.role==='user'?'you':esc(a.tool||'agent')}${m.time?' · '+esc(new Date(m.time).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})):''}</span>${body}</div>`:'';
     }).join('');

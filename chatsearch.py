@@ -104,6 +104,8 @@ def _in_file(path, tool, words, until=None):
                         except ValueError:
                             rec = None
                     for _, role, tm, item in parse(rec) if isinstance(rec, dict) else []:
+                        if role == "note":                     # the line between two answers: nobody said it
+                            continue
                         if item.get("t") == "text" and _has(item["text"], words):
                             found.append({"role": role, "time": tm, "text": snippet(item["text"], words), "to": _after_lines(mm, size, end)})
                             break

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Claude Code chats: an answer that was followed by a message from another session or by the end of a background task no longer disappears into the steps of the next one. A thin line marks the spot. Update the reporters to get it for other computers.
 - When herdr on the hub's own computer doesn't answer, agents on the other computers still show and can be answered: on the web page, the phone page, in gv and in the app. Before, all of them disappeared.
 - Phone page: a request that can't be read there has a button that opens the agent's screen, where you can answer it. Before, it sent you to the computer.
 - "Needs you" on the web page names the computer and the tool of each agent.

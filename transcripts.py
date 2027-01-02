@@ -396,8 +396,30 @@ def _claude_command(r):
     return None
 
 
+def _between(r):
+    """A turn that nobody typed (another session wrote, a background task ended) as a short note, so the answer before it and the one
+    after it stay two answers. What it said is not shown. None: this record is not one."""
+    if r.get("type") != "user" or r.get("isSidechain"):
+        return None
+    c = (r.get("message") or {}).get("content") if isinstance(r.get("message"), dict) else None
+    s = c if isinstance(c, str) else next((x.get("text") for x in c or [] if isinstance(x, dict) and x.get("type") == "text"), None) if isinstance(c, list) else None
+    o = r.get("origin")
+    kind = o.get("kind") if isinstance(o, dict) else None
+    s = s.lstrip() if isinstance(s, str) else ""
+    if kind == "peer" or r.get("isMeta") and s.startswith("Another Claude session sent a message"):
+        said = "message from another session"
+    elif kind == "task-notification" or s.startswith("<task-notification"):
+        said = "a background task ended"
+    else:
+        return None
+    return [(r.get("uuid") or id(r), "note", _ms(r.get("timestamp")), {"t": "text", "text": said})]
+
+
 def _claude_items(r):
     t = r.get("type")
+    between = _between(r)
+    if between is not None:
+        return between
     said = _claude_command(r)
     if said is not None:
         return said
@@ -487,6 +509,8 @@ def _group(rows):
             item = dict(item)
             calls[item.pop("_call")] = item
         last = msgs[-1] if msgs else None
+        if role == "note" and last and last["role"] == "note" and last["items"] == [item]:
+            continue                                         # several in a row say it once
         if last and last["role"] == role and (role == "assistant" or last["_k"] == key):
             last["items"].append(item)
             continue
