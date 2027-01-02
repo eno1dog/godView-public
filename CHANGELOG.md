@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- When herdr on the hub's own computer doesn't answer, agents on the other computers still show and can be answered: on the web page, the phone page, in gv and in the app. Before, all of them disappeared.
+- Phone page: a request that can't be read there has a button that opens the agent's screen, where you can answer it. Before, it sent you to the computer.
+- "Needs you" on the web page names the computer and the tool of each agent.
+- README: what godView is and isn't, what it changes on a computer, and when it goes online.
 - Setup is much shorter: one question, four result lines and what to do next. It says first what it installs, that the hub has no password, and how to take it back; joining a hub says what that hub may then do here. New projects go into `~/Projects` until you change it with `/projects folder`.
 - Ctrl+C closes gv cleanly on every screen.
 - An approval that can't be undone is checked for the second yes on the agent's own computer too, and a standing rule never answers one. Update the hub before the computers that report to it: an older hub doesn't pass the second yes on.

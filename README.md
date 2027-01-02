@@ -36,6 +36,37 @@ Running five agents on three machines turns into tab archaeology. Which one is w
 
 Most tools manage agents on one machine, or for one vendor. godView is built for the mixed case: several machines, several agent CLIs, local models next to hosted ones, and you as the only human.
 
+## What godView is, and isn't
+
+Not a harness and not an IDE: a small hub you run yourself. It shows the agents you already use, on all your computers, and lets you answer them from a terminal, a browser or a phone. There is nothing to migrate.
+
+**It is**
+- Open source (Apache-2.0), a standard-library Python program on your own computer.
+- For the command-line agents you have. Claude Code, Codex and OpenCode have full support. 15 more are checked with basic support: you see their status and screen, and can message, answer and end them ([the list](agents.py)).
+- One list for several computers, over Tailscale or another private network, in `gv`, on the web page (`/godview`) and on the phone page (`/godview/pocket`).
+
+**It isn't**
+- A replacement for your agent, or for T3 Code or Orca. It has no code editor, no built-in browser and no bots, and its "projects" only group chats and folders.
+- A finished phone app. The iPhone and iPad app is a small private TestFlight beta; the phone page works today.
+- Tested on Windows itself. It is made for macOS and Linux; on Windows only WSL could work, and that is untested too.
+
+**What it does with your data**
+- No account, no telemetry, and no godView server that your sessions go through. They stay between your computers.
+- Your agents run as their own, unchanged programs, inside [herdr](https://herdr.dev), a terminal multiplexer. godView reads their screens and the chat files they already write, and types into a terminal when you answer or send something. It doesn't edit what they wrote.
+- It goes online for these things only: a daily look at this repository for updates (`"check_updates": false` in `~/.config/gv/config.json` turns it off), GitHub through your own `git` and `gh` when you use those features, and alerts if you turn them on. The installer also downloads godView and herdr. Your agents talk to their own providers as always.
+- App alerts can go through a small relay at godviewer.com. It is off until you turn on alerts in the app. It gets a push token, the kind of event and a made-up reference, never names, code or chats. Browser alerts go through your browser's push service.
+- Setup adds herdr, its add-ons for your coding tools, a status line in Claude Code's settings (yours still shows), a few lines in your shell's startup file, and a login item. Its own files are in `~/.godview` (the code), `~/.local/share/godview-hub`, `~/.config`, `~/.cache/gv` and `~/.local/bin`. `godctl setup --undo` takes back the settings, the lines and the login items.
+
+**Next to other tools** (from their own READMEs, 1 January 2027; they change fast)
+
+| | Where you work | Good when |
+|---|---|---|
+| Claude Code by itself | its own terminal | you run one or two sessions on one computer |
+| [T3 Code](https://github.com/pingdotgg/t3code), [Orca](https://github.com/stablyai/orca) | their app, which runs your agents; both have phone apps | you want one app to work in, with chats, diffs and more around the agent |
+| godView | your own terminals, as before | you want to keep your setup, and see and answer every agent on every computer |
+
+godView can sit next to the others. It only controls agents that run in herdr, so a chat started inside another app is answered there.
+
 ## What it does
 
 **See everything**
@@ -144,7 +175,7 @@ All of it is in the manual: [docs/gv-manual.md](docs/gv-manual.md).
 
 <p align="center"><img src="docs/images/app.png" width="900" alt="The app: four chats side by side on an iPad, and the home screen on an iPhone"></p>
 
-There is also a native app that talks to the same hub: answer from a notification, read chats and diffs, browse files, and see up to four chats at once on an iPad. It isn't released. The hub's side of it (`/api/app/...`) is in this repository; [DEPLOY.md](DEPLOY.md) says how its notifications work. On a phone today, use the page at `/godview/pocket`.
+There is also a native app that talks to the same hub: answer from a notification, read chats and diffs, browse files, and see up to four chats at once on an iPad. It is a small private TestFlight beta, not in the App Store. The hub's side of it (`/api/app/...`) is in this repository; [DEPLOY.md](DEPLOY.md) says how its notifications work. On a phone today, use the page at `/godview/pocket`.
 
 ## For AI managers
 
@@ -181,7 +212,7 @@ The first lists every agent and what needs attention; the last prints a JSON lin
 | `groups.py`, `files.py`, `later.py`, `limits.py`, `stuck.py`, `running.py` | projects, files, queued tasks, plan limits, agents that may be stuck, what runs in the background |
 | `appsync.py`, `apns.py`, `webpush.py` | what the app and the web pages share, and notifications |
 | `docs/` | the gv manual and the pictures |
-| `tests/` | about 1,300 tests (`python3 -m pytest -q`) |
+| `tests/` | about 1,650 tests (`python3 -m pytest -q`) |
 | `CHANGELOG.md` | what changed |
 
 ## Status
