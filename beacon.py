@@ -41,6 +41,7 @@ import undo
 import wtsetup
 import computers
 import prompts
+import chatmodel
 import running
 import toolinfo
 
@@ -410,6 +411,7 @@ def collect(machine, st, snapshot=None, reader=None, now=None, control=False, se
     panes, seen = [], set()
     busy = st.setdefault("running", running.Watch()).look({p["pane_id"]: (p.get("agent"), pane_sid(p), p.get("cwd") or "") for p in snap.get("panes", []) if p.get("pane_id")},
                                                           helpers=opencode_scan.subagents)
+    models = st.setdefault("models", chatmodel.Watch()).look({p["pane_id"]: (p.get("agent"), pane_sid(p), p.get("cwd") or "") for p in snap.get("panes", []) if p.get("pane_id")})
     for p in snap.get("panes", []):
         pid = p.get("pane_id")
         if not pid or p.get("restore_error"):
@@ -449,6 +451,8 @@ def collect(machine, st, snapshot=None, reader=None, now=None, control=False, se
             pane["session"] = info[sid]
         if pid in busy:
             pane["running"] = busy[pid]
+        if pid in models:
+            pane["model"] = models[pid]
         pc = st.setdefault("prompts", {})
         if status != "blocked" or p.get("agent") not in agents.FULL:
             watch_asks(p, None)
@@ -714,6 +718,8 @@ def clean_machine(d):
                 panes[-1]["limit"] = _clean_limit(p["limit"])
             if running.clean(p.get("running")):
                 panes[-1]["running"] = running.clean(p["running"])
+            if chatmodel.clean(p.get("model")):
+                panes[-1]["model"] = p["model"]
             sid = str(p.get("session_id") or "")[:80]
             if re.match(r"^[A-Za-z0-9_.:-]{1,80}$", sid):
                 panes[-1]["session_id"] = sid

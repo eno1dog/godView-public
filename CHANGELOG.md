@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The model of Claude Code and Codex chats is known too, not only OpenCode's: the hub reads it from the end of the chat's own record (`chatmodel.py`), and sends it as `model` with each agent. Update the reporters to get it for other computers.
 - The installer ends by saying that the window you installed from doesn't know `gv` yet, and gives a command that makes it work there without opening a new one.
 - Claude Code chats: an answer that was followed by a message from another session or by the end of a background task no longer disappears into the steps of the next one. A thin line marks the spot, and the marks for tests and for a stuck agent still count the whole work. Update the reporters to get it for other computers.
 - When herdr on the hub's own computer doesn't answer, agents on the other computers still show and can be answered: on the web page, the phone page, in gv and in the app. Before, all of them disappeared.

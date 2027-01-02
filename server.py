@@ -65,6 +65,7 @@ import wtsetup  # noqa: E402
 import tries  # noqa: E402
 import computers  # noqa: E402
 import limits
+import chatmodel
 import running
 import files
 import groups
@@ -1535,6 +1536,8 @@ def flag_limits(agents):
 
 RUNNING = {}                       # pane id as the app knows it -> what still runs in the background of its chat, see running.py
 RUNNING_HERE = running.Watch()
+MODELS = {}                        # pane id as the app knows it -> the model its chat uses now, see chatmodel.py
+MODELS_HERE = chatmodel.Watch()
 HELPERS_MOST_S = 3 * 3600          # work that waits for its helpers this long is announced anyway
 
 
@@ -1549,9 +1552,13 @@ def running_tick(snap=None):
             for p in d["result"]["snapshot"]["panes"] if p.get("pane_id")} if isinstance(d, dict) else {}
     found = {m + "/" + p["pane_id"]: p["running"] for m, rec in machines_items() if time.time() - rec["t"] <= STALE_S for p in rec["data"]["panes"] if p.get("running")}
     found.update(RUNNING_HERE.look(here, helpers=lambda sid: opencode_scan.subagents(sid, db=OC_DB)))
-    if found != RUNNING:
+    models = {m + "/" + p["pane_id"]: p["model"] for m, rec in machines_items() if time.time() - rec["t"] <= STALE_S for p in rec["data"]["panes"] if p.get("model")}
+    models.update(MODELS_HERE.look(here))
+    if found != RUNNING or models != MODELS:
         RUNNING.clear()
         RUNNING.update(found)
+        MODELS.clear()
+        MODELS.update(models)
         SHARED.touch()
 
 
@@ -1559,6 +1566,8 @@ def flag_running(agents):
     for a in agents or []:
         if a.get("id") in RUNNING:
             a["running"] = [dict(j) for j in RUNNING[a["id"]]]
+        if a.get("id") in MODELS and not a.get("model"):      # OpenCode's own word for it comes first
+            a["model"] = MODELS[a["id"]]
 
 
 def later_send(pane, text, sid=""):
