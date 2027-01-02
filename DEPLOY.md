@@ -15,16 +15,18 @@ The **hub** is the God View server. It needs only Python 3 and git (herdr is opt
 
 On the laptop, in the godView folder:
 ```
-./godctl bundle hub            # writes godview-hub.tgz (code only, no keys)
+./godctl bundle hub
 scp godview-hub.tgz you@homeserver:~
 ```
+The bundle holds only code, no keys.
+
 On homeserver:
 ```
 tar xzf godview-hub.tgz && cd godview
-python3 server.py --set-password                 # once; you type the password
-python3 server.py --bind <homeserver tailscale ip>   # try it in the foreground first
+python3 server.py --set-password
+python3 server.py --bind <homeserver tailscale ip>
 ```
-It also listens on homeserver's own `127.0.0.1` without a password (for that machine only); the tailnet address always asks for the password. To keep it running, stop it and run `./godctl install hub --bind <homeserver tailscale ip>`: it starts now, at boot, and again if it stops. The first start creates two keys in the `godview/` folder:
+You type the password once; the last line tries the hub in the foreground first. It also listens on homeserver's own `127.0.0.1` without a password (for that machine only); the tailnet address always asks for the password. To keep it running, stop it and run `./godctl install hub --bind <homeserver tailscale ip>`: it starts now, at boot, and again if it stops. The first start creates two keys in the `godview/` folder:
 
 - `agent.key`: full manager API. Stays on the hub.
 - `beacon.key`: lets a machine report in and collect commands for itself, nothing more. **This is the only key you copy to other computers.**
@@ -38,11 +40,11 @@ Phone approvals use **Web Push** and need HTTPS. Tailscale Serve gives the hub a
 `godctl phone` on the hub's computer does this for a hub that `godctl setup` or `godctl install hub` keeps running. By hand (the hub needs a password and `--bind` or `--auth`; without them it refuses any address but its own computer's):
 
 ```
-# on homeserver, once
-sudo apt install python3-cryptography        # or: python3 -m pip install cryptography; the hub still runs without it
-tailscale serve --bg http://127.0.0.1:8787   # https://homeserver.<tailnet>.ts.net -> hub
-tailscale serve status                       # check it; `tailscale serve reset` removes it
+sudo apt install python3-cryptography
+tailscale serve --bg http://127.0.0.1:8787
+tailscale serve status
 ```
+Run this once on homeserver. Without apt: `python3 -m pip install cryptography` (the hub still runs without it). The address is then `https://homeserver.<tailnet>.ts.net`; `tailscale serve reset` removes it.
 
 Open `https://homeserver.<tailnet>.ts.net/godview` (do not use the plain `http://…:8787` address for push). Serve proxies to the hub's loopback listener, so the hub refuses the local no-password shortcut for forwarded requests and still asks for the password; over HTTPS the login cookie is marked `Secure`.
 

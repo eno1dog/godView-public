@@ -85,9 +85,9 @@ Requirements: Python 3.9+ and git on every machine, [herdr](https://herdr.dev) o
 
 **On one computer** (no Tailscale, no password, nothing to configure):
 ```bash
-curl -fsSL https://godviewer.com/install.sh | sh     # read it first at the same address
+curl -fsSL https://godviewer.com/install.sh | sh
 ```
-It asks one question, "Do this now?", and then gets [herdr](https://herdr.dev) (which runs your agents) with herdr's own installer, adds herdr's add-ons for your coding tools and Claude Code's plan limits, keeps herdr and the hub running from every login, and adds a few lines to your shell's startup file. Open a new terminal window, start `claude`, `codex` or `opencode` as you always do, and type `gv` in another one, or open http://127.0.0.1:8787/godview.
+You can read it first at the same address. It asks one question, "Do this now?", and then gets [herdr](https://herdr.dev) (which runs your agents) with herdr's own installer, adds herdr's add-ons for your coding tools and Claude Code's plan limits, keeps herdr and the hub running from every login, and adds a few lines to your shell's startup file. Open a new terminal window, start `claude`, `codex` or `opencode` as you always do, and type `gv` in another one, or open http://127.0.0.1:8787/godview.
 
 New projects go into `~/Projects`; change that in gv with `/projects folder`. If this computer is on Tailscale, it also asks whether to open the hub to your other computers and your phone, with a password.
 
@@ -151,10 +151,11 @@ There is also a native app that talks to the same hub: answer from a notificatio
 [MANAGER.md](MANAGER.md) is written for a model that takes over as manager: how to take the lease, read the digest, message agents, and when to call a human. `godctl` mirrors the API for shells and small models (`godctl easy` is a plain-text interface for models that struggle with JSON). Every command prints JSON and exits with a meaningful code (0 ok, 3 refused, 4 conflict, 5 auth, 6 unreachable).
 
 ```bash
-godctl digest --pretty          # every agent plus an attention list
+godctl digest --pretty
 godctl send w3:p1 "run the tests again"
-godctl watch                    # a JSON line whenever something needs attention
+godctl watch
 ```
+The first lists every agent and what needs attention; the last prints a JSON line whenever something does.
 
 ## Security model
 
