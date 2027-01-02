@@ -272,3 +272,10 @@ def test_pocket_triage_buttons_allow_all_once_and_end_all_ready():
     endall = HTML.split("async function endAllReady(){")[1].split("\nasync function ")[0]
     assert "act('end_agent',{pane:cur.id})" in endall and "force_end_agent" not in endall
     assert "one action at a time" in endall
+
+
+def test_a_question_the_hub_cannot_read_leads_to_its_screen():
+    assert 'data-act="term"' in HTML and "what==='term'?'term':'read'" in HTML
+    assert HTML.count('data-need="term"') == 2 and "if(nd){setTab(nd.dataset.need);return}" in HTML
+    assert "Use READ to answer it." not in HTML and "answer it in the agent's own terminal" not in HTML
+    assert "P.herdrDown=w.available===false" in HTML and "isn't answering, so its own agents are missing here" in HTML
