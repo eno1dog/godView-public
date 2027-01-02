@@ -20,6 +20,8 @@ def look(messages, now, updated=None, since=None):
         return None
     turn = []
     for m in reversed(messages or []):
+        if m.get("role") == "note":                       # a background task ended or another session wrote: still the same work
+            continue
         if m.get("role") != "assistant":
             break
         turn = [x for x in m.get("items") or [] if isinstance(x, dict)] + turn

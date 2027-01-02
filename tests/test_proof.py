@@ -68,3 +68,24 @@ def test_the_real_records_say_when_a_label_is_not_everything():
         assert transcripts._whole(__import__("json").dumps(args)).get("whole", False) is want
     st = {"input": {"command": "pytest -q"}, "status": "completed", "metadata": {"exit": 0}}
     assert opencode_scan._whole(st) and not opencode_scan._whole({**st, "title": "Run tests"})
+
+
+NOTE = {"role": "note", "items": [{"t": "text", "text": "a background task ended"}]}
+
+
+def test_a_note_between_two_answers_does_not_end_the_work():
+    import gvtools
+    import stuck
+    you, says = {"role": "user", "items": [{"t": "text", "text": "go"}]}, lambda *items: {"role": "assistant", "items": list(items)}
+    assert proof.look([you, says(EDIT), NOTE, says(sh("pytest"))])["kind"] == "passed"
+    assert proof.look([you, says(EDIT, sh("pytest")), NOTE])["kind"] == "passed"
+    assert proof.look([you, says(EDIT, sh("pytest")), you, NOTE, says(sh("ls"))]) is None      # what you typed does end it
+    fails = [sh("make", True)] * (stuck.FAILS - 1)
+    assert stuck.look([you, says(*fails), NOTE, says(sh("make", True))], 1000)["kind"] == "fails"
+    lines = gvtools.timeline_lines([], [{**NOTE, "time": 990_000}], [], 1000)
+    assert any("a background task ended" in text and k == "meta" for text, k in lines) and "it said" not in str(lines)
+
+
+@pytest.mark.parametrize("page", ["godview.html", "pocket.html", "desk.html"])
+def test_every_page_draws_a_note_as_a_line_and_not_as_the_agent(page):
+    assert (ROOT / page).read_text().count("if(m.role==='note')return `<div class=\"ct\"") == 1

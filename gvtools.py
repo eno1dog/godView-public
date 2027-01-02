@@ -1739,8 +1739,8 @@ def timeline_lines(log, messages, commits, now, width=100):
         t, txt = _secs(m.get("time")), _msg_text(m)
         if t and txt:
             one = " ".join(txt.split())
-            ev.append((t, ("you: " if m.get("role") == "user" else "it said: ") + one[: max(20, width - 12)],
-                       "you" if m.get("role") == "user" else "said"))
+            who, k = {"user": ("you: ", "you"), "note": ("", "meta")}.get(m.get("role"), ("it said: ", "said"))
+            ev.append((t, who + one[: max(20, width - 12)], k))
     for t, h, s in commits or []:
         ev.append((t, f"committed {h[:7]} {s}"[: width - 8], "commit"))
     ev.sort(key=lambda e: e[0])
