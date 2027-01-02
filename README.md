@@ -118,7 +118,7 @@ Requirements: Python 3.9+ and git on every machine, [herdr](https://herdr.dev) o
 ```bash
 curl -fsSL https://godviewer.com/install.sh | sh
 ```
-You can read it first at the same address. It asks one question, "Do this now?", and then gets [herdr](https://herdr.dev) (which runs your agents) with herdr's own installer, adds herdr's add-ons for your coding tools and Claude Code's plan limits, keeps herdr and the hub running from every login, and adds a few lines to your shell's startup file. Open a new terminal window, start `claude`, `codex` or `opencode` as you always do, and type `gv` in another one, or open http://127.0.0.1:8787/godview.
+You can read it first at the same address. It asks one question, "Do this now?", and then gets [herdr](https://herdr.dev) (which runs your agents) with herdr's own installer, adds herdr's add-ons for your coding tools and Claude Code's plan limits, keeps herdr and the hub running from every login, and adds a few lines to your shell's startup file. **Then open a new terminal window:** the one you installed from doesn't know `gv` yet. Start `claude`, `codex` or `opencode` there as you always do, and type `gv` in another one, or open http://127.0.0.1:8787/godview.
 
 New projects go into `~/Projects`; change that in gv with `/projects folder`. If this computer is on Tailscale, it also asks whether to open the hub to your other computers and your phone, with a password.
 

@@ -36,7 +36,8 @@ def checks(which=shutil.which, version=sys.version_info):
 HERDR = "curl -fsSL https://herdr.dev/install.sh | sh"
 
 
-ENDING = "Open a new terminal, start an agent, type gv."
+ENDING = "Then start an agent, such as claude, and type gv."
+KNOWN = shutil.which("gv") is not None                     # whether the window this was started from finds gv already; steps() widens the PATH later
 NO_PASSWORD = "The hub starts with no password: any program or user on this computer can control your agents through it."
 
 
@@ -70,7 +71,7 @@ def run(port=8787, out=print, which=shutil.which):
         out(NO_PASSWORD)
         out(f"To add another computer:  {ctl} add  \u00b7  To take it back:  {ctl} setup --undo")
         out("Never open the hub to the internet.")
-        out(ENDING)
+        ending(out)
     return 0
 
 
@@ -78,6 +79,19 @@ def run(port=8787, out=print, which=shutil.which):
 
 MARK, END = "# >>> godview >>>", "# <<< godview <<<"
 BLOCK = re.compile(r"(?:(?<=\n)\n)?" + re.escape(MARK) + r".*?" + re.escape(END) + r"\n?", re.S)      # with the empty line put before it
+
+
+def ending(out=print, system=sys.platform):
+    """What to do now. The window that ran the installer can't be changed from here: it finds neither gv nor the agents' add-on yet."""
+    file, name = shell_file(system=system)
+    if not KNOWN:
+        out("")
+        if file:
+            out("One last step: this window doesn't know gv yet.")
+            out(f"Open a new terminal window, or type this here:  exec {name}{' -l' if name == 'bash' and system == 'darwin' else ''}")
+        else:
+            out(f"One last step: put {os.environ.get('GODVIEW_BIN') or Path.home() / '.local' / 'bin'} on your PATH ({name} isn't set up by God View), then open a new terminal window.")
+    out(ENDING)
 
 
 def shell_file(home=None, shell=None, system=sys.platform):
@@ -201,7 +215,7 @@ def setup(yes=False, undo=False, ask=input, out=print, machine=None, watch=False
                         out(f"Open at http://{where}/godview")
             except (EOFError, KeyboardInterrupt):
                 pass
-        out(ENDING)
+        ending(out)
     return 1 if rc is None else rc
 
 

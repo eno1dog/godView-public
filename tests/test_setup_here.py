@@ -229,3 +229,21 @@ def test_setup_says_only_what_is_true_here(newcomer, monkeypatch):
     setup_here.setup(ask=lambda q: "n", out=said.append)
     assert setup_here.NO_PASSWORD in said and "  herdr, which runs your agents (already installed)" in said
     assert said[-1] == "Nothing was changed. Later:  '/home/me/my bin/godctl' setup"       # this window doesn't know godctl yet
+
+
+def test_the_end_says_why_this_window_does_not_know_gv(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("GODVIEW_BIN", raising=False)
+
+    def end(shell, system="darwin", known=False):
+        monkeypatch.setenv("SHELL", shell)
+        monkeypatch.setattr(setup_here, "KNOWN", known)
+        said = []
+        setup_here.ending(said.append, system=system)
+        assert said[-1] == setup_here.ENDING
+        return "\n".join(said)
+    assert "doesn't know gv yet" in end("/bin/zsh") and "or type this here:  exec zsh\n" in end("/bin/zsh")
+    assert "exec bash -l\n" in end("/bin/bash") and "exec bash\n" in end("/bin/bash", "linux")         # the file each one reads
+    fish = end("/usr/bin/fish")
+    assert "exec" not in fish and str(tmp_path / ".local" / "bin") in fish
+    assert end("/bin/zsh", known=True) == setup_here.ENDING                                          # set up again: nothing to open

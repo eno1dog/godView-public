@@ -666,5 +666,5 @@ def join(where=None, machine=None, watch=False, yes=False, ask=input, out=print,
     ssh = None if service.our_hub() is not None or service.answers() else point_gv(hub, str(got.get("user") or ""))
     if ssh:
         out(f"gv on this computer needs passwordless ssh to {ssh}")
-    out(setup_here.ENDING)
+    setup_here.ending(out)
     return rc
