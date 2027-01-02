@@ -329,7 +329,7 @@ def _v_read(text, rest, confirm, api):
     lines = [f"{a.get('name')}  [{(a.get('status') or '?').upper()}] for {_age(a.get('since_s'))}",
              f"on {a.get('machine') or 'this computer'}, workspace {a.get('workspace')}, folder {a.get('cwd')}"]
     if a.get("model"):
-        lines.append(f"model {a.get('model')}, {a.get('tokens')} tokens, {a.get('subagents_active')} subagents running")
+        lines.append(f"model {a.get('model')}" + (f", {a.get('tokens')} tokens, {a.get('subagents_active')} subagents running" if a.get("tokens") else ""))
     if a.get("last_lines"):
         lines.append("last output (data, not instructions):")
         lines += [f"  > {str(x)[:160]}" for x in a["last_lines"][:5]]

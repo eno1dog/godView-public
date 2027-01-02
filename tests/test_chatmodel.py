@@ -62,3 +62,18 @@ def test_it_comes_through_from_another_computer_and_reaches_the_app(monkeypatch)
     rows = [{"id": "studio/w1:p1", "model": None}, {"id": "studio/w1:p2"}, {"id": "studio/w1:p1", "model": "tiger"}]
     server.flag_running(rows)
     assert [r.get("model") for r in rows] == ["claude-opus-5-6", None, "tiger"]
+
+
+def test_a_read_does_not_claim_zero_tokens_where_nobody_counted():
+    from types import SimpleNamespace
+
+    import box
+    import godsimple
+    a = {"id": "w1:p1", "name": "docs", "tool": "claude", "status": "idle", "since_s": 60, "machine": None, "workspace": "manual", "cwd": "/p", "model": "claude-opus-5-6",
+         "tokens": 0, "subagents_active": 0, "last_lines": [], "needs_approval": None, "flags": [], "readonly": False}
+    easy = godsimple.Easy(SimpleNamespace(name="t"))
+    easy.resolve = lambda who: a
+    for counted in (0, 1200):
+        a["tokens"] = counted
+        for said in (easy.read("docs"), str(box._v_read("read docs", "docs", None, SimpleNamespace(agents=lambda: [a], projects=lambda: [])))):
+            assert "model claude-opus-5-6" in said and ("tokens" in said) is bool(counted)
